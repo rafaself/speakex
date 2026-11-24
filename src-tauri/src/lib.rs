@@ -66,12 +66,13 @@ pub fn run() {
             commands::recording::get_recording_status,
             commands::recording::stop_recording,
             commands::recording::cancel_recording,
+            commands::settings::load_app_settings,
+            commands::settings::save_app_settings,
             commands::settings::get_recording_shortcut_status,
             commands::settings::apply_recording_shortcut,
             commands::settings::save_gemini_api_key,
             commands::settings::has_gemini_api_key,
             commands::settings::clear_gemini_api_key,
-            commands::transcription::run_gemini_transcription,
             commands::transcription::run_completed_recording_transcription,
             commands::transcription::has_completed_recording_audio
         ])

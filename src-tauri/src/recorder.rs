@@ -251,7 +251,8 @@ pub struct CancelledRecording {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LastStoppedRecording {
-    session_id: String,
+    recording: StoppedRecording,
+    pending_stop_result: bool,
     input_device_name: String,
     elapsed_ms: u64,
     max_duration_ms: u64,
@@ -260,11 +261,16 @@ struct LastStoppedRecording {
 }
 
 impl LastStoppedRecording {
-    fn from_stopped(stopped: &StoppedRecording, max_duration_ms: u64) -> Self {
+    fn from_stopped(
+        stopped: &StoppedRecording,
+        max_duration_ms: u64,
+        pending_stop_result: bool,
+    ) -> Self {
         let elapsed_ms = stopped.audio_input.duration_ms.unwrap_or_default();
 
         Self {
-            session_id: stopped.session_id.clone(),
+            recording: stopped.clone(),
+            pending_stop_result,
             input_device_name: stopped.input_device_name.clone(),
             elapsed_ms,
             max_duration_ms,
@@ -330,7 +336,7 @@ impl RecorderLifecycle {
                     snapshot.max_duration_ms = last_stopped_recording.max_duration_ms;
                     snapshot.limit_reached = last_stopped_recording.limit_reached;
                     snapshot.last_completed_session_id =
-                        Some(last_stopped_recording.session_id.clone());
+                        Some(last_stopped_recording.recording.session_id.clone());
                 }
 
                 snapshot
@@ -348,6 +354,7 @@ impl RecorderLifecycle {
                     self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(
                         &stopped,
                         max_duration_ms,
+                        true,
                     ));
 
                     Ok(Some(stopped))
@@ -421,6 +428,7 @@ impl RecorderLifecycle {
                 self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(
                     &stopped,
                     max_duration_ms,
+                    false,
                 ));
 
                 Ok(stopped)
@@ -717,12 +725,28 @@ impl RecorderService {
 
     pub fn stop(&self) -> Result<StoppedRecording, RecorderError> {
         let mut lifecycle = self.lifecycle()?;
-        if let Some(stopped) = lifecycle.refresh_recording()? {
-            return Ok(stopped);
+        lifecycle.refresh_recording()?;
+        if let Some(completed) = lifecycle
+            .last_stopped_recording
+            .as_mut()
+            .filter(|completed| completed.pending_stop_result)
+        {
+            completed.pending_stop_result = false;
+            return Ok(completed.recording.clone());
         }
 
         lifecycle.begin_stop()?;
         lifecycle.complete_stop()
+    }
+
+    pub(crate) fn completed_recording(&self, session_id: &str) -> Result<StoppedRecording, String> {
+        self.lifecycle()
+            .map_err(|error| error.to_string())?
+            .last_stopped_recording
+            .as_ref()
+            .filter(|completed| completed.recording.session_id == session_id)
+            .map(|completed| completed.recording.clone())
+            .ok_or_else(|| "The completed recording is no longer available.".into())
     }
 
     pub fn cancel(&self) -> Result<CancelledRecording, RecorderError> {
@@ -1644,6 +1668,17 @@ fn float_sample_to_i16(sample: f64) -> i16 {
     (clamped * f64::from(i16::MAX)).round() as i16
 }
 
+fn open_new_recording(path: &Path) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 struct WavFileWriter {
     file: File,
     sample_rate_hz: u32,
@@ -1654,7 +1689,7 @@ struct WavFileWriter {
 impl WavFileWriter {
     fn create(path: &Path, sample_rate_hz: u32, channels: u16) -> Result<Self, RecorderError> {
         let mut file =
-            File::create(path).map_err(|error| RecorderError::RecordingFileCreateFailed {
+            open_new_recording(path).map_err(|error| RecorderError::RecordingFileCreateFailed {
                 path: path.to_path_buf(),
                 message: error.to_string(),
             })?;
@@ -2087,12 +2122,29 @@ mod tests {
         );
 
         let session = service.start(None).expect("recorder should start");
+        // Tray/status polling can observe the auto-stop before the UI asks for its result.
+        assert_eq!(service.snapshot().unwrap().phase, RecorderPhase::Idle);
         let stopped = service.stop().expect("stop should return auto-stop result");
 
         assert_eq!(stopped.session_id, session.id);
         assert_eq!(stopped.audio_input.duration_ms, Some(250));
         assert!(stopped.limit_reached);
         assert!(stopped.audio_input.path.exists());
+    }
+
+    #[test]
+    fn completed_recording_lookup_uses_the_latest_finished_session() {
+        let (service, _directory) = recorder_service_for_tests("completed-authorization");
+        let active = service.start(None).unwrap();
+        assert!(service.completed_recording(&active.id).is_err());
+
+        let stopped = service.stop().unwrap();
+        assert_eq!(service.completed_recording(&active.id).unwrap(), stopped);
+        assert!(service.completed_recording("../recording-1.wav").is_err());
+        assert!(service.completed_recording("not-a-recording").is_err());
+
+        service.start(None).unwrap();
+        assert!(service.completed_recording(&active.id).is_err());
     }
 
     #[test]

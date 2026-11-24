@@ -512,7 +512,7 @@ export function createRecordingController(context: RecordingControllerContext) {
   }
 
   async function runTranscriptionForRecordedAudio(recordedAudio: RecordedAudioMetadata) {
-    if (!(await hasCompletedRecordingAudio(recordedAudio))) {
+    if (!(await hasCompletedRecordingAudio(recordedAudio.sessionId))) {
       context.resetTranscriptionRun();
       const detail = `The completed recording is no longer available at ${recordedAudio.path}.`;
       context.setLatestManualTranscriptionFailure(detail);
@@ -549,7 +549,7 @@ export function createRecordingController(context: RecordingControllerContext) {
     );
 
     try {
-      const result = await runCompletedRecordingTranscription(recordedAudio);
+      const result = await runCompletedRecordingTranscription(recordedAudio.sessionId);
       const retainedRecordedAudio = buildRetainedRecordedAudio(recordedAudio, result);
 
       context.setLatestTranscript(result.transcript);
@@ -576,7 +576,7 @@ export function createRecordingController(context: RecordingControllerContext) {
         "Unable to finish the transcription flow."
       );
       const manualFailureSummary = summarizeTranscriptionFailure(manualFailureDetail);
-      const retryableRecordedAudio = (await hasCompletedRecordingAudio(recordedAudio))
+      const retryableRecordedAudio = (await hasCompletedRecordingAudio(recordedAudio.sessionId))
         ? recordedAudio
         : null;
 

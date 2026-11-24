@@ -6,48 +6,28 @@ use crate::manual_flow::{
     RunCompletedRecordingTranscriptionResult,
 };
 use crate::notifications;
+use crate::recorder::RecorderService;
 use crate::secret_store::SecretStoreService;
-use crate::transcription::{
-    AudioInput, GeminiProvider, Transcript, TranscriptionOptions, TranscriptionService,
-};
+use crate::transcription::{GeminiProvider, TranscriptionService};
 use serde::Deserialize;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RunGeminiTranscriptionRequest {
-    audio_input: AudioInput,
-    #[serde(default)]
-    options: TranscriptionOptions,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RunCompletedRecordingTranscriptionRequest {
-    audio_input: AudioInput,
-}
-
-#[tauri::command]
-pub async fn run_gemini_transcription(
-    request: RunGeminiTranscriptionRequest,
-    secret_store_service: State<'_, SecretStoreService>,
-) -> Result<Transcript, String> {
-    TranscriptionService::new(Arc::new(GeminiProvider::new(
-        secret_store_service.inner().clone(),
-    )))
-    .transcribe(request.audio_input, request.options)
-    .await
-    .map_err(|error| format!("Gemini transcription failed: {error}"))
+    session_id: String,
 }
 
 #[tauri::command]
 pub async fn run_completed_recording_transcription(
     app: AppHandle,
     request: RunCompletedRecordingTranscriptionRequest,
+    recorder_service: State<'_, RecorderService>,
     history_database: tauri::State<'_, HistoryDatabase>,
     secret_store_service: State<'_, SecretStoreService>,
 ) -> Result<RunCompletedRecordingTranscriptionResult, String> {
+    let recording = recorder_service.completed_recording(&request.session_id)?;
     let settings = load_transcription_settings(&app)?;
     let manual_flow = ManualTranscriptionFlow::new(
         TranscriptionService::new(Arc::new(GeminiProvider::new(
@@ -59,7 +39,7 @@ pub async fn run_completed_recording_transcription(
 
     match manual_flow
         .run(
-            request.audio_input,
+            recording.audio_input,
             ManualTranscriptionSettings {
                 default_language: settings.default_language,
                 auto_copy: settings.auto_copy,
@@ -82,6 +62,34 @@ pub async fn run_completed_recording_transcription(
 }
 
 #[tauri::command]
-pub fn has_completed_recording_audio(request: RunCompletedRecordingTranscriptionRequest) -> bool {
-    local_audio_file_exists(&request.audio_input.path)
+pub fn has_completed_recording_audio(
+    request: RunCompletedRecordingTranscriptionRequest,
+    recorder_service: State<'_, RecorderService>,
+) -> bool {
+    recorder_service
+        .completed_recording(&request.session_id)
+        .is_ok_and(|recording| local_audio_file_exists(&recording.audio_input.path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RunCompletedRecordingTranscriptionRequest;
+    use serde_json::{from_value, json};
+
+    #[test]
+    fn transcription_ipc_accepts_only_a_session_id() {
+        assert!(
+            from_value::<RunCompletedRecordingTranscriptionRequest>(json!({
+                "sessionId": "recording-1"
+            }))
+            .is_ok()
+        );
+        assert!(
+            from_value::<RunCompletedRecordingTranscriptionRequest>(json!({
+                "sessionId": "recording-1",
+                "audioInput": { "path": "arbitrary.txt", "mimeType": "audio/wav" }
+            }))
+            .is_err()
+        );
+    }
 }

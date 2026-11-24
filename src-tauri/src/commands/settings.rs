@@ -1,6 +1,9 @@
+use crate::app_settings::{read_settings, write_settings};
 use crate::secret_store::SecretStoreService;
 use crate::shortcut::{self, RecordingShortcutStatus, ShortcutService};
+use std::collections::BTreeMap;
 use tauri::{AppHandle, State};
+use tauri_plugin_store::JsonValue;
 
 #[tauri::command]
 pub fn get_recording_shortcut_status(
@@ -44,4 +47,17 @@ pub fn clear_gemini_api_key(
     secret_store_service
         .clear_gemini_api_key()
         .map_err(|error| format!("failed to clear Gemini API key: {error}"))
+}
+
+#[tauri::command]
+pub fn load_app_settings(app: AppHandle) -> Result<BTreeMap<&'static str, JsonValue>, String> {
+    read_settings(&app)
+}
+
+#[tauri::command]
+pub fn save_app_settings(
+    app: AppHandle,
+    settings: BTreeMap<String, JsonValue>,
+) -> Result<(), String> {
+    write_settings(&app, settings)
 }

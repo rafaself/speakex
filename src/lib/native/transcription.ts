@@ -8,12 +8,6 @@ export interface Transcript {
   durationMs: number | null;
 }
 
-export interface TranscriptionAudioInput {
-  path: string;
-  mimeType: string;
-  durationMs: number | null;
-}
-
 export interface RunCompletedRecordingTranscriptionResult {
   transcript: Transcript;
   historyId: string | null;
@@ -29,21 +23,17 @@ export interface RunCompletedRecordingTranscriptionResult {
 }
 
 export async function runCompletedRecordingTranscription(
-  audioInput: TranscriptionAudioInput
+  sessionId: string
 ): Promise<RunCompletedRecordingTranscriptionResult> {
   return invoke<RunCompletedRecordingTranscriptionResult>("run_completed_recording_transcription", {
-    request: {
-      audioInput
-    }
+    request: { sessionId }
   });
 }
 
 export async function hasCompletedRecordingAudio(
-  audioInput: TranscriptionAudioInput
+  sessionId: string
 ): Promise<boolean> {
   return invoke<boolean>("has_completed_recording_audio", {
-    request: {
-      audioInput
-    }
+    request: { sessionId }
   });
 }

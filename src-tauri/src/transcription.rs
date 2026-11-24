@@ -17,7 +17,7 @@ const GEMINI_UPLOAD_CONTENT_LENGTH_HEADER: &str = "X-Goog-Upload-Header-Content-
 const GEMINI_UPLOAD_CONTENT_TYPE_HEADER: &str = "X-Goog-Upload-Header-Content-Type";
 const DEFAULT_GEMINI_PROMPT: &str = "Transcribe the provided audio as plain text. Return only the transcription without summaries, speaker-label guesses, or extra commentary.";
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioInput {
     pub path: PathBuf,

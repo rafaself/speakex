@@ -1,15 +1,77 @@
+use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_store::StoreExt;
+use tauri_plugin_store::{JsonValue, StoreExt};
 
 pub const SETTINGS_STORE_PATH: &str = "settings.json";
 
 const AUTO_COPY_KEY: &str = "auto_copy";
+const PROVIDER_KEY: &str = "default_provider";
 const DEFAULT_LANGUAGE_KEY: &str = "default_language";
 const PASTE_AFTER_SHORTCUT_RECORDING_KEY: &str = "paste_after_shortcut_recording";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
 const SAVE_TRANSCRIPTION_HISTORY_KEY: &str = "save_transcription_history";
 const SELECTED_MICROPHONE_KEY: &str = "selected_microphone";
 const SHORTCUT_KEY: &str = "shortcut";
+
+const SETTINGS_KEYS: [&str; 8] = [
+    PROVIDER_KEY,
+    DEFAULT_LANGUAGE_KEY,
+    SHORTCUT_KEY,
+    PASTE_AFTER_SHORTCUT_RECORDING_KEY,
+    AUTO_COPY_KEY,
+    SAVE_AUDIO_FILES_KEY,
+    SAVE_TRANSCRIPTION_HISTORY_KEY,
+    SELECTED_MICROPHONE_KEY,
+];
+
+pub(crate) fn read_settings<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<BTreeMap<&'static str, JsonValue>, String> {
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    Ok(SETTINGS_KEYS
+        .into_iter()
+        .filter_map(|key| store.get(key).map(|value| (key, value)))
+        .collect())
+}
+
+pub(crate) fn write_settings<R: Runtime>(
+    app: &AppHandle<R>,
+    settings: BTreeMap<String, JsonValue>,
+) -> Result<(), String> {
+    validate_settings(&settings)?;
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    for (key, value) in settings {
+        store.set(key, value);
+    }
+    store.save().map_err(|_| "Unable to save settings.".into())
+}
+
+fn validate_settings(settings: &BTreeMap<String, JsonValue>) -> Result<(), String> {
+    if settings.len() != SETTINGS_KEYS.len() {
+        return Err("Invalid application settings.".into());
+    }
+    for (key, value) in settings {
+        let valid = match key.as_str() {
+            AUTO_COPY_KEY
+            | SAVE_AUDIO_FILES_KEY
+            | SAVE_TRANSCRIPTION_HISTORY_KEY
+            | PASTE_AFTER_SHORTCUT_RECORDING_KEY => value.is_boolean(),
+            PROVIDER_KEY => value.as_str() == Some("gemini"),
+            DEFAULT_LANGUAGE_KEY => value.as_str().is_some_and(|text| text.len() <= 64),
+            SELECTED_MICROPHONE_KEY => value.as_str().is_some_and(|text| text.len() <= 512),
+            SHORTCUT_KEY => value.is_null() || value.as_str().is_some_and(|text| text.len() <= 128),
+            _ => false,
+        };
+        if !valid {
+            return Err("Invalid application settings.".into());
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptionSettings {

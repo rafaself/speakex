@@ -804,6 +804,10 @@
 </main>
 
 <style>
+  :global(.app-root) {
+    display: contents;
+  }
+
   :global(body) {
     margin: 0;
     min-width: 320px;
