@@ -24,7 +24,7 @@ const GEMINI_UPLOAD_CONTENT_TYPE_HEADER: &str = "X-Goog-Upload-Header-Content-Ty
 const DEFAULT_GEMINI_PROMPT: &str = "Transcribe the provided audio as plain text. Return only the transcription without summaries, speaker-label guesses, or extra commentary.";
 
 pub const GEMINI_PROVIDER_NAME: &str = "gemini";
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 #[derive(Clone)]
 pub struct GeminiProvider {
@@ -280,6 +280,7 @@ fn extract_gemini_transcript_text(response: &GeminiGenerateContentResponse) -> O
         .iter()
         .filter_map(|candidate| candidate.content.as_ref())
         .flat_map(|content| content.parts.iter())
+        .filter(|part| !part.thought)
         .filter_map(|part| part.text.as_deref())
         .map(str::trim)
         .filter(|text| !text.is_empty())
@@ -361,6 +362,8 @@ struct GeminiResponseContent {
 #[derive(Debug, Deserialize)]
 struct GeminiResponsePart {
     text: Option<String>,
+    #[serde(default)]
+    thought: bool,
 }
 
 #[cfg(test)]
@@ -687,17 +690,26 @@ mod tests {
     }
 
     #[test]
-    fn extract_gemini_transcript_text_collects_non_empty_text_parts() {
+    fn extract_gemini_transcript_text_keeps_only_non_empty_transcript_parts() {
         let response = GeminiGenerateContentResponse {
             candidates: vec![super::GeminiCandidate {
                 content: Some(GeminiResponseContent {
                     parts: vec![
                         GeminiResponsePart {
                             text: Some(" First line ".to_string()),
+                            thought: false,
                         },
-                        GeminiResponsePart { text: None },
+                        GeminiResponsePart {
+                            text: None,
+                            thought: false,
+                        },
+                        GeminiResponsePart {
+                            text: Some("Internal reasoning".into()),
+                            thought: true,
+                        },
                         GeminiResponsePart {
                             text: Some("Second line".to_string()),
+                            thought: false,
                         },
                     ],
                 }),
