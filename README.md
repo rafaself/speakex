@@ -15,16 +15,14 @@ The current MVP lets you record audio from the main window, tray, or global shor
 ## Repository docs
 
 - `docs/architecture/project-structure.md` — repository map and directory responsibilities
-- `docs/architecture/frontend.md` — frontend boundaries and refactor direction
-- `docs/architecture/tauri-backend.md` — backend boundaries and refactor direction
+- `docs/architecture/frontend.md` — frontend boundaries
+- `docs/architecture/tauri-backend.md` — backend boundaries and data handling
 - `docs/contributing/validation.md` — validation commands and environment notes
 - `AGENTS.md` — short operational map for agents and contributors
 
 ## Development
 
-- `npm install` — install frontend dependencies
-- `npm run dev` — start the frontend dev server
-- `npm run tauri dev` — run the desktop app in development; on Linux hosts this automatically uses the `speakex-dev` Toolbox container
+Use Node 24 and npm. Run `npm ci` to install the locked frontend dependencies.
 
 ## Scripts
 
@@ -48,6 +46,8 @@ SpeakEx is currently configured for a Linux-first AppImage packaging path. The o
 
 On Fedora, tray support depends on the desktop environment: KDE/Xfce-style trays work normally, while Fedora Workstation GNOME needs the AppIndicator/KStatusNotifierItem extension (`gnome-shell-extension-appindicator`) to show the SpeakEx tray icon.
 
-## Notes
+## Privacy and license
 
-SpeakEx is currently packaged and validated as a desktop MVP with a Linux-first release path and cross-platform no-bundle CI checks. Detailed transcription state, settings, and history stay on the local machine, while Gemini is the current transcription provider for completed recordings.
+Recordings are sent to Gemini only when transcription runs. Local history and retained audio follow the settings in SpeakEx. The [backend guide](docs/architecture/tauri-backend.md) describes the pending recording and remote file cleanup policies.
+
+SpeakEx is available under the [MIT license](LICENSE).

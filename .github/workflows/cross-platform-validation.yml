@@ -21,12 +21,14 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Set up Rust
@@ -57,6 +59,9 @@ jobs:
       - name: Check frontend
         run: npm run check
 
+      - name: Test frontend
+        run: npm run test
+
       - name: Build frontend
         run: npm run build
 
@@ -65,14 +70,16 @@ jobs:
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
 
       - name: Check Rust
-        run: cargo check --manifest-path src-tauri/Cargo.toml
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Lint Rust
         if: runner.os == 'Linux'
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Test Rust
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri app
+        env:
+          SPEAKEX_SKIP_TOOLBOX: "1"
         run: npm run tauri build -- --debug --no-bundle

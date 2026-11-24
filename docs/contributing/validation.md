@@ -4,10 +4,10 @@ This document is the source of truth for repository validation commands and envi
 
 ## Package Manager
 
-SpeakEx currently uses `npm` as the canonical frontend package manager.
+Use npm and the Node version in `.nvmrc`. The CI matrix uses Node 24 and stable Rust.
 
-- Local install: `npm install`
-- CI install: `npm ci`
+- Local clean install with `npm ci`
+- Use `npm install` when updating dependencies
 
 Repository scripts, README examples, and the GitHub Actions workflow are aligned to `npm`.
 
@@ -27,9 +27,9 @@ For structural frontend changes, prefer this order:
 ## Rust And Tauri Validation
 
 - Format check: `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`
-- Type and dependency check: `cargo check --manifest-path src-tauri/Cargo.toml`
-- Rust tests: `cargo test --manifest-path src-tauri/Cargo.toml`
-- Lint: `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
+- Type and dependency check: `cargo check --locked --manifest-path src-tauri/Cargo.toml`
+- Rust tests: `cargo test --locked --manifest-path src-tauri/Cargo.toml`
+- Lint: `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
 
 For broader desktop validation, also run:
 
@@ -38,10 +38,28 @@ For broader desktop validation, also run:
 ## Linux Notes
 
 - On Linux hosts, `npm run tauri dev` and `npm run tauri build` go through `scripts/run-tauri.mjs`.
-- That wrapper expects the `speakex-dev` Toolbox container unless it is already running inside a compatible container.
+- The wrapper uses the `speakex-dev` Toolbox container by default. With the native dependencies available locally, set `SPEAKEX_SKIP_TOOLBOX=1`. Linux CI sets this after installing the desktop libraries.
 - The build wrapper sets `NO_STRIP=1` for Linux packaging builds to avoid the known AppImage strip failure on `.relr.dyn` libraries.
 - On Fedora, the tray runtime dependency is `libayatana-appindicator-gtk3`.
 - On Fedora Workstation with GNOME, the tray icon is not shown by default; users need the AppIndicator/KStatusNotifierItem shell extension (`gnome-shell-extension-appindicator`) for the SpeakEx tray to appear.
+
+## Linux runtime smoke test
+
+Install `pactl` and `parec` for direct per-stream device selection on PulseAudio or PipeWire's PulseAudio server. Linux falls back to CPAL when the PulseAudio tools or server are unavailable.
+
+For the opt-in audio test, use a private PulseAudio-compatible server with two synthetic sources named `speakex_test_default` and `speakex_test_selected`. Set the first as that server's default and set `PULSE_SERVER` to its private socket. Run the following command.
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml captures_selected_linux_source_without_changing_default -- --ignored
+```
+
+If the selected source came from a removable module on the private server, set `SPEAKEX_TEST_SELECTED_MODULE` to that module ID to exercise disconnection. Set `SPEAKEX_TEST_EXPECT_REROUTE=1` when the private server moves the stream to its default source. SpeakEx then discards the affected recording. The other case verifies partial WAV preservation.
+
+For CSP, launch the binary from the no-bundle Tauri build in a clean profile. Check the rendered recording and settings views, native settings and recording IPC, and that the WebView blocks inline script injection. This runtime smoke check is separate from the cross-platform compile and test job.
+
+## Dependency audits
+
+Use `npm audit` for the entire frontend lockfile and `npm audit --omit=dev` for npm production dependencies. Use `cargo audit --file src-tauri/Cargo.lock` for Rust. Review the dependency path and affected application surface when auditing. The desktop WebView ships static assets. It has no SvelteKit server, server-side cookies, form actions, or remote functions.
 
 ## Environment Limitations
 
@@ -53,4 +71,4 @@ Rust validation can fail in this environment when desktop system libraries requi
 
 ## CI Surface
 
-The repository includes `.github/workflows/cross-platform-validation.yml` for cross-platform no-bundle validation on Linux, macOS, and Windows. Keep contributor guidance aligned with that workflow when commands change.
+The matrix runs npm unit and integration tests, frontend type-checks and builds, Rust checks and tests, and Tauri no-bundle builds on Linux, macOS, and Windows. The Linux job also checks Rust formatting and Clippy. Provider tests use doubles and run without Gemini credentials. A successful build establishes build compatibility. Native audio, keychain, clipboard, notifications, and shortcuts need platform runtime checks.

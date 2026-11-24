@@ -7,6 +7,8 @@ This document is the repository map for SpeakEx. It explains where code belongs 
 ```text
 .
 ├─ README.md                     Product overview and quick start
+├─ LICENSE                       MIT license
+├─ package-lock.json             npm dependency lockfile
 ├─ AGENTS.md                     Repository-wide agent instructions
 ├─ docs/                         Architecture and contributor documentation
 ├─ scripts/                      Developer and build wrappers
@@ -43,7 +45,9 @@ src/
 ```text
 src-tauri/
 ├─ src/                          Rust app bootstrap and backend modules
-│  └─ commands/                  Grouped Tauri command handlers by domain
+│  ├─ commands/                  Grouped Tauri command handlers by domain
+│  ├─ recorder/                  Platform-specific capture
+│  └─ gemini/                    Provider HTTP transport and cleanup recovery
 ├─ migrations/                   SQLite schema migrations
 ├─ capabilities/                 Tauri capability manifests
 ├─ icons/                        Desktop app icons
@@ -66,11 +70,6 @@ These directories are build outputs, not source-of-truth code:
 
 Do not treat generated output as implementation surface during refactors.
 
-## Current Structural Priorities
+## Workspace composition
 
-The current codebase is functional, but two files are the main orchestration hotspots:
-
-- `src/routes/+page.svelte`
-- `src-tauri/src/lib.rs` before command registration is fully reduced to a thin facade
-
-When refactoring structure, reduce those files first before splitting medium-sized files that are still reasonably cohesive.
+The Svelte route wires feature controllers to views. Native adapters own WebView calls and subscriptions. The Rust entry point wires recorder, provider, storage, and desktop integrations. The recorder lifecycle, recording files, application workflow, and provider transport each own their respective state.
