@@ -79,6 +79,34 @@ impl CleanupJournal {
             .map_err(journal_error)
     }
 
+    pub(super) fn defer(
+        &self,
+        name: &str,
+        retry_after_seconds: Option<u64>,
+    ) -> Result<(), TranscriptionProviderError> {
+        self.defer_at(name, retry_after_seconds, now())
+    }
+
+    fn defer_at(
+        &self,
+        name: &str,
+        retry_after_seconds: Option<u64>,
+        now: i64,
+    ) -> Result<(), TranscriptionProviderError> {
+        // When the delay cannot be interpreted safely, rely on the provider's expiry.
+        let delay = retry_after_seconds
+            .unwrap_or(FILE_EXPIRATION_SECONDS as u64)
+            .min(FILE_EXPIRATION_SECONDS as u64);
+        self.open()?
+            .execute(
+                "UPDATE gemini_pending_cleanup SET retry_at = MIN(expires_at, MAX(retry_at, ?2))
+                 WHERE remote_name = ?1",
+                params![name, now + delay as i64],
+            )
+            .map_err(journal_error)?;
+        Ok(())
+    }
+
     pub(super) fn forget(&self, name: &str) -> Result<(), TranscriptionProviderError> {
         self.open()?
             .execute(
@@ -151,6 +179,11 @@ mod tests {
             restarted.due_at(eligible + RETRY_INTERVAL_SECONDS).unwrap(),
             vec![name]
         );
+        restarted.defer_at(name, Some(3600), eligible).unwrap();
+        assert!(restarted.due_at(eligible + 3599).unwrap().is_empty());
+        assert_eq!(restarted.due_at(eligible + 3600).unwrap(), vec![name]);
+        restarted.defer_at(name, None, eligible + 3600).unwrap();
+        assert!(restarted.due_at(eligible + 7200).unwrap().is_empty());
         restarted.forget(name).unwrap();
         restarted.track_at(name, 300).unwrap();
         assert!(restarted

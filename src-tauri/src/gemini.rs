@@ -77,7 +77,10 @@ impl GeminiProvider {
         let api_key = self.api_key_provider.read_gemini_api_key()?;
         for name in due {
             if journal.claim(&name)? {
-                if let Err(error) = self.api_client.delete_file(&api_key, &name) {
+                if let Err(error) =
+                    self.api_client
+                        .delete_file(&api_key, &name, CleanupMode::Established)
+                {
                     eprintln!("Gemini cleanup retry could not confirm deletion: {error}");
                 }
             }
@@ -144,7 +147,10 @@ impl GeminiProvider {
                 let cleanup = failure
                     .remote_name
                     .as_deref()
-                    .map(|name| self.api_client.delete_file(&api_key, name))
+                    .map(|name| {
+                        self.api_client
+                            .delete_file(&api_key, name, CleanupMode::UploadUnconfirmed)
+                    })
                     .transpose();
                 return Err(match cleanup {
                     Ok(_) => failure.error,
@@ -156,7 +162,9 @@ impl GeminiProvider {
         let generated = self
             .api_client
             .generate_content(&api_key, &uploaded, &options);
-        let cleanup = self.api_client.delete_file(&api_key, &uploaded.name);
+        let cleanup =
+            self.api_client
+                .delete_file(&api_key, &uploaded.name, CleanupMode::Established);
         let text = generated.map_err(|error| match &cleanup {
             Ok(()) => error,
             Err(cleanup_error) => with_cleanup_error(error, cleanup_error.clone()),
@@ -210,8 +218,18 @@ trait GeminiApiClient: Send + Sync {
         options: &ResolvedGeminiOptions,
     ) -> Result<String, TranscriptionProviderError>;
 
-    fn delete_file(&self, api_key: &str, file_name: &str)
-        -> Result<(), TranscriptionProviderError>;
+    fn delete_file(
+        &self,
+        api_key: &str,
+        file_name: &str,
+        mode: CleanupMode,
+    ) -> Result<(), TranscriptionProviderError>;
+}
+
+#[derive(Clone, Copy)]
+enum CleanupMode {
+    Established,
+    UploadUnconfirmed,
 }
 
 #[derive(Clone, Debug)]
@@ -899,6 +917,7 @@ mod tests {
             &self,
             api_key: &str,
             file_name: &str,
+            _mode: super::CleanupMode,
         ) -> Result<(), TranscriptionProviderError> {
             self.delete_calls
                 .lock()

@@ -175,7 +175,12 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
             .ok_or_else(|| "Gemini transcription response did not contain transcript text".into())
     }
 
-    fn delete_file(&self, api_key: &str, name: &str) -> Result<(), TranscriptionProviderError> {
+    fn delete_file(
+        &self,
+        api_key: &str,
+        name: &str,
+        mode: CleanupMode,
+    ) -> Result<(), TranscriptionProviderError> {
         if !is_owned_file_name(name) {
             return Err("Invalid Gemini file resource.".into());
         }
@@ -190,9 +195,10 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
                 .header(GEMINI_API_KEY_HEADER, key.clone())
                 .timeout(DELETE_TIMEOUT)
                 .send();
-            if response.as_ref().is_ok_and(|response| {
-                response.status().is_success() || response.status() == StatusCode::NOT_FOUND
-            }) {
+            if response
+                .as_ref()
+                .is_ok_and(|response| cleanup_confirmed(response.status(), mode))
+            {
                 if let Some(journal) = &self.journal {
                     if let Err(error) = journal.forget(name) {
                         eprintln!("Gemini deletion succeeded, but recovery state could not be updated: {error}");
@@ -205,13 +211,29 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
             match delete_retry_delay(&response, attempt, jitter) {
                 Some(delay) => std::thread::sleep(delay),
                 None => {
+                    if let (Some(journal), Ok(response)) = (&self.journal, &response) {
+                        if let Some(value) = response.headers().get(RETRY_AFTER) {
+                            if let Err(error) = journal.defer(name, numeric_retry_after(value)) {
+                                eprintln!("Gemini cleanup delay could not be saved: {error}");
+                            }
+                        }
+                    }
                     return ensure_success(response, "Gemini uploaded-file cleanup failed")
-                        .map(|_| ())
+                        .map(|_| ());
                 }
             }
             attempt += 1;
         }
     }
+}
+
+fn cleanup_confirmed(status: StatusCode, mode: CleanupMode) -> bool {
+    status.is_success()
+        || (matches!(mode, CleanupMode::Established) && status == StatusCode::NOT_FOUND)
+}
+
+fn numeric_retry_after(header: &HeaderValue) -> Option<u64> {
+    header.to_str().ok()?.trim().parse().ok()
 }
 
 fn is_owned_file_name(name: &str) -> bool {
@@ -276,7 +298,7 @@ fn bounded_retry_delay(
         None => backoff,
         Some(value) => {
             // If the server supplies a date or an invalid delay, stop rather than retry early.
-            let seconds: u64 = value.to_str().ok()?.parse().ok()?;
+            let seconds = numeric_retry_after(value)?;
             backoff.max(Duration::from_secs(seconds))
         }
     };
@@ -325,6 +347,22 @@ fn read_json<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_file_after_ambiguous_upload_requires_later_confirmation() {
+        assert!(!cleanup_confirmed(
+            StatusCode::NOT_FOUND,
+            CleanupMode::UploadUnconfirmed
+        ));
+        assert!(cleanup_confirmed(
+            StatusCode::NOT_FOUND,
+            CleanupMode::Established
+        ));
+        assert!(cleanup_confirmed(
+            StatusCode::NO_CONTENT,
+            CleanupMode::UploadUnconfirmed
+        ));
+    }
 
     #[test]
     fn deletion_only_accepts_speakex_file_names() {
