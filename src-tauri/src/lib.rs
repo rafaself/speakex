@@ -1,5 +1,6 @@
 mod app_settings;
 mod commands;
+mod gemini;
 pub mod history_database;
 pub mod history_repository;
 pub mod manual_flow;
@@ -42,7 +43,11 @@ pub fn run() {
 
             let pending_dir = recording_files::prepare_recording_directory(&recordings_dir)?;
             app.manage(RecorderService::new(pending_dir));
-            app.manage(SecretStoreService::new());
+            let secret_store = SecretStoreService::new();
+            app.manage(transcription::TranscriptionService::new(
+                std::sync::Arc::new(gemini::GeminiProvider::new(secret_store.clone())),
+            ));
+            app.manage(secret_store);
             app.manage(tray::AppExitState::default());
             app.manage(ShortcutService::default());
             tray::initialize(app.handle()).map_err(io::Error::other)?;

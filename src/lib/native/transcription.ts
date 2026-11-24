@@ -10,6 +10,7 @@ export interface Transcript {
 
 export interface RunCompletedRecordingTranscriptionResult {
   transcript: Transcript;
+  remoteCleanupError: string | null;
   historyId: string | null;
   historySaved: boolean;
   historyError: string | null;

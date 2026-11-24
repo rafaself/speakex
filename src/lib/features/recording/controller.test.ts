@@ -312,6 +312,7 @@ describe("createRecordingController", () => {
         language: "en-US",
         durationMs: 42_000
       },
+      remoteCleanupError: null,
       historyId: "history-1",
       historySaved: true,
       historyError: null,
@@ -453,6 +454,7 @@ describe("createRecordingController", () => {
         language: "en-US",
         durationMs: 42_000
       },
+      remoteCleanupError: null,
       historyId: "history-1",
       historySaved: true,
       historyError: null,
@@ -487,6 +489,7 @@ describe("createRecordingController", () => {
       durationMs: 42_000
     });
     expect(state.latestManualTranscriptionResult).toMatchObject({
+      remoteCleanupError: null,
       historyId: "history-1",
       historySaved: true
     });

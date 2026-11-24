@@ -1,13 +1,10 @@
-use std::sync::Arc;
-
 use crate::app_settings::{load_selected_microphone_name, load_transcription_settings};
 use crate::history_database::HistoryDatabase;
 use crate::history_repository::HistoryRepository;
 use crate::manual_flow::{ManualTranscriptionFlow, ManualTranscriptionSettings};
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
-use crate::secret_store::SecretStoreService;
-use crate::transcription::{GeminiProvider, TranscriptionService};
+use crate::transcription::TranscriptionService;
 use crate::tray::{self, MAIN_WINDOW_LABEL};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -116,14 +113,12 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
     let history_database = app
         .try_state::<HistoryDatabase>()
         .ok_or_else(|| "history database is unavailable for shortcut transcription".to_string())?;
-    let secret_store_service = app.try_state::<SecretStoreService>().ok_or_else(|| {
-        "secret store service is unavailable for shortcut transcription".to_string()
-    })?;
+    let transcription_service = app
+        .try_state::<TranscriptionService>()
+        .ok_or_else(|| "transcription service is unavailable".to_string())?;
     let settings = load_transcription_settings(&app)?;
     let flow = ManualTranscriptionFlow::new(
-        TranscriptionService::new(Arc::new(GeminiProvider::new(
-            secret_store_service.inner().clone(),
-        ))),
+        transcription_service.inner().clone(),
         HistoryRepository::new(history_database.inner().clone()),
         app.clone(),
     );
@@ -139,6 +134,10 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
             },
         )
         .await?;
+
+    if result.remote_cleanup_error.is_some() {
+        notifications::notify_remote_cleanup_warning(&app, true);
+    }
 
     if !result.pasted_to_active_input {
         if let Some(error) = result.paste_error {

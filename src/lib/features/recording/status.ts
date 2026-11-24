@@ -139,7 +139,7 @@ export function buildCompletedRecordingStatus(args: {
 export function collectOutcomeWarnings(
   result: RunCompletedRecordingTranscriptionResult
 ): string[] {
-  return [result.historyError, result.clipboardError, result.pasteError, result.audioDeleteError].filter(
+  return [result.remoteCleanupError, result.historyError, result.clipboardError, result.pasteError, result.audioDeleteError].filter(
     (value): value is string => typeof value === "string" && value.trim() !== ""
   );
 }
@@ -212,8 +212,9 @@ export function buildCompletedManualStatus(args: {
   const outcomeSummary = [
     describeManualHistoryOutcome(args.result, args.settings.saveTranscriptionHistory),
     describeManualClipboardOutcome(args.result, args.settings.autoCopy),
-    describeManualAudioOutcome(args.result, args.settings.saveAudioFiles)
-  ].join(" ");
+    describeManualAudioOutcome(args.result, args.settings.saveAudioFiles),
+    args.result.remoteCleanupError
+  ].filter(Boolean).join(" ");
   const warnings = collectOutcomeWarnings(args.result);
 
   return getAppStatusForPhase("completed", {

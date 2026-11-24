@@ -29,6 +29,19 @@ pub fn notify_shortcut_transcription_failed<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+pub fn notify_remote_cleanup_warning<R: Runtime>(app: &AppHandle<R>, shortcut: bool) {
+    let title = "Gemini audio cleanup failed";
+    let body = "Gemini may keep the uploaded recording until it expires.";
+    let result = if shortcut {
+        show_if_main_window_inactive(app, title, body)
+    } else {
+        show_if_main_window_hidden(app, title, body)
+    };
+    if result.is_err() {
+        eprintln!("failed to send Gemini audio cleanup notification");
+    }
+}
+
 fn show_if_main_window_hidden<R: Runtime>(
     app: &AppHandle<R>,
     title: &str,

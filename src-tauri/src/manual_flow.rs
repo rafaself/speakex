@@ -27,6 +27,7 @@ pub struct ManualTranscriptionSettings {
 #[serde(rename_all = "camelCase")]
 pub struct RunCompletedRecordingTranscriptionResult {
     pub transcript: Transcript,
+    pub remote_cleanup_error: Option<String>,
     pub history_id: Option<String>,
     pub history_saved: bool,
     pub history_error: Option<String>,
@@ -143,7 +144,7 @@ impl ManualTranscriptionFlow {
             ));
         }
 
-        let transcript = self
+        let outcome = self
             .transcription_service
             .transcribe(
                 audio_input.clone(),
@@ -155,6 +156,7 @@ impl ManualTranscriptionFlow {
             .await
             .map_err(|error| format!("Transcription failed: {error}"))?;
 
+        let transcript = outcome.transcript;
         let should_copy = settings.auto_copy || settings.paste_after_transcription;
         let clipboard_error = if should_copy {
             self.clipboard_writer.write_text(&transcript.text).err()
@@ -172,6 +174,7 @@ impl ManualTranscriptionFlow {
 
         let mut result = RunCompletedRecordingTranscriptionResult {
             transcript,
+            remote_cleanup_error: outcome.remote_cleanup_error,
             history_id: None,
             history_saved: false,
             history_error: None,
@@ -239,6 +242,7 @@ impl ManualTranscriptionFlow {
                 result.clipboard_error.as_deref(),
                 result.paste_error.as_deref(),
                 result.audio_delete_error.as_deref(),
+                result.remote_cleanup_error.as_deref(),
             ]);
             let path = result
                 .retained_audio_path
@@ -277,6 +281,7 @@ impl ManualTranscriptionFlow {
                     result.clipboard_error.as_deref(),
                     result.paste_error.as_deref(),
                     result.audio_delete_error.as_deref(),
+                    result.remote_cleanup_error.as_deref(),
                 ]),
             })
     }
@@ -419,7 +424,7 @@ mod tests {
     };
     use crate::history_repository::NewHistoryTranscription;
     use crate::transcription::{
-        AudioInput, Transcript, TranscriptionOptions, TranscriptionProvider,
+        AudioInput, Transcript, TranscriptionOptions, TranscriptionOutcome, TranscriptionProvider,
         TranscriptionProviderError, TranscriptionService,
     };
     use std::{
@@ -891,15 +896,18 @@ mod tests {
             &self,
             input: AudioInput,
             options: TranscriptionOptions,
-        ) -> Result<Transcript, TranscriptionProviderError> {
+        ) -> Result<TranscriptionOutcome, TranscriptionProviderError> {
             self.calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(Transcript {
-                text: self.transcript_text.clone(),
-                provider: "gemini".to_string(),
-                model: Some("gemini-2.5-flash".to_string()),
-                language: options.language,
-                duration_ms: input.duration_ms,
+            Ok(TranscriptionOutcome {
+                transcript: Transcript {
+                    text: self.transcript_text.clone(),
+                    provider: "gemini".to_string(),
+                    model: Some("gemini-2.5-flash".to_string()),
+                    language: options.language,
+                    duration_ms: input.duration_ms,
+                },
+                remote_cleanup_error: None,
             })
         }
 

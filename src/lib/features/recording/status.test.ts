@@ -77,6 +77,7 @@ describe("recording status helpers", () => {
           language: "en-US",
           durationMs: 5_000
         },
+        remoteCleanupError: null,
         historyId: "history-1",
         historySaved: true,
         historyError: "History warning",
@@ -114,6 +115,7 @@ describe("recording status helpers", () => {
           language: "en-US",
           durationMs: 42_000
         },
+        remoteCleanupError: null,
         historyId: "history-1",
         historySaved: true,
         historyError: "History warning",
@@ -174,6 +176,7 @@ describe("recording status helpers", () => {
             language: "en-US",
             durationMs: 42_000
           },
+          remoteCleanupError: null,
           historyId: null,
           historySaved: false,
           historyError: null,

@@ -6,10 +6,8 @@ use crate::manual_flow::{
 };
 use crate::notifications;
 use crate::recorder::RecorderService;
-use crate::secret_store::SecretStoreService;
-use crate::transcription::{GeminiProvider, TranscriptionService};
+use crate::transcription::TranscriptionService;
 use serde::Deserialize;
-use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 #[derive(Debug, Deserialize)]
@@ -24,33 +22,40 @@ pub async fn run_completed_recording_transcription(
     request: RunCompletedRecordingTranscriptionRequest,
     recorder_service: State<'_, RecorderService>,
     history_database: tauri::State<'_, HistoryDatabase>,
-    secret_store_service: State<'_, SecretStoreService>,
+    transcription_service: State<'_, TranscriptionService>,
 ) -> Result<RunCompletedRecordingTranscriptionResult, String> {
     let recording = recorder_service.completed_recording(&request.session_id)?;
     let settings = load_transcription_settings(&app)?;
     let manual_flow = ManualTranscriptionFlow::new(
-        TranscriptionService::new(Arc::new(GeminiProvider::new(
-            secret_store_service.inner().clone(),
-        ))),
+        transcription_service.inner().clone(),
         HistoryRepository::new(history_database.inner().clone()),
         app.clone(),
     );
 
-    match manual_flow
-        .run_recording(
-            recording,
-            ManualTranscriptionSettings {
-                default_language: settings.default_language,
-                auto_copy: settings.auto_copy,
-                save_audio_files: settings.save_audio_files,
-                save_transcription_history: settings.save_transcription_history,
-                paste_after_transcription: false,
-            },
-        )
-        .await
-    {
+    let outcome = tauri::async_runtime::spawn(async move {
+        manual_flow
+            .run_recording(
+                recording,
+                ManualTranscriptionSettings {
+                    default_language: settings.default_language,
+                    auto_copy: settings.auto_copy,
+                    save_audio_files: settings.save_audio_files,
+                    save_transcription_history: settings.save_transcription_history,
+                    paste_after_transcription: false,
+                },
+            )
+            .await
+    })
+    .await
+    .map_err(|_| "Transcription task stopped unexpectedly.")?;
+
+    match outcome {
         Ok(result) => {
-            notifications::notify_manual_transcription_completed(&app);
+            if result.remote_cleanup_error.is_some() {
+                notifications::notify_remote_cleanup_warning(&app, false);
+            } else {
+                notifications::notify_manual_transcription_completed(&app);
+            }
             Ok(result)
         }
         Err(error) => {

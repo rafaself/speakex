@@ -216,6 +216,7 @@ describe("+page integration", () => {
         language: "en-US",
         durationMs: 42_000
       },
+      remoteCleanupError: null,
       historyId: "entry-3",
       historySaved: true,
       historyError: null,
