@@ -1,8 +1,9 @@
 [package]
 name = "speakex"
 version = "0.1.0"
-description = "Local-first desktop transcription app scaffold built with Tauri v2"
+description = "Local-first desktop transcription app built with Tauri v2"
 authors = ["rafaself"]
+license = "MIT"
 edition = "2021"
 
 [lib]
@@ -16,7 +17,7 @@ tauri-build = { version = "2", features = [] }
 async-trait = "0.1"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-store = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 cpal = "0.15"
 keyring = "2.3.3"
