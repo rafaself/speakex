@@ -208,7 +208,7 @@ impl HistoryRepository {
     pub fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<(), String> {
         let connection = self.open_connection()?;
 
-        connection
+        let inserted = connection
             .execute(
                 "INSERT INTO transcriptions (
                     id,
@@ -222,7 +222,8 @@ impl HistoryRepository {
                     copied_to_clipboard,
                     error,
                     created_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 ON CONFLICT(id) DO NOTHING",
                 params![
                     entry.id,
                     entry.text,
@@ -237,6 +238,31 @@ impl HistoryRepository {
                 ],
             )
             .map_err(|error| format!("failed to save transcription {}: {error}", entry.id))?;
+
+        if inserted == 0 {
+            let existing = connection
+                .query_row(
+                    "SELECT EXISTS (
+                    SELECT 1 FROM transcriptions
+                    WHERE id = ?1 AND text = ?2 AND provider = ?3
+                    AND model IS ?4 AND language IS ?5 AND duration_ms IS ?6
+                )",
+                    params![
+                        entry.id,
+                        entry.text,
+                        entry.provider,
+                        entry.model,
+                        entry.language,
+                        entry.duration_ms
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(|error| format!("failed to verify the saved transcription: {error}"))?;
+
+            if !existing {
+                return Err("Recording conflicts with an existing transcription.".into());
+            }
+        }
 
         Ok(())
     }
@@ -349,13 +375,46 @@ fn map_error_log(row: &Row<'_>) -> rusqlite::Result<ErrorLogEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HistoryRepository, NewErrorLog};
+    use super::{HistoryRepository, NewErrorLog, NewHistoryTranscription};
     use crate::history_database::HistoryDatabase;
     use std::{
         env, fs,
         path::PathBuf,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn saving_the_same_transcription_twice_keeps_one_intended_entry() {
+        let path = create_test_database_path();
+        let repository = HistoryRepository::new(HistoryDatabase::from_path(path.clone()));
+        repository
+            .open_connection()
+            .unwrap()
+            .execute_batch(include_str!("../migrations/0001_create_transcriptions.sql"))
+            .unwrap();
+
+        let mut entry = NewHistoryTranscription {
+            id: "recording-test".into(),
+            text: "Original transcript".into(),
+            provider: "gemini".into(),
+            model: None,
+            language: None,
+            duration_ms: Some(200),
+            audio_path: None,
+            audio_deleted: false,
+            copied_to_clipboard: false,
+            error: None,
+        };
+        repository.save_transcription(&entry).unwrap();
+        repository.save_transcription(&entry).unwrap();
+        entry.text = "Different transcript".into();
+        assert!(repository.save_transcription(&entry).is_err());
+
+        let history = repository.get_history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].text, "Original transcript");
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn saves_lists_and_clears_error_logs() {
