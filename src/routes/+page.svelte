@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { get } from "svelte/store";
-  import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
 
   import Sidebar from "$lib/components/app-shell/Sidebar.svelte";
+  import { connectWindowChrome } from "$lib/native/window";
   import HistorySection from "$lib/components/home/HistorySection.svelte";
   import LogsSection from "$lib/components/home/LogsSection.svelte";
   import RecordingSection from "$lib/components/home/RecordingSection.svelte";
@@ -21,10 +21,7 @@
   import { createLogsController } from "$lib/features/logs/controller";
   import { mapHistoryEntry } from "$lib/features/history/presenters";
   import type { HistoryEntryViewModel } from "$lib/features/history/types";
-  import {
-    createRecordingController,
-    type LatestManualOutcomeSettings
-  } from "$lib/features/recording/controller";
+  import { createRecordingController } from "$lib/features/recording/controller";
   import { createSettingsController } from "$lib/features/settings/controller";
   import { type HistoryTranscription } from "$lib/native/history";
   import { createErrorLog, type ErrorLogEntry } from "$lib/native/logs";
@@ -45,15 +42,13 @@
     defaultRecordingInputOption,
     languageOptions,
     recordingInputOptions,
-    settingsDraft,
-    type DraftToggleKey
+    settingsDraft
   } from "$lib/stores/app-shell";
   import type {
     AppSection,
     GeminiApiKeyActionState,
     GeminiApiKeyPresenceState,
-    RecordedAudioMetadata,
-    RecordingTiming
+    RecordedAudioMetadata
   } from "$lib/types/app-shell";
 
   type SettingsState = "idle" | "loading" | "saving" | "error";
@@ -98,8 +93,6 @@
   let activeTranscriptionCommand: TranscriptionCommandState = null;
   let latestTranscript: Transcript | null = null;
   let latestManualTranscriptionResult: RunCompletedRecordingTranscriptionResult | null = null;
-  let latestManualOutcomeSettings: LatestManualOutcomeSettings | null = null;
-  let latestManualTranscriptionFailure: string | null = null;
   let latestCompletedRecordingMetadata: RecordedAudioMetadata | null = null;
   let recordingDevicesState: RecordingDevicesState = "loading";
   let recordingDevicesError = "";
@@ -107,7 +100,7 @@
   let recordingCommandState: RecordingCommandState = null;
   let activeRecordingSession: ActiveRecordingSession | null = null;
   let latestRecordingStatus: RecordingStatus | null = null;
-  let currentWindow: Window | null = null;
+  let windowChrome: ReturnType<typeof connectWindowChrome> = null;
   let isWindowMaximized = false;
 
   $: effectiveSelectedMicrophoneValue =
@@ -252,9 +245,9 @@
 
   async function initializeWorkspace() {
     await Promise.all([
-      hydrateSettings(),
-      refreshGeminiApiKeyPresence(false),
-      refreshRecordingShortcutStatus(false)
+      settingsController.hydrateSettings(),
+      settingsController.refreshGeminiApiKeyPresence(false),
+      settingsController.refreshRecordingShortcutStatus(false)
     ]);
     await recordingController.loadRecordingDevices();
     await recordingController.syncRecorderFromNative(true);
@@ -319,18 +312,6 @@
     reportErrorLog
   });
 
-  async function hydrateSettings() {
-    await settingsController.hydrateSettings();
-  }
-
-  async function refreshRecordingShortcutStatus(showFeedback = true) {
-    await settingsController.refreshRecordingShortcutStatus(showFeedback);
-  }
-
-  async function refreshGeminiApiKeyPresence(showFeedback = true) {
-    await settingsController.refreshGeminiApiKeyPresence(showFeedback);
-  }
-
   const historyController = createHistoryController({
     getHistoryState: () => historyState,
     setHistoryState: (state) => {
@@ -387,30 +368,6 @@
     getIsClearingLogs: () => isClearingLogs
   });
 
-  async function selectHistoryEntry(id: string) {
-    await historyController.selectHistoryEntry(id);
-  }
-
-  async function loadHistoryEntries(preferredSelectionId: string | null = null) {
-    await historyController.loadHistoryEntries(preferredSelectionId);
-  }
-
-  async function removeHistoryEntry(id: string) {
-    await historyController.removeHistoryEntry(id);
-  }
-
-  async function clearAllHistory() {
-    await historyController.clearAllHistory();
-  }
-
-  async function loadErrorLogs() {
-    await logsController.loadErrorLogs();
-  }
-
-  async function clearAllErrorLogs() {
-    await logsController.clearAllErrorLogs();
-  }
-
   async function reportErrorLog(entry: { scope: string; summary: string; detail: string }) {
     const detail = entry.detail.trim();
 
@@ -425,50 +382,16 @@
       });
 
       if (get(activeSection) === "logs") {
-        await loadErrorLogs();
+        await logsController.loadErrorLogs();
       }
     } catch {
-      // Error logging should not break the main user workflow.
+      console.warn("SpeakEx could not save an error log.");
     }
-  }
-
-  function updateLanguage(value: string) {
-    settingsController.updateLanguage(value);
-  }
-
-  function updateMicrophone(value: string) {
-    settingsController.updateMicrophone(value);
-  }
-
-  function toggleSetting(key: DraftToggleKey) {
-    settingsController.toggleSetting(key);
-  }
-
-  async function submitRecordingShortcut() {
-    await settingsController.submitRecordingShortcut();
-  }
-
-  async function submitGeminiApiKey() {
-    await settingsController.submitGeminiApiKey();
-  }
-
-  async function removeGeminiApiKeySetting() {
-    await settingsController.removeGeminiApiKey();
-  }
-
-  async function reapplyRecordingShortcutSetting() {
-    await settingsController.reapplySavedRecordingShortcut();
-  }
-
-  async function clearRecordingShortcutSetting() {
-    await settingsController.clearRecordingShortcutSetting();
   }
 
   function resetTranscriptionRun(options: { clearCompletedRecordingMetadata?: boolean } = {}) {
     latestTranscript = null;
     latestManualTranscriptionResult = null;
-    latestManualOutcomeSettings = null;
-    latestManualTranscriptionFailure = null;
 
     if (options.clearCompletedRecordingMetadata) {
       latestCompletedRecordingMetadata = null;
@@ -483,37 +406,16 @@
     syncIdleStatus();
   }
 
-  function resolveCurrentWindow() {
-    try {
-      return getCurrentWindow();
-    } catch {
-      return null;
-    }
-  }
-
   onMount(() => {
-    currentWindow = resolveCurrentWindow();
+    windowChrome = connectWindowChrome(
+      (maximized) => { isWindowMaximized = maximized; },
+      () => console.warn("SpeakEx could not update window controls.")
+    );
 
-    void syncWindowChromeState();
     void initializeWorkspace();
-    void loadHistoryEntries();
+    void historyController.loadHistoryEntries();
 
-    if (currentWindow === null) {
-      return;
-    }
-
-    const unlistenResizePromise = currentWindow.listen("tauri://resize", async () => {
-      isWindowMaximized = await currentWindow?.isMaximized() ?? false;
-    });
-
-    const unlistenFocusPromise = currentWindow.listen("tauri://focus", async () => {
-      isWindowMaximized = await currentWindow?.isMaximized() ?? false;
-    });
-
-    return () => {
-      void unlistenResizePromise.then((unlisten) => unlisten());
-      void unlistenFocusPromise.then((unlisten) => unlisten());
-    };
+    return () => windowChrome?.disconnect();
   });
 
   onDestroy(() => {
@@ -521,41 +423,18 @@
     recordingController.stopRecordingStatusPolling();
   });
 
-  async function syncWindowChromeState() {
-    if (currentWindow === null) {
-      return;
-    }
-
-    isWindowMaximized = await currentWindow.isMaximized();
-  }
-
-  async function startWindowDrag() {
-    await currentWindow?.startDragging();
-  }
-
-  async function minimizeWindow() {
-    await currentWindow?.minimize();
-  }
-
-  async function toggleWindowMaximize() {
-    await currentWindow?.toggleMaximize();
-    await syncWindowChromeState();
-  }
-
-  async function closeWindow() {
-    await currentWindow?.close();
-  }
-
   function showSection(section: AppSection) {
     activeSection.set(section);
 
     if (section === "logs") {
-      void loadErrorLogs();
+      void logsController.loadErrorLogs();
     }
   }
 
   function resetWorkspaceView() {
-    resetWorkspace();
+    if (activeRecordingSession === null && recordingCommandState === null && !isRunningTranscription) {
+      resetWorkspace();
+    }
     activeSection.set("recording");
   }
 
@@ -645,12 +524,6 @@
     setLatestManualTranscriptionResult: (value) => {
       latestManualTranscriptionResult = value;
     },
-    setLatestManualOutcomeSettings: (value) => {
-      latestManualOutcomeSettings = value;
-    },
-    setLatestManualTranscriptionFailure: (value) => {
-      latestManualTranscriptionFailure = value;
-    },
     setActiveTranscriptionCommand: (value) => {
       activeTranscriptionCommand = value;
     },
@@ -664,7 +537,7 @@
         saveTranscriptionHistory: currentSettings.saveTranscriptionHistory
       };
     },
-    loadHistoryEntries,
+    loadHistoryEntries: historyController.loadHistoryEntries,
     formatDuration,
     formatFileName,
     hiddenManualNotificationCompletedMessage,
@@ -672,21 +545,6 @@
     reportErrorLog
   });
 
-  async function beginRecording() {
-    await recordingController.beginRecording();
-  }
-
-  async function discardRecording() {
-    await recordingController.discardRecording();
-  }
-
-  async function confirmRecordingAndTranscribe() {
-    await recordingController.confirmRecordingAndTranscribe();
-  }
-
-  async function startManualTranscription() {
-    await recordingController.startManualTranscription();
-  }
 </script>
 
 <svelte:head>
@@ -703,20 +561,20 @@
       class="window-drag-region"
       type="button"
       aria-label="Move window"
-      on:mousedown={startWindowDrag}
-      on:dblclick={toggleWindowMaximize}
+      on:mousedown={() => windowChrome?.startDragging()}
+      on:dblclick={() => windowChrome?.toggleMaximize()}
     >
       <span class="window-title">{defaultWindowTitle}</span>
     </button>
 
     <div class="window-controls">
-      <button class="window-control" type="button" aria-label="Minimize window" on:click={minimizeWindow}>
+      <button class="window-control" type="button" aria-label="Minimize window" on:click={() => windowChrome?.minimize()}>
         <span class="window-control-icon window-control-icon-minimize" aria-hidden="true"></span>
       </button>
-      <button class="window-control" type="button" aria-label="Toggle maximize window" on:click={toggleWindowMaximize}>
+      <button class="window-control" type="button" aria-label="Toggle maximize window" on:click={() => windowChrome?.toggleMaximize()}>
         <span class:window-control-icon={true} class:window-control-icon-maximize={!isWindowMaximized} class:window-control-icon-restore={isWindowMaximized} aria-hidden="true"></span>
       </button>
-      <button class="window-control window-control-close" type="button" aria-label="Close window" on:click={closeWindow}>
+      <button class="window-control window-control-close" type="button" aria-label="Close window" on:click={() => windowChrome?.close()}>
         <span class="window-control-icon window-control-icon-close" aria-hidden="true"></span>
       </button>
     </div>
@@ -745,10 +603,10 @@
         manualTranscriptionActionLabel={manualTranscriptionActionLabel}
         geminiApiKeyPresence={geminiApiKeyPresence}
         recordingShortcut={activeRecordingShortcut}
-        onBeginRecording={beginRecording}
-        onDiscardRecording={discardRecording}
-        onConfirmRecordingAndTranscribe={confirmRecordingAndTranscribe}
-        onStartManualTranscription={startManualTranscription}
+        onBeginRecording={recordingController.beginRecording}
+        onDiscardRecording={recordingController.discardRecording}
+        onConfirmRecordingAndTranscribe={recordingController.confirmRecordingAndTranscribe}
+        onStartManualTranscription={recordingController.startManualTranscription}
         onOpenSettings={() => showSection("settings")}
         onClearLatestTranscript={clearLatestTranscriptPreview}
       />
@@ -763,9 +621,9 @@
         historyBusyEntryId={historyBusyEntryId}
         selectedHistoryEntryId={selectedHistoryEntryId}
         selectedHistoryEntry={selectedHistoryEntry}
-        onClearAllHistory={clearAllHistory}
-        onSelectHistoryEntry={selectHistoryEntry}
-        onRemoveHistoryEntry={removeHistoryEntry}
+        onClearAllHistory={historyController.clearAllHistory}
+        onSelectHistoryEntry={historyController.selectHistoryEntry}
+        onRemoveHistoryEntry={historyController.removeHistoryEntry}
       />
     {:else if $activeSection === "logs"}
       <LogsSection
@@ -773,7 +631,7 @@
         {logsError}
         {logsEntries}
         {isClearingLogs}
-        onClearAllLogs={clearAllErrorLogs}
+        onClearAllLogs={logsController.clearAllErrorLogs}
       />
     {:else if $activeSection === "settings"}
       <SettingsSection
@@ -796,14 +654,14 @@
         canSubmitRecordingShortcut={canSubmitRecordingShortcut}
         canReapplyRecordingShortcut={canReapplyRecordingShortcut}
         canClearRecordingShortcut={canClearRecordingShortcut}
-        onSubmitGeminiApiKey={submitGeminiApiKey}
-        onRemoveGeminiApiKey={removeGeminiApiKeySetting}
-        onUpdateMicrophone={updateMicrophone}
-        onUpdateLanguage={updateLanguage}
-        onToggleSetting={toggleSetting}
-        onSubmitRecordingShortcut={submitRecordingShortcut}
-        onReapplyRecordingShortcut={reapplyRecordingShortcutSetting}
-        onClearRecordingShortcut={clearRecordingShortcutSetting}
+        onSubmitGeminiApiKey={settingsController.submitGeminiApiKey}
+        onRemoveGeminiApiKey={settingsController.removeGeminiApiKey}
+        onUpdateMicrophone={settingsController.updateMicrophone}
+        onUpdateLanguage={settingsController.updateLanguage}
+        onToggleSetting={settingsController.toggleSetting}
+        onSubmitRecordingShortcut={settingsController.submitRecordingShortcut}
+        onReapplyRecordingShortcut={settingsController.reapplySavedRecordingShortcut}
+        onClearRecordingShortcut={settingsController.clearRecordingShortcutSetting}
       />
     {/if}
   </section>

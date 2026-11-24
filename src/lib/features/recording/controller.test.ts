@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDefaultAppSettings } from "$lib/settings/schema";
 import type { RecordedAudioMetadata } from "$lib/types/app-shell";
 import type { RunCompletedRecordingTranscriptionResult, Transcript } from "$lib/native/transcription";
-import type { LatestManualOutcomeSettings } from "./controller";
 
 const recordingMocks = vi.hoisted(() => ({
   cancelRecording: vi.fn(),
@@ -56,8 +55,6 @@ function createControllerHarness() {
     latestCompletedRecordingMetadata: null as RecordedAudioMetadata | null,
     latestTranscript: null as Transcript | null,
     latestManualTranscriptionResult: null as RunCompletedRecordingTranscriptionResult | null,
-    latestManualOutcomeSettings: null as LatestManualOutcomeSettings | null,
-    latestManualTranscriptionFailure: null as string | null,
     activeTranscriptionCommand: null as "manual" | null,
     transcribableRecordedAudio: null as {
       sessionId: string;
@@ -127,12 +124,6 @@ function createControllerHarness() {
     },
     setLatestManualTranscriptionResult: (value) => {
       state.latestManualTranscriptionResult = value;
-    },
-    setLatestManualOutcomeSettings: (value) => {
-      state.latestManualOutcomeSettings = value;
-    },
-    setLatestManualTranscriptionFailure: (value) => {
-      state.latestManualTranscriptionFailure = value;
     },
     setActiveTranscriptionCommand: (value) => {
       state.activeTranscriptionCommand = value;
@@ -246,8 +237,6 @@ describe("createRecordingController", () => {
       setLatestCompletedRecordingMetadata: () => undefined,
       setLatestTranscript: () => undefined,
       setLatestManualTranscriptionResult: () => undefined,
-      setLatestManualOutcomeSettings: () => undefined,
-      setLatestManualTranscriptionFailure: () => undefined,
       setActiveTranscriptionCommand: () => undefined,
       getTranscribableRecordedAudio: () => null,
       getManualOutcomeSettingsSnapshot: () => ({
@@ -365,7 +354,7 @@ describe("createRecordingController", () => {
     await controller.startManualTranscription();
 
     expect(state.resetTranscriptionRunCalls).toEqual([undefined]);
-    expect(state.latestManualTranscriptionFailure).toBe(
+    expect(state.appStatus?.detail).toBe(
       "The completed recording is no longer available at /tmp/session-1.wav."
     );
     expect(state.appStatus).toMatchObject({
@@ -430,7 +419,7 @@ describe("createRecordingController", () => {
 
     await controller.startManualTranscription();
 
-    expect(state.latestManualTranscriptionFailure).toBe(requestFailure);
+    expect(state.appStatus?.detail).toBe(requestFailure);
     expect(state.appStatus).toMatchObject({
       phase: "error",
       detail: requestFailure,
@@ -493,11 +482,8 @@ describe("createRecordingController", () => {
       historyId: "history-1",
       historySaved: true
     });
-    expect(state.latestManualOutcomeSettings).toEqual({
-      autoCopy: true,
-      saveAudioFiles: false,
-      saveTranscriptionHistory: false
-    });
+    expect(state.appStatus?.detail).toContain("Saved to local history.");
+    expect(state.appStatus?.detail).toContain("Copied to the system clipboard.");
     expect(state.loadedHistoryId).toBe("history-1");
     expect(state.appStatus).toMatchObject({
       phase: "completed",

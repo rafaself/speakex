@@ -132,8 +132,6 @@ interface RecordingControllerContext {
   setLatestManualTranscriptionResult: (
     value: RunCompletedRecordingTranscriptionResult | null
   ) => void;
-  setLatestManualOutcomeSettings: (value: LatestManualOutcomeSettings | null) => void;
-  setLatestManualTranscriptionFailure: (value: string | null) => void;
   setActiveTranscriptionCommand: (value: "manual" | null) => void;
   getTranscribableRecordedAudio: () => RecordedAudioMetadata | null;
   getManualOutcomeSettingsSnapshot: () => LatestManualOutcomeSettings;
@@ -188,7 +186,7 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
 
     recordingStatusPoller = window.setInterval(() => {
-      void syncRecorderFromNative(true);
+      void syncRecorderFromNative();
     }, recordingStatusPollIntervalMs);
   }
 
@@ -277,8 +275,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       context.setLatestRecordingStatus(status);
       await applyNativeRecordingStatus(status);
     } catch (error) {
-      const detail =
-        error instanceof Error ? error.message : "Unable to refresh the native recording status.";
+      const detail = extractErrorDetail(error, "Unable to refresh the native recording status.");
       const summary = summarizeRecordingFailure(detail);
 
       if (
@@ -342,12 +339,13 @@ export function createRecordingController(context: RecordingControllerContext) {
       return;
     }
 
-    if (
-      status.phase === "idle" &&
-      context.getActiveRecordingSession() === null &&
-      context.getAppStatusPhase() === "idle"
-    ) {
-      context.syncIdleStatus();
+    if (status.phase === "idle" && context.getRecordingCommandState() === null) {
+      if (activeRecordingSession !== null) {
+        context.setActiveRecordingSession(null);
+        context.syncIdleStatus("Recording ended before an audio file was available.");
+      } else if (context.getAppStatusPhase() === "idle") {
+        context.syncIdleStatus();
+      }
     }
   }
 
@@ -540,7 +538,6 @@ export function createRecordingController(context: RecordingControllerContext) {
     try {
       if (!(await hasCompletedRecordingAudio(recordedAudio.sessionId))) {
         const detail = `The completed recording is no longer available at ${recordedAudio.path}.`;
-        context.setLatestManualTranscriptionFailure(detail);
         context.setLatestCompletedRecordingMetadata(recordedAudio);
         context.setAppStatus(
           buildMissingManualRecordingStatus({
@@ -559,7 +556,6 @@ export function createRecordingController(context: RecordingControllerContext) {
 
       context.setLatestTranscript(result.transcript);
       context.setLatestManualTranscriptionResult(result);
-      context.setLatestManualOutcomeSettings(manualOutcomeSettings);
       context.setLatestCompletedRecordingMetadata(recordedAudio);
       context.setAppStatus(
         buildCompletedManualStatus({
@@ -586,8 +582,6 @@ export function createRecordingController(context: RecordingControllerContext) {
         : null;
 
       context.setLatestTranscript(null);
-      context.setLatestManualOutcomeSettings(null);
-      context.setLatestManualTranscriptionFailure(manualFailureDetail);
       context.setLatestCompletedRecordingMetadata(recordedAudio);
       context.setAppStatus(
         getAppStatusForPhase("error", {
