@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime};
 
 pub(crate) const MAX_AUDIO_BYTES: u64 = 256 * 1024 * 1024;
 const WAV_HEADER_BYTES: u64 = 44;
+const MAX_PENDING_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_PENDING_RECORDINGS: usize = 64;
 const RECOVERY_PERIOD: Duration = Duration::from_secs(24 * 60 * 60);
 const PENDING_DIRECTORY: &str = "pending-v1";
 
@@ -34,7 +36,9 @@ fn create_recording_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn purge_expired_recordings(pending: &Path, now: SystemTime) -> io::Result<()> {
+fn purge_expired_recordings(pending: &Path, now: SystemTime) -> io::Result<(usize, u64)> {
+    let mut count = 0;
+    let mut bytes: u64 = 0;
     for entry in fs::read_dir(pending)? {
         let entry = entry?;
         if entry
@@ -49,24 +53,34 @@ fn purge_expired_recordings(pending: &Path, now: SystemTime) -> io::Result<()> {
         {
             continue;
         }
-        let modified = entry.metadata()?.modified()?;
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
         if now
-            .duration_since(modified)
+            .duration_since(metadata.modified()?)
             .is_ok_and(|age| age >= RECOVERY_PERIOD)
         {
             match fs::remove_file(entry.path()) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
+        } else {
+            count += 1;
+            bytes = bytes.saturating_add(metadata.len());
         }
     }
-    Ok(())
+    Ok((count, bytes))
 }
 
-pub(crate) fn clean_pending_recordings(path: &Path) -> io::Result<()> {
+pub(crate) fn check_pending_capacity(path: &Path) -> io::Result<()> {
     if path.ends_with(PENDING_DIRECTORY) {
         verify_recording_directory(path)?;
-        purge_expired_recordings(path, SystemTime::now())?;
+        let (count, bytes) = purge_expired_recordings(path, SystemTime::now())?;
+        if count >= MAX_PENDING_RECORDINGS || bytes > MAX_PENDING_BYTES - MAX_AUDIO_BYTES {
+            return Err(io::Error::other("Too much recoverable audio is pending. Move or remove recordings in the pending directory to record again."));
+        }
     }
     Ok(())
 }
@@ -149,9 +163,16 @@ pub(crate) fn open_recording(path: &Path) -> io::Result<(File, u64)> {
     file.read_exact(&mut header)?;
     let riff_size = u64::from(u32::from_le_bytes(header[4..8].try_into().unwrap()));
     let data_size = u64::from(u32::from_le_bytes(header[40..44].try_into().unwrap()));
+    let channels = u16::from_le_bytes(header[22..24].try_into().unwrap());
+    let block_size = u16::from_le_bytes(header[32..34].try_into().unwrap());
     if &header[0..4] != b"RIFF"
         || &header[8..16] != b"WAVEfmt "
+        || header[16..22] != [16, 0, 0, 0, 1, 0]
+        || channels == 0
+        || channels.checked_mul(2) != Some(block_size)
+        || header[34..36] != [16, 0]
         || &header[36..40] != b"data"
+        || data_size % u64::from(block_size) != 0
         || riff_size + 8 != size
         || data_size + WAV_HEADER_BYTES != size
     {
@@ -184,6 +205,19 @@ mod tests {
         assert!(!stale.exists());
         assert!(recent.exists());
         assert!(retained.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_full_pending_directory_preserves_recoverable_audio() {
+        let root =
+            std::env::temp_dir().join(format!("speakex-pending-capacity-{}", std::process::id()));
+        let pending = prepare_recording_directory(&root).unwrap();
+        for index in 0..MAX_PENDING_RECORDINGS {
+            File::create(pending.join(format!("recording-{index}.wav"))).unwrap();
+        }
+        assert!(check_pending_capacity(&pending).is_err());
+        assert!(pending.join("recording-0.wav").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

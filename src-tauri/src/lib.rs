@@ -37,7 +37,7 @@ pub fn run() {
             app.manage(history_database.clone());
             let recordings_dir = app
                 .path()
-                .app_cache_dir()
+                .app_data_dir()
                 .map_err(io::Error::other)?
                 .join("recordings");
 
@@ -65,7 +65,6 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            commands::system::ping,
             commands::history::get_history,
             commands::history::get_transcription,
             commands::history::delete_transcription,

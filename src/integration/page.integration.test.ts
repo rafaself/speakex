@@ -13,7 +13,6 @@ import {
 } from "$lib/stores/app-shell";
 import Page from "../routes/+page.svelte";
 
-const pingMock = vi.hoisted(() => vi.fn());
 const historyMocks = vi.hoisted(() => ({
   clearHistory: vi.fn(),
   deleteTranscription: vi.fn(),
@@ -43,10 +42,6 @@ const secretStoreMocks = vi.hoisted(() => ({
   clearGeminiApiKey: vi.fn(),
   hasGeminiApiKey: vi.fn(),
   saveGeminiApiKey: vi.fn()
-}));
-
-vi.mock("$lib/native/ping", () => ({
-  ping: pingMock
 }));
 
 vi.mock("$lib/native/history", () => ({
@@ -144,7 +139,6 @@ describe("+page integration", () => {
     vi.clearAllMocks();
     resetAppStores();
 
-    pingMock.mockResolvedValue("pong");
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
     settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
     secretStoreMocks.clearGeminiApiKey.mockResolvedValue(true);
@@ -241,7 +235,7 @@ describe("+page integration", () => {
     expect(screen.queryByDisplayValue("pong from Rust")).toBeNull();
     expect(screen.getByText(/Gemini API key is missing/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Start your transcription...")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start your transcription..." })).toBeDisabled();
 
     await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 
@@ -296,6 +290,48 @@ describe("+page integration", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
     });
+  });
+
+  it("requires an explicit action to start the microphone", async () => {
+    render(Page);
+    const prompt = await screen.findByRole("button", { name: "Start your transcription..." });
+    await waitFor(() => expect(prompt).toBeEnabled());
+    prompt.focus();
+
+    expect(recordingMocks.startRecording).not.toHaveBeenCalled();
+    await userEvent.click(prompt);
+    await waitFor(() => expect(recordingMocks.startRecording).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows remote cleanup warnings and offers a local retry alongside the transcript", async () => {
+    const user = userEvent.setup();
+    secretStoreMocks.hasGeminiApiKey.mockResolvedValue(true);
+    transcriptionMocks.runCompletedRecordingTranscription.mockResolvedValueOnce({
+      transcript: { text: "Recovered text", provider: "gemini", model: null, language: null, durationMs: 42_000 },
+      remoteCleanupError: "Gemini file deletion could not be confirmed.",
+      historyId: null,
+      historySaved: false,
+      historyError: "Could not save transcription history.",
+      copiedToClipboard: false,
+      clipboardError: null,
+      pastedToActiveInput: false,
+      pasteError: null,
+      audioDeleted: false,
+      audioDeleteError: null,
+      retainedAudioPath: "/tmp/session-1.wav"
+    });
+
+    render(Page);
+    await user.click(await screen.findByRole("button", { name: "Start recording" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm recording and transcribe" }));
+
+    expect(await screen.findByText("Recovered text")).toBeTruthy();
+    expect(screen.getByRole("status")).toHaveTextContent("Gemini file deletion could not be confirmed.");
+    const retry = screen.getByRole("button", { name: "Retry local save" });
+    await user.click(retry);
+
+    expect(await screen.findByText("Transcript ready")).toBeTruthy();
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenNthCalledWith(2, "session-1");
   });
 
   it("shows the detected language inside the auto-detect option label", async () => {

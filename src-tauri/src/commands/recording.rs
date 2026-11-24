@@ -1,84 +1,91 @@
 use crate::recorder::{
-    ActiveRecordingSession, CancelledRecording, RecorderService, RecorderSnapshot,
+    ActiveRecordingSession, CancelledRecording, RecorderError, RecorderService, RecorderSnapshot,
     RecordingInputDevice, StoppedRecording,
 };
 use crate::tray;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager};
 
 #[tauri::command]
-pub fn list_recording_input_devices(
-    recorder_service: State<'_, RecorderService>,
+pub async fn list_recording_input_devices(
+    app: AppHandle,
 ) -> Result<Vec<RecordingInputDevice>, String> {
-    recorder_service
-        .list_input_devices()
-        .map_err(|error| format!("failed to list recording input devices: {error}"))
+    recorder_task(app, |service| {
+        service
+            .list_input_devices()
+            .map_err(|error| format!("failed to list recording input devices: {error}"))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn start_recording(
+pub async fn start_recording(
     app: AppHandle,
     device_name: Option<String>,
-    recorder_service: State<'_, RecorderService>,
 ) -> Result<ActiveRecordingSession, String> {
-    let result = recorder_service
-        .start(device_name)
-        .map_err(|error| format!("failed to start recording: {error}"));
-    let _ = tray::sync_recording_menu(&app);
-
-    result
+    recording_transition(app, "start", move |service| service.start(device_name)).await
 }
 
 #[tauri::command]
-pub fn get_recording_status(
-    app: AppHandle,
-    recorder_service: State<'_, RecorderService>,
-) -> Result<RecorderSnapshot, String> {
-    let result = recorder_service
-        .snapshot()
-        .map_err(|error| format!("failed to read recording status: {error}"));
-
-    if let Ok(snapshot) = &result {
-        let _ = tray::sync_recording_menu_for_snapshot(&app, snapshot);
-    } else {
-        let _ = tray::sync_recording_menu(&app);
-    }
-
-    result
+pub async fn get_recording_status(app: AppHandle) -> Result<RecorderSnapshot, String> {
+    let tray_app = app.clone();
+    recorder_task(app, move |service| {
+        let result = service
+            .snapshot()
+            .map_err(|error| format!("failed to read recording status: {error}"));
+        if let Ok(snapshot) = &result {
+            let _ = tray::sync_recording_menu_for_snapshot(&tray_app, snapshot);
+        } else {
+            let _ = tray::sync_recording_menu(&tray_app);
+        }
+        result
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn stop_recording(
-    app: AppHandle,
-    recorder_service: State<'_, RecorderService>,
-) -> Result<StoppedRecording, String> {
-    let result = recorder_service
-        .stop()
-        .map_err(|error| format!("failed to stop recording: {error}"));
-    let _ = tray::sync_recording_menu(&app);
-
-    result
+pub async fn stop_recording(app: AppHandle) -> Result<StoppedRecording, String> {
+    recording_transition(app, "stop", RecorderService::stop).await
 }
 
 #[tauri::command]
-pub fn cancel_recording(
-    app: AppHandle,
-    recorder_service: State<'_, RecorderService>,
-) -> Result<CancelledRecording, String> {
-    let result = recorder_service
-        .cancel()
-        .map_err(|error| format!("failed to cancel recording: {error}"));
-    let _ = tray::sync_recording_menu(&app);
-
-    result
+pub async fn cancel_recording(app: AppHandle) -> Result<CancelledRecording, String> {
+    recording_transition(app, "cancel", RecorderService::cancel).await
 }
 
 #[tauri::command]
-pub fn discard_completed_recording(
+pub async fn discard_completed_recording(
     app: AppHandle,
     session_id: String,
-    recorder_service: State<'_, RecorderService>,
 ) -> Result<CancelledRecording, String> {
-    let result = recorder_service.discard_completed(&session_id);
-    let _ = tray::sync_recording_menu(&app);
-    result
+    let tray_app = app.clone();
+    recorder_task(app, move |service| {
+        let result = service.discard_completed(&session_id);
+        let _ = tray::sync_recording_menu(&tray_app);
+        result
+    })
+    .await
+}
+
+async fn recording_transition<T: Send + 'static>(
+    app: AppHandle,
+    action: &'static str,
+    operation: impl FnOnce(&RecorderService) -> Result<T, RecorderError> + Send + 'static,
+) -> Result<T, String> {
+    let tray_app = app.clone();
+    recorder_task(app, move |service| {
+        let result =
+            operation(service).map_err(|error| format!("failed to {action} recording: {error}"));
+        let _ = tray::sync_recording_menu(&tray_app);
+        result
+    })
+    .await
+}
+
+async fn recorder_task<T: Send + 'static>(
+    app: AppHandle,
+    operation: impl FnOnce(&RecorderService) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || operation(app.state::<RecorderService>().inner()))
+        .await
+        .map_err(|_| "Recorder worker stopped unexpectedly.")?
 }

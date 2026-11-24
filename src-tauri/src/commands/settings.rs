@@ -18,6 +18,12 @@ pub fn apply_recording_shortcut(
     shortcut: Option<String>,
     shortcut_service: State<'_, ShortcutService>,
 ) -> Result<RecordingShortcutStatus, String> {
+    if shortcut
+        .as_ref()
+        .is_some_and(|value| value.len() > 128 || value.chars().any(char::is_control))
+    {
+        return Err("Invalid recording shortcut.".into());
+    }
     shortcut::apply_recording_shortcut(&app, shortcut_service.inner(), shortcut)
 }
 

@@ -1,5 +1,5 @@
 use crate::manual_flow::ManualTranscriptionState;
-use crate::recording_files::{clean_pending_recordings, remove_recording, MAX_AUDIO_BYTES};
+use crate::recording_files::{check_pending_capacity, remove_recording, MAX_AUDIO_BYTES};
 use crate::transcription::AudioInput;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -251,7 +251,6 @@ pub struct CancelledRecording {
 
 struct LastStoppedRecording {
     recording: StoppedRecording,
-    pending_stop_result: bool,
     transcription: Arc<tauri::async_runtime::Mutex<ManualTranscriptionState>>,
     input_device_name: String,
     elapsed_ms: u64,
@@ -261,16 +260,11 @@ struct LastStoppedRecording {
 }
 
 impl LastStoppedRecording {
-    fn from_stopped(
-        stopped: &StoppedRecording,
-        max_duration_ms: u64,
-        pending_stop_result: bool,
-    ) -> Self {
+    fn from_stopped(stopped: &StoppedRecording, max_duration_ms: u64) -> Self {
         let elapsed_ms = stopped.audio_input.duration_ms.unwrap_or_default();
 
         Self {
             recording: stopped.clone(),
-            pending_stop_result,
             transcription: Arc::default(),
             input_device_name: stopped.input_device_name.clone(),
             elapsed_ms,
@@ -355,7 +349,6 @@ impl RecorderLifecycle {
                     self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(
                         &stopped,
                         max_duration_ms,
-                        true,
                     ));
 
                     Ok(Some(stopped))
@@ -429,7 +422,6 @@ impl RecorderLifecycle {
                 self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(
                     &stopped,
                     max_duration_ms,
-                    false,
                 ));
 
                 Ok(stopped)
@@ -700,6 +692,15 @@ impl RecorderService {
         &self,
         selected_device_name: Option<String>,
     ) -> Result<ActiveRecordingSession, RecorderError> {
+        if selected_device_name
+            .as_ref()
+            .is_some_and(|name| name.len() > 512 || name.chars().any(char::is_control))
+        {
+            return Err(RecorderError::InputDeviceNotFound {
+                name: "invalid audio input identifier".into(),
+            });
+        }
+
         let session_id = format!(
             "recording-{}-{}",
             self.instance_id,
@@ -715,7 +716,7 @@ impl RecorderService {
             });
         }
 
-        clean_pending_recordings(&self.recordings_dir).map_err(|error| {
+        check_pending_capacity(&self.recordings_dir).map_err(|error| {
             RecorderError::RecordingDirectoryCreateFailed {
                 path: self.recordings_dir.clone(),
                 message: error.to_string(),
@@ -737,12 +738,7 @@ impl RecorderService {
     pub fn stop(&self) -> Result<StoppedRecording, RecorderError> {
         let mut lifecycle = self.lifecycle()?;
         lifecycle.refresh_recording()?;
-        if let Some(completed) = lifecycle
-            .last_stopped_recording
-            .as_mut()
-            .filter(|completed| completed.pending_stop_result)
-        {
-            completed.pending_stop_result = false;
+        if let Some(completed) = &lifecycle.last_stopped_recording {
             return Ok(completed.recording.clone());
         }
 
@@ -774,18 +770,21 @@ impl RecorderService {
             .filter(|completed| completed.recording.session_id == session_id)
             .ok_or_else(|| "The completed recording is no longer available.".to_string())?;
         let path = completed.recording.audio_input.path.clone();
-        {
-            let _state = completed
+        let deleted_path = {
+            let mut state = completed
                 .transcription
                 .try_lock()
                 .map_err(|_| "Transcription is already running for this recording.")?;
+            let existed = path.symlink_metadata().is_ok();
             remove_recording(&path)
                 .map_err(|error| format!("failed to discard local recording: {error}"))?;
-        }
+            state.discard();
+            existed.then_some(path)
+        };
         lifecycle.last_stopped_recording = None;
         Ok(CancelledRecording {
             session_id: session_id.to_string(),
-            deleted_audio_path: Some(path),
+            deleted_audio_path: deleted_path,
         })
     }
 
@@ -1542,7 +1541,7 @@ impl WavFileWriter {
             self.channels,
             self.data_bytes_written,
         )
-        .and_then(|()| self.file.flush())
+        .and_then(|()| self.file.sync_data())
         .map_err(|error| RecorderError::RecordingFinalizeFailed {
             path: path.to_path_buf(),
             message: error.to_string(),
@@ -1927,6 +1926,18 @@ mod tests {
         assert_eq!(stopped.audio_input.duration_ms, Some(250));
         assert!(stopped.limit_reached);
         assert!(stopped.audio_input.path.exists());
+    }
+
+    #[test]
+    fn repeated_stop_returns_the_same_audio_for_tray_and_frontend() {
+        let (service, _directory) = recorder_service_for_tests("repeated-stop");
+        let session = service.start(None).unwrap();
+        let first = service.stop().unwrap();
+        assert_eq!(
+            service.snapshot().unwrap().last_completed_session_id,
+            Some(session.id)
+        );
+        assert_eq!(service.stop().unwrap(), first);
     }
 
     #[test]

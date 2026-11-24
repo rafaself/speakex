@@ -492,7 +492,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
       context.syncIdleStatus(
         deletedAudioPath
-          ? `Recording ${cancelledSessionId} was cancelled and the temporary file was deleted from the app cache.`
+          ? `Recording ${cancelledSessionId} was cancelled and the temporary file was deleted from local storage.`
           : `Recording ${cancelledSessionId} was discarded.`
       );
     } catch (error) {

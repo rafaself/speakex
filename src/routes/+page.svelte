@@ -22,6 +22,7 @@
   import { mapHistoryEntry } from "$lib/features/history/presenters";
   import type { HistoryEntryViewModel } from "$lib/features/history/types";
   import { createRecordingController } from "$lib/features/recording/controller";
+  import { collectOutcomeWarnings } from "$lib/features/recording/status";
   import { createSettingsController } from "$lib/features/settings/controller";
   import { type HistoryTranscription } from "$lib/native/history";
   import { createErrorLog, type ErrorLogEntry } from "$lib/native/logs";
@@ -591,6 +592,7 @@
       <RecordingSection
         transcriptTitle={$appStatus.transcriptTitle}
         transcriptPreview={$appStatus.transcriptPreview}
+        outcomeWarnings={latestManualTranscriptionResult ? collectOutcomeWarnings(latestManualTranscriptionResult) : []}
         isRecordingActive={activeRecordingSession !== null}
         isRunningTranscription={isRunningTranscription}
         latestTranscript={latestTranscript}

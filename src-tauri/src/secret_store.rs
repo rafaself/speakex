@@ -30,6 +30,13 @@ impl SecretStoreService {
             return Err("Gemini API key cannot be empty".to_string());
         }
 
+        if normalized_api_key.len() > 512
+            || !normalized_api_key.is_ascii()
+            || normalized_api_key.chars().any(char::is_control)
+        {
+            return Err("Gemini API key has an invalid format".into());
+        }
+
         self.backend
             .set_password(
                 SECRET_SERVICE_NAME,

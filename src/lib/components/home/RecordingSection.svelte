@@ -9,6 +9,7 @@
 
   export let transcriptTitle = "";
   export let transcriptPreview = "";
+  export let outcomeWarnings: string[] = [];
   export let isRecordingActive = false;
   export let isRunningTranscription = false;
   export let latestTranscript: Transcript | null = null;
@@ -74,18 +75,23 @@
               />
             </div>
           {:else}
-            <input
-              type="text"
-              class="chat-input"
-              placeholder="Start your transcription..."
-              on:focus={onBeginRecording}
-              readonly
+            <button
+              type="button"
+              class="chat-input recording-prompt"
+              on:click={onBeginRecording}
               disabled={!canStartRecording}
-            />
+            >
+              Start your transcription...
+            </button>
           {/if}
           <div class="input-actions">
             {#if latestTranscript}
               <div class="recording-actions" in:fade={{ duration: 180 }} out:fade={{ duration: 140 }}>
+                {#if hasTranscribableRecordedAudio && canRunManualTranscription}
+                  <button class="voice-btn" type="button" on:click={onStartManualTranscription}>
+                    {manualTranscriptionActionLabel}
+                  </button>
+                {/if}
                 <button
                   class="icon-btn destructive-btn"
                   title="Discard transcription"
@@ -214,6 +220,14 @@
           <p class="card-copy">{transcriptPreview}</p>
         {/if}
       </div>
+    {/if}
+
+    {#if outcomeWarnings.length > 0}
+      <ul class="status-card outcome-warnings" aria-label="Transcription warnings" role="status">
+        {#each outcomeWarnings as warning}
+          <li>{warning}</li>
+        {/each}
+      </ul>
     {/if}
 
     {#if recordedAudio}
@@ -359,9 +373,14 @@
     padding-left: 1.5rem;
   }
 
-  .chat-input::placeholder {
-    color: #9b9b9b;
-    font-style: italic;
+  .recording-prompt {
+    text-align: left;
+    color: #8e8ea0;
+  }
+
+  .outcome-warnings {
+    margin: 0;
+    list-style-position: inside;
   }
 
   .chat-input:disabled {

@@ -43,10 +43,16 @@ pub struct RunCompletedRecordingTranscriptionResult {
 #[derive(Default)]
 pub(crate) struct ManualTranscriptionState {
     completed: Option<RunCompletedRecordingTranscriptionResult>,
+    discarded: bool,
     settings: Option<ManualTranscriptionSettings>,
 }
 
 impl ManualTranscriptionState {
+    pub(crate) fn discard(&mut self) {
+        self.discarded = true;
+        self.completed = None;
+    }
+
     pub(crate) fn can_retry_local_steps(&self) -> bool {
         self.completed.as_ref().is_some_and(|result| {
             result.history_error.is_some() || result.audio_delete_error.is_some()
@@ -103,6 +109,9 @@ impl ManualTranscriptionFlow {
             .transcription
             .try_lock()
             .map_err(|_| "Transcription is already running for this recording.")?;
+        if state.discarded {
+            return Err("The completed recording is no longer available.".into());
+        }
         if let Some(mut result) = state.completed.clone() {
             if state.can_retry_local_steps() {
                 self.finish_local_steps(
