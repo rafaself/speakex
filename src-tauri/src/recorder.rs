@@ -10,8 +10,6 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "linux")]
-use std::process::{Command, Output};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
@@ -26,7 +24,7 @@ const WAV_BYTES_PER_SAMPLE: u16 = WAV_BITS_PER_SAMPLE / 8;
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(15 * 60);
 const MAX_RECORDING_DURATION_MS: u64 = 15 * 60 * 1000;
 #[cfg(target_os = "linux")]
-const SYSTEM_SOURCE_PREFIX: &str = "source::";
+mod linux;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -516,10 +514,6 @@ pub enum RecorderError {
     SystemAudioQueryFailed {
         message: String,
     },
-    SystemAudioSelectionFailed {
-        source_name: String,
-        message: String,
-    },
     InputDeviceNameUnavailable {
         message: String,
     },
@@ -587,13 +581,6 @@ impl fmt::Display for RecorderError {
             Self::SystemAudioQueryFailed { message } => {
                 write!(formatter, "failed to query system audio sources: {message}")
             }
-            Self::SystemAudioSelectionFailed {
-                source_name,
-                message,
-            } => write!(
-                formatter,
-                "failed to select system audio source '{source_name}': {message}"
-            ),
             Self::InputDeviceNameUnavailable { message } => {
                 write!(
                     formatter,
@@ -888,93 +875,86 @@ impl CpalRecordingBackend {
         let sample_rate_hz = supported_config.sample_rate().0;
         let channels = supported_config.channels();
 
-        fs::create_dir_all(&request.recordings_dir).map_err(|error| {
-            RecorderError::RecordingDirectoryCreateFailed {
-                path: request.recordings_dir.clone(),
-                message: error.to_string(),
-            }
+        let device_name = input_device_name.clone();
+        start_threaded_capture(
+            request,
+            input_device_name,
+            sample_rate_hz,
+            channels,
+            move |path, limit, io| {
+                run_capture_thread(path, device_name, limit, io);
+            },
+        )
+    }
+}
+
+struct ThreadChannels {
+    startup: SyncSender<Result<(), RecorderError>>,
+    control: Receiver<CaptureThreadCommand>,
+    result: SyncSender<Result<CaptureThreadResult, RecorderError>>,
+}
+
+fn start_threaded_capture(
+    request: StartRecordingRequest,
+    input_device_name: String,
+    sample_rate_hz: u32,
+    channels: u16,
+    capture: impl FnOnce(PathBuf, Duration, ThreadChannels) + Send + 'static,
+) -> Result<StartedRecordingCapture, RecorderError> {
+    fs::create_dir_all(&request.recordings_dir).map_err(|error| {
+        RecorderError::RecordingDirectoryCreateFailed {
+            path: request.recordings_dir.clone(),
+            message: error.to_string(),
+        }
+    })?;
+
+    let audio_path = request
+        .recordings_dir
+        .join(format!("{}.wav", request.session_id));
+    let (control_sender, control_receiver) = mpsc::sync_channel(1);
+    let (result_sender, result_receiver) = mpsc::sync_channel(1);
+    let (startup_sender, startup_receiver) = mpsc::sync_channel(1);
+    let thread_audio_path = audio_path.clone();
+    let join_handle = thread::Builder::new()
+        .name(format!("recorder-{}", request.session_id))
+        .spawn(move || {
+            capture(
+                thread_audio_path,
+                request.max_duration,
+                ThreadChannels {
+                    startup: startup_sender,
+                    control: control_receiver,
+                    result: result_sender,
+                },
+            );
+        })
+        .map_err(|error| RecorderError::AudioStreamStartFailed {
+            device_name: input_device_name.clone(),
+            message: error.to_string(),
         })?;
 
-        let audio_path = request
-            .recordings_dir
-            .join(format!("{}.wav", request.session_id));
-        let (control_sender, control_receiver) = mpsc::sync_channel(1);
-        let (result_sender, result_receiver) = mpsc::sync_channel(1);
-        let (startup_sender, startup_receiver) = mpsc::sync_channel(1);
-        let thread_audio_path = audio_path.clone();
-        let thread_device_name = input_device_name.clone();
-        let join_handle = thread::Builder::new()
-            .name(format!("recorder-{}", request.session_id))
-            .spawn(move || {
-                run_capture_thread(
-                    thread_audio_path,
-                    thread_device_name,
-                    request.max_duration,
-                    startup_sender,
-                    control_receiver,
-                    result_sender,
-                );
-            })
-            .map_err(|error| RecorderError::AudioStreamStartFailed {
-                device_name: input_device_name.clone(),
-                message: error.to_string(),
-            })?;
-
-        match startup_receiver.recv() {
-            Ok(Ok(())) => Ok(StartedRecordingCapture {
-                audio_path,
-                input_device_name,
-                sample_rate_hz,
-                channels,
-                runtime: Box::new(CpalRecordingRuntime {
-                    control_sender,
-                    result_receiver,
-                    join_handle: Some(join_handle),
-                }),
+    match startup_receiver.recv() {
+        Ok(Ok(())) => Ok(StartedRecordingCapture {
+            audio_path,
+            input_device_name,
+            sample_rate_hz,
+            channels,
+            runtime: Box::new(ThreadRecordingRuntime {
+                control_sender,
+                result_receiver,
+                join_handle: Some(join_handle),
             }),
-            Ok(Err(error)) => {
-                let _ = join_handle.join();
-                Err(error)
-            }
-            Err(_) => {
-                let _ = join_handle.join();
-                Err(RecorderError::AudioStreamStartFailed {
-                    device_name: input_device_name,
-                    message: "recording thread did not report startup status".to_string(),
-                })
-            }
+        }),
+        Ok(Err(error)) => {
+            let _ = join_handle.join();
+            Err(error)
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn build_capture_for_system_source(
-        &self,
-        mut request: StartRecordingRequest,
-        selected_source_name: &str,
-    ) -> Result<StartedRecordingCapture, RecorderError> {
-        let selected_source = list_linux_audio_sources()?
-            .into_iter()
-            .find(|source| source.name == selected_source_name)
-            .ok_or_else(|| RecorderError::InputDeviceNotFound {
-                name: selected_source_name.to_string(),
-            })?;
-        let mut source_override = ScopedDefaultSourceOverride::apply(selected_source_name)?;
-
-        request.selected_device_name = None;
-
-        match self.build_capture(request) {
-            Ok(mut capture) => {
-                capture.input_device_name = selected_source.description;
-                capture.runtime = Box::new(SystemSourceRecordingRuntime {
-                    inner: Some(capture.runtime),
-                    source_override,
-                });
-                Ok(capture)
-            }
-            Err(error) => {
-                let _ = source_override.restore();
-                Err(error)
-            }
+        Err(_) => {
+            let _ = join_handle.join();
+            Err(RecorderError::AudioStreamStartFailed {
+                device_name: input_device_name,
+                message: "recording thread did not report startup status".to_string(),
+            })
         }
     }
 }
@@ -982,17 +962,8 @@ impl CpalRecordingBackend {
 impl RecordingBackend for CpalRecordingBackend {
     fn list_input_devices(&self) -> Result<Vec<RecordingInputDevice>, RecorderError> {
         #[cfg(target_os = "linux")]
-        if let Ok(sources) = list_linux_audio_sources() {
-            if !sources.is_empty() {
-                return Ok(sources
-                    .into_iter()
-                    .map(|source| RecordingInputDevice {
-                        name: format!("{SYSTEM_SOURCE_PREFIX}{}", source.name),
-                        label: source.description,
-                        is_default: source.is_default,
-                    })
-                    .collect());
-            }
+        if let Some(devices) = linux::input_devices() {
+            return Ok(devices);
         }
 
         let host = self.host();
@@ -1023,20 +994,16 @@ impl RecordingBackend for CpalRecordingBackend {
         request: StartRecordingRequest,
     ) -> Result<StartedRecordingCapture, RecorderError> {
         #[cfg(target_os = "linux")]
-        if let Some(selected_source_name) = request
-            .selected_device_name
-            .as_deref()
-            .and_then(|value| value.strip_prefix(SYSTEM_SOURCE_PREFIX))
-            .map(str::to_string)
-        {
-            return self.build_capture_for_system_source(request, &selected_source_name);
-        }
+        let request = match linux::select_source(request.selected_device_name.as_deref())? {
+            Some(source) => return linux::start_capture(request, source),
+            None => request,
+        };
 
         self.build_capture(request)
     }
 }
 
-struct CpalRecordingRuntime {
+struct ThreadRecordingRuntime {
     control_sender: SyncSender<CaptureThreadCommand>,
     result_receiver: Receiver<Result<CaptureThreadResult, RecorderError>>,
     join_handle: Option<JoinHandle<()>>,
@@ -1052,7 +1019,7 @@ enum CaptureThreadResult {
     Cancelled(CancelledRecordingArtifact),
 }
 
-impl CpalRecordingRuntime {
+impl ThreadRecordingRuntime {
     fn finish_inner(&mut self) -> Result<FinishedRecordingArtifact, RecorderError> {
         if let Some(result) = self.try_receive_ready_result()? {
             match result {
@@ -1152,7 +1119,7 @@ impl CpalRecordingRuntime {
     }
 }
 
-impl RecordingRuntime for CpalRecordingRuntime {
+impl RecordingRuntime for ThreadRecordingRuntime {
     fn finish(mut self: Box<Self>) -> Result<FinishedRecordingArtifact, RecorderError> {
         self.finish_inner()
     }
@@ -1169,245 +1136,6 @@ impl RecordingRuntime for CpalRecordingRuntime {
             })
         })
     }
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct LinuxAudioSource {
-    name: String,
-    description: String,
-    is_default: bool,
-}
-
-#[cfg(target_os = "linux")]
-struct ScopedDefaultSourceOverride {
-    previous_source_name: Option<String>,
-}
-
-#[cfg(target_os = "linux")]
-impl ScopedDefaultSourceOverride {
-    fn apply(selected_source_name: &str) -> Result<Self, RecorderError> {
-        let current_default_source_name = pactl_output(&["get-default-source"])?.trim().to_string();
-
-        if current_default_source_name == selected_source_name {
-            return Ok(Self {
-                previous_source_name: None,
-            });
-        }
-
-        set_default_source(selected_source_name)?;
-
-        Ok(Self {
-            previous_source_name: Some(current_default_source_name),
-        })
-    }
-
-    fn restore(&mut self) -> Result<(), RecorderError> {
-        if let Some(previous_source_name) = self.previous_source_name.take() {
-            set_default_source(&previous_source_name)?;
-        }
-
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "linux")]
-struct SystemSourceRecordingRuntime {
-    inner: Option<Box<dyn RecordingRuntime>>,
-    source_override: ScopedDefaultSourceOverride,
-}
-
-#[cfg(target_os = "linux")]
-impl SystemSourceRecordingRuntime {
-    fn restore_and_resolve<T>(
-        &mut self,
-        result: Result<T, RecorderError>,
-    ) -> Result<T, RecorderError> {
-        match (result, self.source_override.restore()) {
-            (Ok(value), Ok(())) => Ok(value),
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl RecordingRuntime for SystemSourceRecordingRuntime {
-    fn finish(mut self: Box<Self>) -> Result<FinishedRecordingArtifact, RecorderError> {
-        let result = self
-            .inner
-            .take()
-            .expect("system source runtime should hold an inner runtime")
-            .finish();
-
-        self.restore_and_resolve(result)
-    }
-
-    fn cancel(mut self: Box<Self>) -> Result<CancelledRecordingArtifact, RecorderError> {
-        let result = self
-            .inner
-            .take()
-            .expect("system source runtime should hold an inner runtime")
-            .cancel();
-
-        self.restore_and_resolve(result)
-    }
-
-    fn poll_completion(&mut self) -> Result<Option<RuntimeCompletion>, RecorderError> {
-        match self
-            .inner
-            .as_mut()
-            .expect("system source runtime should hold an inner runtime")
-            .poll_completion()
-        {
-            Ok(Some(result)) => self.restore_and_resolve(Ok(Some(result))),
-            Ok(None) => Ok(None),
-            Err(error) => self.restore_and_resolve(Err(error)),
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn list_linux_audio_sources() -> Result<Vec<LinuxAudioSource>, RecorderError> {
-    let default_source_name = pactl_output(&["get-default-source"])?;
-    let mut sources = pactl_output(&["list", "sources"])?
-        .split("Source #")
-        .skip(1)
-        .filter_map(|block| parse_linux_audio_source(block, default_source_name.trim()))
-        .collect::<Vec<_>>();
-
-    sources.sort_by(|left, right| {
-        right
-            .is_default
-            .cmp(&left.is_default)
-            .then_with(|| {
-                linux_source_priority(&left.name).cmp(&linux_source_priority(&right.name))
-            })
-            .then_with(|| left.description.cmp(&right.description))
-    });
-
-    Ok(sources)
-}
-
-#[cfg(target_os = "linux")]
-fn parse_linux_audio_source(block: &str, default_source_name: &str) -> Option<LinuxAudioSource> {
-    let mut name: Option<String> = None;
-    let mut description: Option<String> = None;
-
-    for line in block.lines() {
-        let trimmed = line.trim();
-
-        if let Some(value) = trimmed.strip_prefix("Name: ") {
-            name = Some(value.trim().to_string());
-        } else if let Some(value) = trimmed.strip_prefix("Description: ") {
-            description = Some(value.trim().to_string());
-        }
-    }
-
-    let name = name?;
-    if name.contains(".monitor") {
-        return None;
-    }
-
-    Some(LinuxAudioSource {
-        is_default: name == default_source_name,
-        description: description.unwrap_or_else(|| name.clone()),
-        name,
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn linux_source_priority(source_name: &str) -> u8 {
-    if source_name.starts_with("alsa_input.") {
-        return 0;
-    }
-
-    if source_name.starts_with("bluez_input.") {
-        return 1;
-    }
-
-    2
-}
-
-#[cfg(target_os = "linux")]
-fn set_default_source(source_name: &str) -> Result<(), RecorderError> {
-    let output = run_pactl(&["set-default-source", source_name]).map_err(|message| {
-        RecorderError::SystemAudioSelectionFailed {
-            source_name: source_name.to_string(),
-            message,
-        }
-    })?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-
-    Err(RecorderError::SystemAudioSelectionFailed {
-        source_name: source_name.to_string(),
-        message: command_output_message(&output.stdout, &output.stderr),
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn pactl_output(args: &[&str]) -> Result<String, RecorderError> {
-    let output =
-        run_pactl(args).map_err(|message| RecorderError::SystemAudioQueryFailed { message })?;
-
-    if !output.status.success() {
-        return Err(RecorderError::SystemAudioQueryFailed {
-            message: command_output_message(&output.stdout, &output.stderr),
-        });
-    }
-
-    String::from_utf8(output.stdout).map_err(|error| RecorderError::SystemAudioQueryFailed {
-        message: error.to_string(),
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn run_pactl(args: &[&str]) -> Result<Output, String> {
-    let direct_attempt = Command::new("pactl").args(args).output();
-
-    match direct_attempt {
-        Ok(output) => return Ok(output),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.to_string()),
-        Err(_) => {}
-    }
-
-    let host_path_attempt = Command::new("/run/host/usr/bin/pactl").args(args).output();
-
-    match host_path_attempt {
-        Ok(output) => return Ok(output),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.to_string()),
-        Err(_) => {}
-    }
-
-    Command::new("flatpak-spawn")
-        .args(["--host", "pactl"])
-        .args(args)
-        .output()
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                "unable to locate pactl on the current runtime or host".to_string()
-            } else {
-                error.to_string()
-            }
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn command_output_message(stdout: &[u8], stderr: &[u8]) -> String {
-    let stderr_output = String::from_utf8_lossy(stderr).trim().to_string();
-    if !stderr_output.is_empty() {
-        return stderr_output;
-    }
-
-    let stdout_output = String::from_utf8_lossy(stdout).trim().to_string();
-    if !stdout_output.is_empty() {
-        return stdout_output;
-    }
-
-    "command exited unsuccessfully".to_string()
 }
 
 struct CaptureSharedState {
@@ -1428,10 +1156,13 @@ fn run_capture_thread(
     audio_path: PathBuf,
     input_device_name: String,
     max_duration: Duration,
-    startup_sender: SyncSender<Result<(), RecorderError>>,
-    control_receiver: Receiver<CaptureThreadCommand>,
-    result_sender: SyncSender<Result<CaptureThreadResult, RecorderError>>,
+    channels: ThreadChannels,
 ) {
+    let ThreadChannels {
+        startup: startup_sender,
+        control: control_receiver,
+        result: result_sender,
+    } = channels;
     let setup_result = (|| -> Result<(Stream, Arc<Mutex<CaptureSharedState>>), RecorderError> {
         let host = cpal::default_host();
         let device = select_input_device(&host, Some(input_device_name.as_str()))?;
@@ -1477,10 +1208,26 @@ fn run_capture_thread(
         return;
     }
 
-    let (command, limit_reached) = match control_receiver.recv_timeout(max_duration) {
-        Ok(command) => (command, false),
-        Err(mpsc::RecvTimeoutError::Timeout) => (CaptureThreadCommand::Stop, true),
-        Err(mpsc::RecvTimeoutError::Disconnected) => (CaptureThreadCommand::Cancel, false),
+    let deadline = Instant::now() + max_duration;
+    let (command, limit_reached) = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break (CaptureThreadCommand::Stop, true);
+        }
+        match control_receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
+            Ok(command) => break (command, false),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break (CaptureThreadCommand::Cancel, false)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if shared_state
+                    .lock()
+                    .is_ok_and(|state| state.stream_error.is_some())
+                {
+                    break (CaptureThreadCommand::Stop, false);
+                }
+            }
+        }
     };
     drop(stream);
 
@@ -1762,29 +1509,23 @@ impl WavFileWriter {
     }
 
     fn write_samples(&mut self, samples: &[i16]) -> io::Result<()> {
-        let additional_bytes = u32::try_from(samples.len())
-            .ok()
-            .and_then(|sample_count| sample_count.checked_mul(u32::from(WAV_BYTES_PER_SAMPLE)))
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "recording exceeds WAV size limits",
-                )
-            })?;
-        let total = u64::from(self.data_bytes_written) + u64::from(additional_bytes);
+        let bytes: Vec<u8> = samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        self.write_pcm_bytes(&bytes)
+    }
+
+    fn write_pcm_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let total = u64::from(self.data_bytes_written) + bytes.len() as u64;
         if total + 44 > MAX_AUDIO_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Recording exceeds size limit",
             ));
         }
-        let bytes: Vec<u8> = samples
-            .iter()
-            .flat_map(|sample| sample.to_le_bytes())
-            .collect();
-        self.file.write_all(&bytes)?;
+        self.file.write_all(bytes)?;
         self.data_bytes_written = total as u32;
-
         Ok(())
     }
 
