@@ -6,7 +6,11 @@ use super::{
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, RecvTimeoutError},
+    Arc,
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -94,9 +98,11 @@ fn capture_command(source: &str) -> Result<Command, RecorderError> {
     })?;
     let mut command = Command::new(program);
     command
+        .env("LC_ALL", "C")
         .arg(format!("--device={source}"))
         .args([
             "--raw",
+            "--verbose",
             "--format=s16le",
             "--rate=48000",
             "--channels=1",
@@ -110,7 +116,7 @@ fn capture_command(source: &str) -> Result<Command, RecorderError> {
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     Ok(command)
 }
 
@@ -143,11 +149,25 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
     };
 
     let stdout = child.stdout.take().expect("parec stdout is piped");
+    let stderr = child.stderr.take().expect("parec stderr is piped");
     let (first_packet, startup) = mpsc::sync_channel(1);
+    let (route_check, verified_source) = mpsc::sync_channel(1);
+    let source_changed = Arc::new(AtomicBool::new(false));
     let reader = thread::spawn(move || copy_pcm(stdout, writer, first_packet));
-    let outcome = if startup.recv_timeout(STARTUP_TIMEOUT).is_ok() {
+    let routing = thread::spawn({
+        let expected = source.clone();
+        let source_changed = source_changed.clone();
+        move || monitor_source(stderr, &expected, route_check, &source_changed)
+    });
+    let startup_deadline = Instant::now() + STARTUP_TIMEOUT;
+    let ready = startup.recv_timeout(STARTUP_TIMEOUT).is_ok()
+        && verified_source
+            .recv_timeout(startup_deadline.saturating_duration_since(Instant::now()))
+            .is_ok_and(|matches| matches)
+        && !source_changed.load(Ordering::Acquire);
+    let outcome = if ready {
         if channels.startup.send(Ok(())).is_ok() {
-            Some(monitor_capture(&channels, &reader, limit))
+            Some(monitor_capture(&channels, &reader, &source_changed, limit))
         } else {
             Some(Ok((CaptureThreadCommand::Cancel, false)))
         }
@@ -167,6 +187,9 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
         .join()
         .unwrap_or_else(|_| Err(io::Error::other("Audio reader stopped unexpectedly")));
 
+    let routing_failed = routing.join().is_err();
+    let rerouted = source_changed.load(Ordering::Acquire) || routing_failed;
+
     let Some(outcome) = outcome else {
         drop(writer);
         if let Err(error) = crate::recording_files::remove_recording(&path) {
@@ -176,10 +199,21 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
             .startup
             .send(Err(RecorderError::AudioStreamStartFailed {
                 device_name: source,
-                message: "the selected source did not deliver audio".into(),
+                message: "the selected source did not deliver verified audio".into(),
             }));
         return;
     };
+
+    if rerouted {
+        drop(writer);
+        let result = crate::recording_files::remove_recording(&path)
+            .map_err(|error| RecorderError::RecordingDeleteFailed { path, message: error.to_string() })
+            .and(Err(RecorderError::AudioStreamFailure {
+                message: "the audio server switched away from the selected source; the recording was discarded".into(),
+            }));
+        let _ = channels.result.send(result);
+        return;
+    }
 
     let result = match (outcome, writer) {
         (Ok((CaptureThreadCommand::Stop, limit_reached)), Ok(writer)) => {
@@ -219,11 +253,12 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
 fn monitor_capture(
     channels: &ThreadChannels,
     reader: &thread::JoinHandle<io::Result<WavFileWriter>>,
+    source_changed: &AtomicBool,
     limit: Duration,
 ) -> Result<(CaptureThreadCommand, bool), RecorderError> {
     let deadline = Instant::now() + limit;
     loop {
-        if reader.is_finished() {
+        if reader.is_finished() || source_changed.load(Ordering::Acquire) {
             return Err(RecorderError::AudioStreamFailure {
                 message: "the selected Linux audio source disconnected".into(),
             });
@@ -240,6 +275,59 @@ fn monitor_capture(
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+fn monitor_source(
+    mut diagnostics: impl Read,
+    expected: &str,
+    verified: mpsc::SyncSender<bool>,
+    source_changed: &AtomicBool,
+) {
+    let mut buffer = [0; 1024];
+    let mut line = Vec::with_capacity(256);
+    let mut oversized = false;
+    loop {
+        let read = match diagnostics.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(read) => read,
+            Err(_) => {
+                source_changed.store(true, Ordering::Release);
+                return;
+            }
+        };
+        for byte in &buffer[..read] {
+            if matches!(byte, b'\r' | b'\n') {
+                if !oversized {
+                    if let Some((device, initial)) = reported_source(&line) {
+                        let correct_source = device == expected;
+                        if !correct_source {
+                            source_changed.store(true, Ordering::Release);
+                        }
+                        if initial {
+                            let _ = verified.try_send(correct_source);
+                        }
+                    }
+                }
+                line.clear();
+                oversized = false;
+            } else if line.len() < 1024 {
+                line.push(*byte);
+            } else {
+                oversized = true;
+            }
+        }
+    }
+}
+
+fn reported_source(line: &[u8]) -> Option<(&str, bool)> {
+    let line = std::str::from_utf8(line).ok()?.trim();
+    let (description, initial) = if let Some(value) = line.strip_prefix("Connected to device ") {
+        (value, true)
+    } else {
+        (line.strip_prefix("Stream moved to device ")?, false)
+    };
+    let (device, _) = description.split_once(" (")?;
+    Some((device, initial))
 }
 
 fn copy_pcm(
@@ -399,6 +487,23 @@ mod tests {
     }
 
     #[test]
+    fn rejects_audio_after_pulseaudio_reports_a_different_source() {
+        let diagnostics = b"Connected to device selected (index: 42, suspended: no).\nTime: 0.4 sec.\rStream moved to device fallback (41, not suspended).\n";
+        let (route_check, verified) = mpsc::sync_channel(1);
+        let source_changed = AtomicBool::new(false);
+
+        monitor_source(
+            diagnostics.as_slice(),
+            "selected",
+            route_check,
+            &source_changed,
+        );
+
+        assert!(verified.try_recv().unwrap());
+        assert!(source_changed.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn pcm_capture_preserves_samples_split_across_reads() {
         struct ByteReader(std::io::Cursor<Vec<u8>>);
         impl Read for ByteReader {
@@ -503,7 +608,11 @@ mod tests {
                 );
                 thread::sleep(Duration::from_millis(25));
             }
-            assert!(crate::recording_files::open_recording(&interrupted.audio_path).is_ok());
+            if std::env::var_os("SPEAKEX_TEST_EXPECT_REROUTE").is_some() {
+                assert!(!interrupted.audio_path.exists());
+            } else {
+                assert!(crate::recording_files::open_recording(&interrupted.audio_path).is_ok());
+            }
         }
         fs::remove_dir_all(root).unwrap();
     }
