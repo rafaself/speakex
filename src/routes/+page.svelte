@@ -226,22 +226,28 @@
     !isGeminiApiKeyBusy &&
     geminiApiKeyPresenceState !== "error" &&
     geminiApiKeyPresence;
+  $: canRetryLocalSteps = Boolean(
+    latestManualTranscriptionResult?.historyError || latestManualTranscriptionResult?.audioDeleteError
+  );
   $: canRunManualTranscription =
     transcribableRecordedAudio !== null &&
+    (latestManualTranscriptionResult === null || canRetryLocalSteps) &&
     activeRecordingSession === null &&
     recordingCommandState === null &&
     !isRunningTranscription &&
-    !isGeminiApiKeyBusy &&
-    geminiApiKeyPresenceState !== "error" &&
-    geminiApiKeyPresence;
+    (canRetryLocalSteps || (
+      !isGeminiApiKeyBusy &&
+      geminiApiKeyPresenceState !== "error" &&
+      geminiApiKeyPresence
+    ));
   $: hasTranscribableRecordedAudio = transcribableRecordedAudio !== null;
   $: canRemoveGeminiApiKey = !isGeminiApiKeyBusy && geminiApiKeyPresence;
   $: canReapplyRecordingShortcut = !isRecordingShortcutBusy && savedRecordingShortcut !== null;
   $: manualTranscriptionActionLabel =
-    $appStatus.phase === "error" && transcribableRecordedAudio !== null
-      ? "Retry transcription"
-      : latestTranscript !== null
-        ? "Transcribe again"
+    canRetryLocalSteps
+      ? "Retry local save"
+      : $appStatus.phase === "error" && transcribableRecordedAudio !== null
+        ? "Retry transcription"
         : "Run transcription";
 
   async function initializeWorkspace() {

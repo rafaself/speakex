@@ -5,6 +5,7 @@ pub mod history_repository;
 pub mod manual_flow;
 mod notifications;
 pub mod recorder;
+mod recording_files;
 pub mod secret_store;
 pub mod shortcut;
 mod shortcut_flow;
@@ -39,7 +40,8 @@ pub fn run() {
                 .map_err(io::Error::other)?
                 .join("recordings");
 
-            app.manage(RecorderService::new(recordings_dir));
+            let pending_dir = recording_files::prepare_recording_directory(&recordings_dir)?;
+            app.manage(RecorderService::new(pending_dir));
             app.manage(SecretStoreService::new());
             app.manage(tray::AppExitState::default());
             app.manage(ShortcutService::default());
@@ -66,6 +68,7 @@ pub fn run() {
             commands::recording::get_recording_status,
             commands::recording::stop_recording,
             commands::recording::cancel_recording,
+            commands::recording::discard_completed_recording,
             commands::settings::load_app_settings,
             commands::settings::save_app_settings,
             commands::settings::get_recording_shortcut_status,

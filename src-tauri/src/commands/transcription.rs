@@ -2,8 +2,7 @@ use crate::app_settings::load_transcription_settings;
 use crate::history_database::HistoryDatabase;
 use crate::history_repository::HistoryRepository;
 use crate::manual_flow::{
-    local_audio_file_exists, ManualTranscriptionFlow, ManualTranscriptionSettings,
-    RunCompletedRecordingTranscriptionResult,
+    ManualTranscriptionFlow, ManualTranscriptionSettings, RunCompletedRecordingTranscriptionResult,
 };
 use crate::notifications;
 use crate::recorder::RecorderService;
@@ -38,8 +37,8 @@ pub async fn run_completed_recording_transcription(
     );
 
     match manual_flow
-        .run(
-            recording.audio_input,
+        .run_recording(
+            recording,
             ManualTranscriptionSettings {
                 default_language: settings.default_language,
                 auto_copy: settings.auto_copy,
@@ -68,7 +67,14 @@ pub fn has_completed_recording_audio(
 ) -> bool {
     recorder_service
         .completed_recording(&request.session_id)
-        .is_ok_and(|recording| local_audio_file_exists(&recording.audio_input.path))
+        .is_ok_and(|completed| {
+            completed
+                .transcription
+                .try_lock()
+                .is_ok_and(|state| state.can_retry_local_steps())
+                || crate::recording_files::open_recording(&completed.recording.audio_input.path)
+                    .is_ok()
+        })
 }
 
 #[cfg(test)]

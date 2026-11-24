@@ -100,7 +100,7 @@ pub fn load_transcription_settings<R: Runtime>(
     let save_transcription_history = store
         .get(SAVE_TRANSCRIPTION_HISTORY_KEY)
         .and_then(|value| value.as_bool())
-        .unwrap_or(true);
+        .unwrap_or(false);
     let paste_after_shortcut_recording = store
         .get(PASTE_AFTER_SHORTCUT_RECORDING_KEY)
         .and_then(|value| value.as_bool())

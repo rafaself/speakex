@@ -1,6 +1,7 @@
 import { createRecordingInputOptions, getAppStatusForPhase } from "$lib/stores/app-shell";
 import {
   cancelRecording,
+  discardCompletedRecording,
   getRecordingStatus,
   listRecordingInputDevices,
   startRecording,
@@ -477,8 +478,13 @@ export function createRecordingController(context: RecordingControllerContext) {
       let cancelledSessionId = activeRecordingSession?.id ?? "unknown";
       let deletedAudioPath: string | null = null;
 
-      if (activeRecordingSession !== null) {
-        const cancelled = await cancelRecording();
+      const completed = context.getTranscribableRecordedAudio();
+      const cancelled = activeRecordingSession !== null
+        ? await cancelRecording()
+        : completed !== null
+          ? await discardCompletedRecording(completed.sessionId)
+          : null;
+      if (cancelled !== null) {
         cancelledSessionId = cancelled.sessionId;
         deletedAudioPath = cancelled.deletedAudioPath;
       }
@@ -512,23 +518,6 @@ export function createRecordingController(context: RecordingControllerContext) {
   }
 
   async function runTranscriptionForRecordedAudio(recordedAudio: RecordedAudioMetadata) {
-    if (!(await hasCompletedRecordingAudio(recordedAudio.sessionId))) {
-      context.resetTranscriptionRun();
-      const detail = `The completed recording is no longer available at ${recordedAudio.path}.`;
-      context.setLatestManualTranscriptionFailure(detail);
-      context.setLatestCompletedRecordingMetadata(recordedAudio);
-      context.setAppStatus(
-        buildMissingManualRecordingStatus({
-          recordedAudio,
-          detail,
-          transcriptPreview: `The recorded audio file is gone, so transcription cannot start and Retry transcription stays hidden. Record again to create a fresh file before transcribing. ${context.hiddenManualNotificationFailedMessage}`,
-          formatDuration: context.formatDuration
-        })
-      );
-      reportRecordingError("transcription", "Recorded audio file is no longer available for transcription.", detail);
-      return;
-    }
-
     const manualOutcomeSettings = context.getManualOutcomeSettingsSnapshot();
 
     context.setActiveTranscriptionCommand("manual");
@@ -549,6 +538,22 @@ export function createRecordingController(context: RecordingControllerContext) {
     );
 
     try {
+      if (!(await hasCompletedRecordingAudio(recordedAudio.sessionId))) {
+        const detail = `The completed recording is no longer available at ${recordedAudio.path}.`;
+        context.setLatestManualTranscriptionFailure(detail);
+        context.setLatestCompletedRecordingMetadata(recordedAudio);
+        context.setAppStatus(
+          buildMissingManualRecordingStatus({
+            recordedAudio,
+            detail,
+            transcriptPreview: `The recorded audio file is gone, so transcription cannot start and Retry transcription stays hidden. Record again to create a fresh file before transcribing. ${context.hiddenManualNotificationFailedMessage}`,
+            formatDuration: context.formatDuration
+          })
+        );
+        reportRecordingError("transcription", "Recorded audio file is no longer available for transcription.", detail);
+        return;
+      }
+
       const result = await runCompletedRecordingTranscription(recordedAudio.sessionId);
       const retainedRecordedAudio = buildRetainedRecordedAudio(recordedAudio, result);
 
@@ -576,7 +581,7 @@ export function createRecordingController(context: RecordingControllerContext) {
         "Unable to finish the transcription flow."
       );
       const manualFailureSummary = summarizeTranscriptionFailure(manualFailureDetail);
-      const retryableRecordedAudio = (await hasCompletedRecordingAudio(recordedAudio.sessionId))
+      const retryableRecordedAudio = (await hasCompletedRecordingAudio(recordedAudio.sessionId).catch(() => false))
         ? recordedAudio
         : null;
 

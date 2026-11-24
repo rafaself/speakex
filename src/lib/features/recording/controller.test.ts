@@ -333,18 +333,8 @@ describe("createRecordingController", () => {
     await controller.confirmRecordingAndTranscribe();
 
     expect(recordingMocks.stopRecording).toHaveBeenCalledTimes(1);
-    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith({
-      sessionId: "session-1",
-      path: "/tmp/session-1.wav",
-      mimeType: "audio/wav",
-      durationMs: 42_000,
-      inputDeviceName: "USB Mic",
-      sampleRateHz: 48_000,
-      channels: 2,
-      fileSizeBytes: 128_000,
-      limitReached: false,
-      maxDurationMs: 900_000
-    });
+    expect(transcriptionMocks.hasCompletedRecordingAudio).toHaveBeenCalledWith("session-1");
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith("session-1");
     expect(state.activeRecordingSession).toBeNull();
     expect(state.latestTranscript?.text).toBe("Transcript ready");
     expect(state.latestCompletedRecordingMetadata?.path).toBe("/tmp/session-1.wav");

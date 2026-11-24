@@ -62,3 +62,7 @@ export async function stopRecording(): Promise<StoppedRecording> {
 export async function cancelRecording(): Promise<CancelledRecording> {
   return invoke<CancelledRecording>("cancel_recording");
 }
+
+export async function discardCompletedRecording(sessionId: string): Promise<CancelledRecording> {
+  return invoke<CancelledRecording>("discard_completed_recording", { sessionId });
+}

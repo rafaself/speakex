@@ -71,3 +71,14 @@ pub fn cancel_recording(
 
     result
 }
+
+#[tauri::command]
+pub fn discard_completed_recording(
+    app: AppHandle,
+    session_id: String,
+    recorder_service: State<'_, RecorderService>,
+) -> Result<CancelledRecording, String> {
+    let result = recorder_service.discard_completed(&session_id);
+    let _ = tray::sync_recording_menu(&app);
+    result
+}

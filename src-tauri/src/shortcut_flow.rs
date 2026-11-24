@@ -5,7 +5,7 @@ use crate::history_database::HistoryDatabase;
 use crate::history_repository::HistoryRepository;
 use crate::manual_flow::{ManualTranscriptionFlow, ManualTranscriptionSettings};
 use crate::notifications;
-use crate::recorder::{RecorderPhase, RecorderService, StoppedRecording};
+use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::secret_store::SecretStoreService;
 use crate::transcription::{GeminiProvider, TranscriptionService};
 use crate::tray::{self, MAIN_WINDOW_LABEL};
@@ -63,10 +63,11 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         return Ok(());
     }
 
+    let completed = recorder_service.completed_recording(&stopped_recording.session_id)?;
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) =
-            transcribe_and_paste_shortcut_recording(app_handle.clone(), stopped_recording).await
+            transcribe_and_paste_shortcut_recording(app_handle.clone(), completed).await
         {
             notifications::notify_shortcut_transcription_failed(&app_handle);
             eprintln!("failed to finish shortcut transcription flow: {error}");
@@ -110,7 +111,7 @@ fn is_main_window_inactive<R: Runtime>(app: &AppHandle<R>) -> Result<bool, Strin
 
 async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
     app: AppHandle<R>,
-    stopped_recording: StoppedRecording,
+    completed: CompletedRecording,
 ) -> Result<(), String> {
     let history_database = app
         .try_state::<HistoryDatabase>()
@@ -127,8 +128,8 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
         app.clone(),
     );
     let result = flow
-        .run(
-            stopped_recording.audio_input,
+        .run_recording(
+            completed,
             ManualTranscriptionSettings {
                 default_language: settings.default_language,
                 auto_copy: settings.auto_copy,

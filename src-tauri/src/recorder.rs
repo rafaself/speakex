@@ -1,3 +1,5 @@
+use crate::manual_flow::ManualTranscriptionState;
+use crate::recording_files::{clean_pending_recordings, remove_recording, MAX_AUDIO_BYTES};
 use crate::transcription::AudioInput;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -16,7 +18,7 @@ use std::sync::{
     Arc, Mutex, MutexGuard,
 };
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RECORDING_MIME_TYPE: &str = "audio/wav";
 const WAV_BITS_PER_SAMPLE: u16 = 16;
@@ -249,10 +251,10 @@ pub struct CancelledRecording {
     pub deleted_audio_path: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct LastStoppedRecording {
     recording: StoppedRecording,
     pending_stop_result: bool,
+    transcription: Arc<tauri::async_runtime::Mutex<ManualTranscriptionState>>,
     input_device_name: String,
     elapsed_ms: u64,
     max_duration_ms: u64,
@@ -271,6 +273,7 @@ impl LastStoppedRecording {
         Self {
             recording: stopped.clone(),
             pending_stop_result,
+            transcription: Arc::default(),
             input_device_name: stopped.input_device_name.clone(),
             elapsed_ms,
             max_duration_ms,
@@ -650,9 +653,15 @@ impl fmt::Display for RecorderError {
 
 impl std::error::Error for RecorderError {}
 
+pub(crate) struct CompletedRecording {
+    pub(crate) recording: StoppedRecording,
+    pub(crate) transcription: Arc<tauri::async_runtime::Mutex<ManualTranscriptionState>>,
+}
+
 pub struct RecorderService {
     lifecycle: Mutex<RecorderLifecycle>,
     next_session_number: AtomicU64,
+    instance_id: String,
     recordings_dir: PathBuf,
     backend: Arc<dyn RecordingBackend>,
     max_recording_duration: Duration,
@@ -675,6 +684,14 @@ impl RecorderService {
         Self {
             lifecycle: Mutex::new(RecorderLifecycle::default()),
             next_session_number: AtomicU64::new(1),
+            instance_id: format!(
+                "{:x}-{:x}",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos(),
+                std::process::id()
+            ),
             recordings_dir,
             backend,
             max_recording_duration,
@@ -697,7 +714,8 @@ impl RecorderService {
         selected_device_name: Option<String>,
     ) -> Result<ActiveRecordingSession, RecorderError> {
         let session_id = format!(
-            "recording-{}",
+            "recording-{}-{}",
+            self.instance_id,
             self.next_session_number.fetch_add(1, Ordering::Relaxed)
         );
 
@@ -710,6 +728,12 @@ impl RecorderService {
             });
         }
 
+        clean_pending_recordings(&self.recordings_dir).map_err(|error| {
+            RecorderError::RecordingDirectoryCreateFailed {
+                path: self.recordings_dir.clone(),
+                message: error.to_string(),
+            }
+        })?;
         let started_capture = self.backend.start_capture(StartRecordingRequest {
             session_id: session_id.clone(),
             selected_device_name,
@@ -739,14 +763,43 @@ impl RecorderService {
         lifecycle.complete_stop()
     }
 
-    pub(crate) fn completed_recording(&self, session_id: &str) -> Result<StoppedRecording, String> {
+    pub(crate) fn completed_recording(
+        &self,
+        session_id: &str,
+    ) -> Result<CompletedRecording, String> {
         self.lifecycle()
             .map_err(|error| error.to_string())?
             .last_stopped_recording
             .as_ref()
             .filter(|completed| completed.recording.session_id == session_id)
-            .map(|completed| completed.recording.clone())
+            .map(|completed| CompletedRecording {
+                recording: completed.recording.clone(),
+                transcription: completed.transcription.clone(),
+            })
             .ok_or_else(|| "The completed recording is no longer available.".into())
+    }
+
+    pub(crate) fn discard_completed(&self, session_id: &str) -> Result<CancelledRecording, String> {
+        let mut lifecycle = self.lifecycle().map_err(|error| error.to_string())?;
+        let completed = lifecycle
+            .last_stopped_recording
+            .as_ref()
+            .filter(|completed| completed.recording.session_id == session_id)
+            .ok_or_else(|| "The completed recording is no longer available.".to_string())?;
+        let path = completed.recording.audio_input.path.clone();
+        {
+            let _state = completed
+                .transcription
+                .try_lock()
+                .map_err(|_| "Transcription is already running for this recording.")?;
+            remove_recording(&path)
+                .map_err(|error| format!("failed to discard local recording: {error}"))?;
+        }
+        lifecycle.last_stopped_recording = None;
+        Ok(CancelledRecording {
+            session_id: session_id.to_string(),
+            deleted_audio_path: Some(path),
+        })
     }
 
     pub fn cancel(&self) -> Result<CancelledRecording, RecorderError> {
@@ -1709,10 +1762,6 @@ impl WavFileWriter {
     }
 
     fn write_samples(&mut self, samples: &[i16]) -> io::Result<()> {
-        for sample in samples {
-            self.file.write_all(&sample.to_le_bytes())?;
-        }
-
         let additional_bytes = u32::try_from(samples.len())
             .ok()
             .and_then(|sample_count| sample_count.checked_mul(u32::from(WAV_BYTES_PER_SAMPLE)))
@@ -1722,15 +1771,19 @@ impl WavFileWriter {
                     "recording exceeds WAV size limits",
                 )
             })?;
-        self.data_bytes_written = self
-            .data_bytes_written
-            .checked_add(additional_bytes)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "recording exceeds WAV size limits",
-                )
-            })?;
+        let total = u64::from(self.data_bytes_written) + u64::from(additional_bytes);
+        if total + 44 > MAX_AUDIO_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Recording exceeds size limit",
+            ));
+        }
+        let bytes: Vec<u8> = samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        self.file.write_all(&bytes)?;
+        self.data_bytes_written = total as u32;
 
         Ok(())
     }
@@ -1992,10 +2045,13 @@ mod tests {
         let session = service.start(None).expect("recorder should start");
         let snapshot = service.snapshot().expect("snapshot should succeed");
 
-        assert_eq!(session.id, "recording-1");
+        assert!(session.id.starts_with("recording-"));
         assert_eq!(session.input_device_name, "Default Test Microphone");
         assert_eq!(snapshot.phase, RecorderPhase::Recording);
-        assert_eq!(snapshot.active_session_id.as_deref(), Some("recording-1"));
+        assert_eq!(
+            snapshot.active_session_id.as_deref(),
+            Some(session.id.as_str())
+        );
         assert_eq!(
             snapshot.input_device_name.as_deref(),
             Some("Default Test Microphone")
@@ -2139,7 +2195,10 @@ mod tests {
         assert!(service.completed_recording(&active.id).is_err());
 
         let stopped = service.stop().unwrap();
-        assert_eq!(service.completed_recording(&active.id).unwrap(), stopped);
+        assert_eq!(
+            service.completed_recording(&active.id).unwrap().recording,
+            stopped
+        );
         assert!(service.completed_recording("../recording-1.wav").is_err());
         assert!(service.completed_recording("not-a-recording").is_err());
 

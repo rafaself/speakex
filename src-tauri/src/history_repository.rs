@@ -241,6 +241,22 @@ impl HistoryRepository {
         Ok(())
     }
 
+    pub(crate) fn update_transcription_audio(
+        &self,
+        id: &str,
+        path: Option<&str>,
+        deleted: bool,
+        error: Option<&str>,
+    ) -> Result<(), String> {
+        self.open_connection()?
+            .execute(
+                "UPDATE transcriptions SET audio_path = ?2, audio_deleted = ?3, error = ?4 WHERE id = ?1",
+                params![id, path, deleted, error],
+            )
+            .map_err(|error| format!("failed to update transcription audio status: {error}"))?;
+        Ok(())
+    }
+
     pub fn save_error_log(&self, entry: &NewErrorLog) -> Result<(), String> {
         let connection = self.open_connection()?;
         let id = generate_record_id(&entry.scope, "error log")?;

@@ -238,7 +238,7 @@ export function buildRetainedRecordedAudio(
   recordedAudio: RecordedAudioMetadata,
   result: RunCompletedRecordingTranscriptionResult
 ): RecordedAudioMetadata | null {
-  if (result.audioDeleted && !result.audioDeleteError) {
+  if (result.audioDeleted && !result.audioDeleteError && !result.historyError) {
     return null;
   }
 
