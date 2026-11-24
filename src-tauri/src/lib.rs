@@ -34,7 +34,7 @@ pub fn run() {
             let history_database =
                 history_database::initialize(app.handle()).map_err(io::Error::other)?;
 
-            app.manage(history_database);
+            app.manage(history_database.clone());
             let recordings_dir = app
                 .path()
                 .app_cache_dir()
@@ -44,8 +44,13 @@ pub fn run() {
             let pending_dir = recording_files::prepare_recording_directory(&recordings_dir)?;
             app.manage(RecorderService::new(pending_dir));
             let secret_store = SecretStoreService::new();
+            let provider = gemini::GeminiProvider::with_cleanup_recovery(
+                secret_store.clone(),
+                history_database,
+            );
+            provider.schedule_cleanup_recovery();
             app.manage(transcription::TranscriptionService::new(
-                std::sync::Arc::new(gemini::GeminiProvider::new(secret_store.clone())),
+                std::sync::Arc::new(provider),
             ));
             app.manage(secret_store);
             app.manage(tray::AppExitState::default());

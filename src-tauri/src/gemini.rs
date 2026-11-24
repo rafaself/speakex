@@ -1,10 +1,13 @@
+mod cleanup;
 mod transport;
 
+use crate::history_database::HistoryDatabase;
 use crate::secret_store::SecretStoreService;
 use crate::transcription::{
     AudioInput, ProviderCapabilities, Transcript, TranscriptionOptions, TranscriptionOutcome,
     TranscriptionProvider, TranscriptionProviderError,
 };
+use cleanup::CleanupJournal;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use transport::ReqwestGeminiApiClient;
@@ -28,6 +31,7 @@ pub struct GeminiProvider {
     api_key_provider: Arc<dyn GeminiApiKeyProvider>,
     api_client: Arc<dyn GeminiApiClient>,
     active_job: Arc<tauri::async_runtime::Mutex<()>>,
+    cleanup_journal: Option<CleanupJournal>,
 }
 
 impl GeminiProvider {
@@ -38,6 +42,49 @@ impl GeminiProvider {
         )
     }
 
+    pub(crate) fn with_cleanup_recovery(
+        secret_store: SecretStoreService,
+        database: HistoryDatabase,
+    ) -> Self {
+        let journal = CleanupJournal::new(database);
+        let mut provider = Self::with_dependencies(
+            Arc::new(secret_store),
+            Arc::new(ReqwestGeminiApiClient::with_journal(journal.clone())),
+        );
+        provider.cleanup_journal = Some(journal);
+        provider
+    }
+
+    pub(crate) fn schedule_cleanup_recovery(&self) {
+        if let Some(journal) = self.cleanup_journal.clone() {
+            let provider = self.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = provider.recover_pending_files(journal) {
+                    eprintln!("Gemini cleanup recovery warning: {error}");
+                }
+            });
+        }
+    }
+
+    fn recover_pending_files(
+        &self,
+        journal: CleanupJournal,
+    ) -> Result<(), TranscriptionProviderError> {
+        let due = journal.due()?;
+        if due.is_empty() {
+            return Ok(());
+        }
+        let api_key = self.api_key_provider.read_gemini_api_key()?;
+        for name in due {
+            if journal.claim(&name)? {
+                if let Err(error) = self.api_client.delete_file(&api_key, &name) {
+                    eprintln!("Gemini cleanup retry could not confirm deletion: {error}");
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn with_dependencies(
         api_key_provider: Arc<dyn GeminiApiKeyProvider>,
         api_client: Arc<dyn GeminiApiClient>,
@@ -46,6 +93,7 @@ impl GeminiProvider {
             api_key_provider,
             api_client,
             active_job: Arc::default(),
+            cleanup_journal: None,
         }
     }
 }
@@ -63,7 +111,9 @@ impl TranscriptionProvider for GeminiProvider {
         let provider = self.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let _job = job;
-            provider.transcribe_recording(input, options)
+            let outcome = provider.transcribe_recording(input, options);
+            provider.schedule_cleanup_recovery();
+            outcome
         })
         .await
         .map_err(|_| {

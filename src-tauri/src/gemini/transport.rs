@@ -23,9 +23,17 @@ const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
 #[derive(Default)]
 pub(super) struct ReqwestGeminiApiClient {
     http_client: OnceLock<Result<Client, TranscriptionProviderError>>,
+    journal: Option<CleanupJournal>,
 }
 
 impl ReqwestGeminiApiClient {
+    pub(super) fn with_journal(journal: CleanupJournal) -> Self {
+        Self {
+            journal: Some(journal),
+            ..Default::default()
+        }
+    }
+
     fn client(&self) -> Result<&Client, TranscriptionProviderError> {
         self.http_client
             .get_or_init(|| {
@@ -53,9 +61,11 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
             )
         })?;
         let client = self.client()?;
+        let now = SystemTime::now();
         let name = format!(
-            "files/speakex-{:016x}",
-            RandomState::new().hash_one(SystemTime::now())
+            "files/speakex-{:016x}{:016x}",
+            RandomState::new().hash_one(now),
+            RandomState::new().hash_one(now),
         );
         let start = client
             .post(format!("{GEMINI_UPLOAD_BASE_URL}/upload/v1beta/files"))
@@ -83,6 +93,10 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
                 TranscriptionProviderError::new("Gemini returned an invalid upload session URL.")
             })?;
 
+        // Record the resource before any audio can reach the provider.
+        if let Some(journal) = &self.journal {
+            journal.track(&name)?;
+        }
         let finalized = (|| {
             let response = client
                 .post(upload_url)
@@ -162,15 +176,7 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
     }
 
     fn delete_file(&self, api_key: &str, name: &str) -> Result<(), TranscriptionProviderError> {
-        let Some(id) = name.strip_prefix("files/") else {
-            return Err("Invalid Gemini file resource.".into());
-        };
-        if id.is_empty()
-            || id.len() > 40
-            || !id
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        {
+        if !is_owned_file_name(name) {
             return Err("Invalid Gemini file resource.".into());
         }
 
@@ -187,6 +193,11 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
             if response.as_ref().is_ok_and(|response| {
                 response.status().is_success() || response.status() == StatusCode::NOT_FOUND
             }) {
+                if let Some(journal) = &self.journal {
+                    if let Err(error) = journal.forget(name) {
+                        eprintln!("Gemini deletion succeeded, but recovery state could not be updated: {error}");
+                    }
+                }
                 return Ok(());
             }
 
@@ -201,6 +212,15 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
             attempt += 1;
         }
     }
+}
+
+fn is_owned_file_name(name: &str) -> bool {
+    name.strip_prefix("files/speakex-").is_some_and(|id| {
+        id.len() == 32
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    })
 }
 
 fn sensitive_key(api_key: &str) -> Result<HeaderValue, TranscriptionProviderError> {
@@ -305,6 +325,17 @@ fn read_json<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletion_only_accepts_speakex_file_names() {
+        assert!(is_owned_file_name(
+            "files/speakex-0123456789abcdef0123456789abcdef"
+        ));
+        assert!(!is_owned_file_name("files/some-other-app"));
+        assert!(!is_owned_file_name(
+            "files/speakex-0123456789abcdef0123456789abcde/"
+        ));
+    }
 
     #[test]
     fn upload_session_url_requires_the_gemini_https_origin() {
