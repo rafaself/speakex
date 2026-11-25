@@ -21,7 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RECORDING_MIME_TYPE: &str = "audio/wav";
-const MAX_RECORDING_DURATION: Duration = Duration::from_secs(15 * 60);
+pub(crate) const MAX_RECORDING_DURATION: Duration = Duration::from_secs(15 * 60);
 const MAX_RECORDING_DURATION_MS: u64 = 15 * 60 * 1000;
 #[cfg(target_os = "linux")]
 mod linux;

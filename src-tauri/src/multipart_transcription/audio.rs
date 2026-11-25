@@ -1,3 +1,4 @@
+use crate::recording_audio::PcmWav;
 use crate::recording_files::{open_recording, write_wav_header, WAV_HEADER_BYTES};
 use std::io::{self, BufReader, Read};
 use std::path::Path;
@@ -20,19 +21,10 @@ pub(super) fn prepare(path: &Path) -> io::Result<Vec<u8>> {
     prepare_mono_wav(BufReader::new(file), size)
 }
 
-fn prepare_mono_wav(mut recording: impl Read, size: u64) -> io::Result<Vec<u8>> {
-    let mut header = [0; WAV_HEADER_BYTES as usize];
-    recording.read_exact(&mut header)?;
-    let channels = u16::from_le_bytes([header[22], header[23]]);
-    let source_rate = u32::from_le_bytes(header[24..28].try_into().unwrap());
-    let frame_bytes = usize::from(channels) * 2;
-    if frame_bytes == 0 || source_rate == 0 {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let frame_count = (size - WAV_HEADER_BYTES) / frame_bytes as u64;
-    let output_rate = source_rate.min(UPLOAD_RATE_HZ);
-    let output_samples = (frame_count * u64::from(output_rate)).div_ceil(u64::from(source_rate));
-    let output_bytes = output_samples * 2;
+fn prepare_mono_wav(recording: impl Read, size: u64) -> io::Result<Vec<u8>> {
+    let recording = PcmWav::read(recording, size)?;
+    let output_rate = recording.sample_rate().min(UPLOAD_RATE_HZ);
+    let output_bytes = recording.mono_sample_count(output_rate) * 2;
     if output_bytes + WAV_HEADER_BYTES > MAX_FILE_BYTES {
         return Err(io::Error::other(
             "The prepared recording exceeds the upload limit.",
@@ -41,41 +33,9 @@ fn prepare_mono_wav(mut recording: impl Read, size: u64) -> io::Result<Vec<u8>> 
 
     let mut output = Vec::with_capacity((WAV_HEADER_BYTES + output_bytes) as usize);
     write_wav_header(&mut output, output_rate, 1, output_bytes as u32)?;
-
-    let mut frames = vec![0; (64 * 1024 / frame_bytes).max(1) * frame_bytes];
-    let mut remaining = frame_count;
-    let mut weight_used = 0;
-    let mut sum = 0i64;
-    while remaining > 0 {
-        let batch_size = remaining.min((frames.len() / frame_bytes) as u64) as usize;
-        let batch = &mut frames[..batch_size * frame_bytes];
-        recording.read_exact(batch)?;
-        for frame in batch.chunks_exact(frame_bytes) {
-            let (samples, _) = frame.as_chunks::<2>();
-            let mono = samples
-                .iter()
-                .map(|&sample| i64::from(i16::from_le_bytes(sample)))
-                .sum::<i64>()
-                / i64::from(channels);
-
-            // Average samples over each output frame. Integer weights handle fractional rates.
-            let weight = output_rate.min(source_rate - weight_used);
-            sum += mono * i64::from(weight);
-            weight_used += weight;
-            if weight_used == source_rate {
-                let averaged = (sum / i64::from(source_rate)) as i16;
-                output.extend_from_slice(&averaged.to_le_bytes());
-                weight_used = output_rate - weight;
-                sum = mono * i64::from(weight_used);
-            }
-        }
-        remaining -= batch_size as u64;
-    }
-    if weight_used > 0 {
-        let averaged = (sum / i64::from(weight_used)) as i16;
-        output.extend_from_slice(&averaged.to_le_bytes());
-    }
-
+    recording.resample_mono(output_rate, |sample| {
+        output.extend_from_slice(&sample.to_le_bytes());
+    })?;
     Ok(output)
 }
 

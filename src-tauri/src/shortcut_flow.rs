@@ -9,7 +9,7 @@ use crate::manual_flow::{
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::secret_store::SecretStoreService;
-use crate::transcription::{ProviderId, TranscriptionService};
+use crate::transcription::{ProviderId, ProviderReadiness, TranscriptionService};
 use crate::tray::{self, MAIN_WINDOW_LABEL};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -114,20 +114,32 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
     provider: ProviderId,
 ) -> Result<(), String> {
     let secret_store = app.state::<SecretStoreService>().inner().clone();
-    if !tauri::async_runtime::spawn_blocking(move || secret_store.has_provider_api_key(provider))
-        .await
-        .map_err(|_| "The secure storage check stopped unexpectedly.")??
-    {
-        return Ok(());
+    let transcription_service = app
+        .try_state::<TranscriptionService>()
+        .ok_or_else(|| "transcription service is unavailable".to_string())?
+        .inner()
+        .clone();
+    let service = transcription_service.clone();
+    let model = settings.model;
+    let readiness = tauri::async_runtime::spawn_blocking(move || {
+        service.readiness(provider, model, &secret_store)
+    })
+    .await
+    .map_err(|_| "The transcription provider check stopped unexpectedly.")?
+    .map_err(|error| error.to_string())?;
+    match readiness {
+        ProviderReadiness::Ready => {}
+        ProviderReadiness::MissingApiKey => return Ok(()),
+        ProviderReadiness::MissingLocalModel => {
+            return Err("Install the selected local transcription model in Settings.".into());
+        }
     }
+
     let history_database = app
         .try_state::<HistoryDatabase>()
         .ok_or_else(|| "history database is unavailable for shortcut transcription".to_string())?;
-    let transcription_service = app
-        .try_state::<TranscriptionService>()
-        .ok_or_else(|| "transcription service is unavailable".to_string())?;
     let flow = ManualTranscriptionFlow::new(
-        transcription_service.inner().clone(),
+        transcription_service,
         HistoryRepository::new(history_database.inner().clone()),
         app.clone(),
     );

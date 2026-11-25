@@ -11,9 +11,9 @@
   import { buildIdleAppStatus, buildIdleDetail as buildHomeIdleDetail } from "$lib/features/home/idle-status";
   import {
     buildRecordingShortcutStatusMessage,
+    buildWhisperLanguageOptions,
     formatDuration,
     formatFileName,
-    resolveDetectedLanguageCodeFromHistory,
     resolveLanguageOptionLabel,
     type ShortcutActionState
   } from "$lib/features/home/presenters";
@@ -26,7 +26,7 @@
   import { createSettingsController } from "$lib/features/settings/controller";
   import { type HistoryTranscription } from "$lib/native/history";
   import { createErrorLog, type ErrorLogEntry } from "$lib/native/logs";
-  import { listTranscriptionProviders } from "$lib/native/settings";
+  import { listTranscriptionProviders, type ModelDownloadProgress } from "$lib/native/settings";
   import type { TranscriptionProvider } from "$lib/settings/schema";
   import { type RecordingShortcutStatus } from "$lib/native/shortcut";
   import {
@@ -45,14 +45,15 @@
     appStatus,
     createRecordingInputOptions,
     defaultRecordingInputOption,
-    languageOptions,
+    autoDetectLanguage,
+    cloudLanguageOptions,
     recordingInputOptions,
     settingsDraft
   } from "$lib/stores/app-shell";
   import type {
     AppSection,
-    ProviderApiKeyActionState,
-    ProviderApiKeyPresenceState,
+    ProviderSetupActionState,
+    ProviderReadinessState,
     RecordedAudioMetadata
   } from "$lib/types/app-shell";
 
@@ -77,10 +78,11 @@
   let providerCatalogError = "";
   let completedTranscriptionStatus: CompletedTranscriptionStatus | null = null;
   let providerApiKeyDraft = "";
-  let providerApiKeyPresence = false;
-  let providerApiKeyPresenceState: ProviderApiKeyPresenceState = "loading";
-  let providerApiKeyActionState: ProviderApiKeyActionState = "checking";
-  let providerApiKeyStatusDetail = "";
+  let providerReady = false;
+  let providerReadinessState: ProviderReadinessState = "loading";
+  let providerSetupActionState: ProviderSetupActionState = "checking";
+  let providerSetupStatusDetail = "";
+  let whisperModelDownload: ModelDownloadProgress | null = null;
   let recordingShortcutDraft = "";
   let recordingShortcutStatus: RecordingShortcutStatus | null = null;
   let recordingShortcutActionState: ShortcutActionState = "loading";
@@ -116,14 +118,24 @@
       ? ($recordingInputOptions.find((option) => option.isDefault && !(option.unavailable ?? false))?.value ??
           defaultRecordingInputOption.value)
       : $settingsDraft.selectedMicrophone;
+  $: whisperLanguageOptions = buildWhisperLanguageOptions(
+    transcriptionProviders.find((provider) => provider.id === "local-whisper")?.languageHints ?? []
+  );
+  $: useWhisperLanguage = $settingsDraft.provider === "local-whisper";
+  $: selectedLanguage = useWhisperLanguage ? $settingsDraft.whisperLanguage : $settingsDraft.defaultLanguage;
   $: detectedLanguageCode =
     latestTranscript?.language ??
     latestManualTranscriptionResult?.transcript.language ??
     selectedHistoryEntry?.language ??
-    resolveDetectedLanguageCodeFromHistory(historyEntries[0]?.languageLabel, languageOptions) ??
+    historyEntries[0]?.languageLabel ??
     null;
-  $: detectedLanguageLabel = resolveLanguageOptionLabel(detectedLanguageCode, languageOptions);
-  $: settingsLanguageOptions = languageOptions.map((option) =>
+  $: detectedLanguageLabel = resolveLanguageOptionLabel(
+    detectedLanguageCode, [...cloudLanguageOptions, ...whisperLanguageOptions]
+  );
+  $: settingsLanguageOptions = (useWhisperLanguage
+    ? [autoDetectLanguage, ...whisperLanguageOptions]
+    : cloudLanguageOptions
+  ).map((option) =>
     option.value === "auto" && detectedLanguageLabel !== null
       ? { ...option, label: `Auto-detect (${detectedLanguageLabel})` }
       : option
@@ -151,27 +163,25 @@
           ? settingsError
           : "Preferences are stored locally and secrets stay in the OS keychain.";
   $: selectedProvider = transcriptionProviders.find((provider) => provider.id === $settingsDraft.provider);
-  $: isProviderKeyChanging =
-    providerApiKeyActionState === "saving" || providerApiKeyActionState === "clearing";
-  $: isProviderApiKeyBusy =
-    providerApiKeyActionState === "checking" ||
-    isProviderKeyChanging;
+  $: isProviderSetupChanging =
+    providerSetupActionState === "saving" || providerSetupActionState === "clearing" || whisperModelDownload !== null;
+  $: isProviderSetupBusy = providerSetupActionState === "checking" || isProviderSetupChanging;
   $: providerApiKeyPrimaryActionLabel =
-    providerApiKeyActionState === "saving"
-      ? providerApiKeyPresence
+    providerSetupActionState === "saving"
+      ? providerReady
         ? "Replacing…"
         : "Saving…"
-      : providerApiKeyPresence
+      : providerReady
         ? "Replace saved key"
         : "Save key";
   $: providerApiKeyStatusMessage =
-    providerApiKeyActionState === "checking"
+    providerSetupActionState === "checking"
       ? "Checking the OS keychain for a saved API key…"
-      : providerApiKeyActionState === "saving"
+      : providerSetupActionState === "saving"
         ? "Saving the API key to the OS keychain…"
-        : providerApiKeyActionState === "clearing"
+        : providerSetupActionState === "clearing"
           ? "Clearing the API key from the OS keychain…"
-          : providerApiKeyStatusDetail;
+          : providerSetupStatusDetail;
   $: savedRecordingShortcut = $settingsDraft.shortcut;
   $: normalizedRecordingShortcutDraft = recordingShortcutDraft.trim();
   $: isRecordingShortcutBusy =
@@ -221,8 +231,8 @@
     recordingCommandState === null &&
     !isRunningTranscription;
   $: readyProvider =
-    selectedProvider && providerApiKeyPresence &&
-    providerApiKeyPresenceState === "present" && !isProviderApiKeyBusy &&
+    selectedProvider && providerReady &&
+    providerReadinessState === "present" && !isProviderSetupBusy &&
     settingsState !== "loading" && settingsState !== "saving"
       ? selectedProvider
       : null;
@@ -246,7 +256,7 @@
     transcribableRecordedAudio !== null && manualSubmission !== null &&
     activeRecordingSession === null && recordingCommandState === null && !isRunningTranscription;
   $: hasTranscribableRecordedAudio = transcribableRecordedAudio !== null;
-  $: canRemoveProviderApiKey = !isProviderApiKeyBusy && settingsState !== "saving" && providerApiKeyPresence;
+  $: canRemoveProviderApiKey = !isProviderSetupBusy && settingsState !== "saving" && providerReady;
   $: canReapplyRecordingShortcut = !isRecordingShortcutBusy && savedRecordingShortcut !== null;
   $: manualTranscriptionActionLabel =
     canRetryLocalSteps
@@ -259,15 +269,19 @@
             ? `Transcribe with ${selectedProvider.label}`
             : "Run transcription";
   $: recordingProviderMessage =
-    settingsState === "loading" || providerApiKeyActionState === "checking"
+    settingsState === "loading" || providerSetupActionState === "checking"
       ? ""
       : selectedProvider
-        ? providerApiKeyPresence ? "" : `Add an API key for ${selectedProvider.label} in`
+        ? providerReady
+          ? ""
+          : selectedProvider.setup === "localModel"
+            ? "Install a Whisper model in"
+            : `Add an API key for ${selectedProvider.label} in`
         : "Choose a transcription provider in";
 
   async function initializeWorkspace() {
     await Promise.all([
-      settingsController.hydrateSettings().then(settingsController.refreshProviderApiKeyPresence),
+      settingsController.hydrateSettings().then(settingsController.refreshProviderReadiness),
       listTranscriptionProviders().then((providers) => {
         transcriptionProviders = providers;
       }).catch(() => {
@@ -305,19 +319,22 @@
     setProviderApiKeyDraft: (value) => {
       providerApiKeyDraft = value;
     },
-    getProviderApiKeyPresence: () => providerApiKeyPresence,
-    setProviderApiKeyPresence: (value) => {
-      providerApiKeyPresence = value;
+    getProviderReady: () => providerReady,
+    setProviderReady: (value) => {
+      providerReady = value;
     },
-    setProviderApiKeyPresenceState: (value) => {
-      providerApiKeyPresenceState = value;
+    setProviderReadinessState: (value) => {
+      providerReadinessState = value;
     },
-    setProviderApiKeyActionState: (value) => {
-      providerApiKeyActionState = value;
+    setProviderSetupActionState: (value) => {
+      providerSetupActionState = value;
     },
-    getProviderApiKeyActionState: () => providerApiKeyActionState,
-    setProviderApiKeyStatusDetail: (value) => {
-      providerApiKeyStatusDetail = value;
+    getProviderSetupActionState: () => providerSetupActionState,
+    setProviderSetupStatusDetail: (value) => {
+      providerSetupStatusDetail = value;
+    },
+    setWhisperModelDownload: (value) => {
+      whisperModelDownload = value;
     },
     getRecordingShortcutDraft: () => recordingShortcutDraft,
     setRecordingShortcutDraft: (value) => {
@@ -672,20 +689,26 @@
         transcriptionProviders={transcriptionProviders}
         providerCatalogError={providerCatalogError}
         selectedProvider={selectedProvider}
-        disableProviderSelection={settingsState === "loading" || isProviderKeyChanging}
+        disableProviderSelection={settingsState === "loading" || isProviderSetupChanging}
         onUpdateProvider={settingsController.updateProvider}
         onUpdateOpenRouterModel={settingsController.updateOpenRouterModel}
+        onUpdateWhisperModel={settingsController.updateWhisperModel}
+        onInstallWhisperModel={settingsController.installSelectedWhisperModel}
+        {whisperModelDownload}
+        whisperModelStatusDetail={providerSetupStatusDetail}
+        whisperModelChecking={providerSetupActionState === "checking"}
         bind:providerApiKeyDraft
         bind:recordingShortcutDraft
         settingsDraft={$settingsDraft}
         selectedMicrophoneValue={effectiveSelectedMicrophoneValue}
         recordingInputOptions={$recordingInputOptions}
         languageOptions={settingsLanguageOptions}
-        providerApiKeyPresence={providerApiKeyPresence}
+        {selectedLanguage}
+        {providerReady}
         providerApiKeyStatusMessage={providerApiKeyStatusMessage}
         settingsStatusMessage={settingsStatusMessage}
         recordingDevicesStatusMessage={recordingDevicesStatusMessage}
-        isProviderApiKeyBusy={isProviderApiKeyBusy || settingsState === "saving"}
+        isProviderSetupBusy={isProviderSetupBusy || settingsState === "saving"}
         providerApiKeyPrimaryActionLabel={providerApiKeyPrimaryActionLabel}
         canRemoveProviderApiKey={canRemoveProviderApiKey}
         recordingShortcutStatusMessage={recordingShortcutStatusMessage}

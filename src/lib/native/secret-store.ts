@@ -5,10 +5,6 @@ export async function saveProviderApiKey(provider: ProviderId, apiKey: string): 
   await invoke("save_provider_api_key", { provider, apiKey });
 }
 
-export async function hasProviderApiKey(provider: ProviderId): Promise<boolean> {
-  return invoke<boolean>("has_provider_api_key", { provider });
-}
-
 export async function clearProviderApiKey(provider: ProviderId): Promise<boolean> {
   return invoke<boolean>("clear_provider_api_key", { provider });
 }

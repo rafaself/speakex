@@ -5,14 +5,20 @@ import {
 } from "$lib/native/shortcut";
 import {
   clearProviderApiKey,
-  hasProviderApiKey,
   saveProviderApiKey
 } from "$lib/native/secret-store";
-import { loadAppSettings, saveAppSettings } from "$lib/native/settings";
+import {
+  getTranscriptionProviderReadiness,
+  installWhisperModel,
+  loadAppSettings,
+  saveAppSettings,
+  type ModelDownloadProgress
+} from "$lib/native/settings";
+import { selectedTranscriptionModel } from "$lib/settings/schema";
 import { type DraftToggleKey } from "$lib/stores/app-shell";
 import type {
-  ProviderApiKeyActionState,
-  ProviderApiKeyPresenceState,
+  ProviderSetupActionState,
+  ProviderReadinessState,
   ProviderId,
   SettingsDraft
 } from "$lib/types/app-shell";
@@ -30,12 +36,13 @@ interface SettingsControllerContext {
   syncIdleStatus: () => void;
   getProviderApiKeyDraft: () => string;
   setProviderApiKeyDraft: (value: string) => void;
-  getProviderApiKeyPresence: () => boolean;
-  setProviderApiKeyPresence: (value: boolean) => void;
-  setProviderApiKeyPresenceState: (value: ProviderApiKeyPresenceState) => void;
-  setProviderApiKeyActionState: (value: ProviderApiKeyActionState) => void;
-  getProviderApiKeyActionState: () => ProviderApiKeyActionState;
-  setProviderApiKeyStatusDetail: (value: string) => void;
+  getProviderReady: () => boolean;
+  setProviderReady: (value: boolean) => void;
+  setProviderReadinessState: (value: ProviderReadinessState) => void;
+  setProviderSetupActionState: (value: ProviderSetupActionState) => void;
+  getProviderSetupActionState: () => ProviderSetupActionState;
+  setProviderSetupStatusDetail: (value: string) => void;
+  setWhisperModelDownload: (value: ModelDownloadProgress | null) => void;
   getRecordingShortcutDraft: () => string;
   setRecordingShortcutDraft: (value: string) => void;
   setRecordingShortcutStatus: (value: RecordingShortcutStatus | null) => void;
@@ -60,7 +67,8 @@ export function createSettingsController(context: SettingsControllerContext) {
   let lastSavedSettings: SettingsDraft | null = null;
   let settingsSaveQueue = Promise.resolve();
   let latestSettingsRequest = 0;
-  let latestKeyCheck = 0;
+  let latestReadinessCheck = 0;
+  let isInstallingWhisperModel = false;
 
   function reportSettingsError(summary: string, detail: string) {
     void context.reportErrorLog({
@@ -145,10 +153,12 @@ export function createSettingsController(context: SettingsControllerContext) {
       reportSettingsError("Preferences could not be saved.", resolvedError.message);
 
       if (lastSavedSettings) {
-        const providerChanged = context.getSettingsDraft().provider !== lastSavedSettings.provider;
+        const currentSettings = context.getSettingsDraft();
+        const targetChanged = currentSettings.provider !== lastSavedSettings.provider ||
+          selectedTranscriptionModel(currentSettings) !== selectedTranscriptionModel(lastSavedSettings);
         context.patchSettingsDraft(lastSavedSettings);
-        if (providerChanged) {
-          await refreshProviderApiKeyPresence();
+        if (targetChanged) {
+          await refreshProviderReadiness();
         }
         context.setRecordingInputOptions(
           context.getAvailableRecordingDevices(),
@@ -189,53 +199,58 @@ export function createSettingsController(context: SettingsControllerContext) {
     }
   }
 
-  async function refreshProviderApiKeyPresence() {
-    const provider = context.getSettingsDraft().provider;
-    const check = ++latestKeyCheck;
+  async function refreshProviderReadiness() {
+    const settings = context.getSettingsDraft();
+    const provider = settings.provider;
+    const model = selectedTranscriptionModel(settings);
+    const check = ++latestReadinessCheck;
     context.setProviderApiKeyDraft("");
-    context.setProviderApiKeyPresence(false);
-    context.setProviderApiKeyStatusDetail("");
+    context.setProviderReady(false);
+    context.setProviderSetupStatusDetail("");
 
     if (provider === null) {
-      context.setProviderApiKeyActionState("idle");
-      context.setProviderApiKeyPresenceState("missing");
+      context.setProviderSetupActionState("idle");
+      context.setProviderReadinessState("missing");
       return;
     }
 
-    context.setProviderApiKeyActionState("checking");
-    context.setProviderApiKeyPresenceState("loading");
+    context.setProviderSetupActionState("checking");
+    context.setProviderReadinessState("loading");
 
     try {
-      const present = await hasProviderApiKey(provider);
-      if (check === latestKeyCheck && context.getSettingsDraft().provider === provider) {
-        context.setProviderApiKeyPresence(present);
-        context.setProviderApiKeyPresenceState(present ? "present" : "missing");
-        context.setProviderApiKeyActionState("idle");
+      const present = (await getTranscriptionProviderReadiness(provider, model)) === "ready";
+      if (check === latestReadinessCheck && context.getSettingsDraft().provider === provider) {
+        context.setProviderReady(present);
+        context.setProviderReadinessState(present ? "present" : "missing");
+        context.setProviderSetupActionState("idle");
       }
     } catch (error) {
-      if (check === latestKeyCheck && context.getSettingsDraft().provider === provider) {
-        const detail = summarizeProviderApiKeyFailure(readKeyError(error), "check");
-        context.setProviderApiKeyPresenceState("error");
-        context.setProviderApiKeyActionState("error");
-        context.setProviderApiKeyStatusDetail(detail);
-        reportSettingsError("API key status could not be checked.", detail);
+      if (check === latestReadinessCheck && context.getSettingsDraft().provider === provider) {
+        const detail = provider === "local-whisper"
+          ? readErrorMessage(error) || "SpeakEx could not check the Whisper model."
+          : summarizeProviderApiKeyFailure(readErrorMessage(error), "check");
+        context.setProviderReadinessState("error");
+        context.setProviderSetupActionState("error");
+        context.setProviderSetupStatusDetail(detail);
+        reportSettingsError("Transcription setup could not be checked.", detail);
       }
     }
   }
 
-  function readKeyError(error: unknown): string {
+  function readErrorMessage(error: unknown): string {
     return typeof error === "string" ? error : error instanceof Error ? error.message : "";
   }
 
   function updateProvider(provider: ProviderId | null) {
     const settings = context.getSettingsDraft();
-    const action = context.getProviderApiKeyActionState();
-    if (settings.provider === provider || action === "saving" || action === "clearing") {
+    const action = context.getProviderSetupActionState();
+    if (settings.provider === provider || isInstallingWhisperModel ||
+      action === "saving" || action === "clearing") {
       return;
     }
 
     void persistSettings({ ...settings, provider });
-    void refreshProviderApiKeyPresence();
+    void refreshProviderReadiness();
   }
 
   function updateOpenRouterModel(model: string) {
@@ -245,10 +260,51 @@ export function createSettingsController(context: SettingsControllerContext) {
     });
   }
 
-  function updateLanguage(defaultLanguage: string) {
+  function updateWhisperModel(model: string) {
+    const settings = context.getSettingsDraft();
+    if (settings.provider !== "local-whisper" || isInstallingWhisperModel) {
+      return;
+    }
+
+    void persistSettings({ ...settings, whisperModel: model });
+    void refreshProviderReadiness();
+  }
+
+  async function installSelectedWhisperModel(model: string, sizeBytes: number) {
+    if (context.getSettingsDraft().provider !== "local-whisper" || isInstallingWhisperModel ||
+      context.getProviderSetupActionState() === "checking") {
+      return;
+    }
+
+    isInstallingWhisperModel = true;
+    let acceptProgress = true;
+    context.setProviderSetupStatusDetail("");
+    context.setWhisperModelDownload({ downloadedBytes: 0, totalBytes: sizeBytes });
+    try {
+      await installWhisperModel(model, (progress) => {
+        if (acceptProgress) {
+          context.setWhisperModelDownload(progress);
+        }
+      });
+      acceptProgress = false;
+      await refreshProviderReadiness();
+    } catch (error) {
+      const detail = readErrorMessage(error) || "SpeakEx could not install the Whisper model.";
+      context.setProviderSetupStatusDetail(detail);
+      reportSettingsError("Whisper model could not be installed.", detail);
+    } finally {
+      acceptProgress = false;
+      isInstallingWhisperModel = false;
+      context.setWhisperModelDownload(null);
+    }
+  }
+
+  function updateLanguage(language: string) {
+    const settings = context.getSettingsDraft();
+    const key = settings.provider === "local-whisper" ? "whisperLanguage" : "defaultLanguage";
     void persistSettings({
-      ...context.getSettingsDraft(),
-      defaultLanguage
+      ...settings,
+      [key]: language
     });
   }
 
@@ -366,17 +422,17 @@ export function createSettingsController(context: SettingsControllerContext) {
     const providerApiKeyDraftValue = context.getProviderApiKeyDraft().trim();
 
     if (
-      provider === null ||
-      context.getProviderApiKeyActionState() === "checking" ||
-      context.getProviderApiKeyActionState() === "saving" ||
-      context.getProviderApiKeyActionState() === "clearing" ||
+      provider === null || provider === "local-whisper" ||
+      context.getProviderSetupActionState() === "checking" ||
+      context.getProviderSetupActionState() === "saving" ||
+      context.getProviderSetupActionState() === "clearing" ||
       providerApiKeyDraftValue.length === 0
     ) {
       return;
     }
 
-    context.setProviderApiKeyActionState("saving");
-    context.setProviderApiKeyStatusDetail("");
+    context.setProviderSetupActionState("saving");
+    context.setProviderSetupStatusDetail("");
 
     try {
       await saveProviderApiKey(provider, providerApiKeyDraftValue);
@@ -384,21 +440,21 @@ export function createSettingsController(context: SettingsControllerContext) {
         return;
       }
       context.setProviderApiKeyDraft("");
-      context.setProviderApiKeyPresence(true);
-      context.setProviderApiKeyPresenceState("present");
-      context.setProviderApiKeyActionState("idle");
-      context.setProviderApiKeyStatusDetail("");
+      context.setProviderReady(true);
+      context.setProviderReadinessState("present");
+      context.setProviderSetupActionState("idle");
+      context.setProviderSetupStatusDetail("");
     } catch (error) {
       if (context.getSettingsDraft().provider !== provider) {
         return;
       }
-      const detail = summarizeProviderApiKeyFailure(readKeyError(error), "save");
+      const detail = summarizeProviderApiKeyFailure(readErrorMessage(error), "save");
 
-      context.setProviderApiKeyActionState("error");
-      context.setProviderApiKeyPresenceState(
-        context.getProviderApiKeyPresence() ? "present" : "missing"
+      context.setProviderSetupActionState("error");
+      context.setProviderReadinessState(
+        context.getProviderReady() ? "present" : "missing"
       );
-      context.setProviderApiKeyStatusDetail(detail);
+      context.setProviderSetupStatusDetail(detail);
       reportSettingsError("API key could not be saved.", detail);
     }
   }
@@ -406,17 +462,17 @@ export function createSettingsController(context: SettingsControllerContext) {
   async function removeProviderApiKey() {
     const provider = context.getSettingsDraft().provider;
     if (
-      provider === null ||
-      context.getProviderApiKeyActionState() === "checking" ||
-      context.getProviderApiKeyActionState() === "saving" ||
-      context.getProviderApiKeyActionState() === "clearing" ||
-      !context.getProviderApiKeyPresence()
+      provider === null || provider === "local-whisper" ||
+      context.getProviderSetupActionState() === "checking" ||
+      context.getProviderSetupActionState() === "saving" ||
+      context.getProviderSetupActionState() === "clearing" ||
+      !context.getProviderReady()
     ) {
       return;
     }
 
-    context.setProviderApiKeyActionState("clearing");
-    context.setProviderApiKeyStatusDetail("");
+    context.setProviderSetupActionState("clearing");
+    context.setProviderSetupStatusDetail("");
 
     try {
       const cleared = await clearProviderApiKey(provider);
@@ -425,10 +481,10 @@ export function createSettingsController(context: SettingsControllerContext) {
       }
 
       context.setProviderApiKeyDraft("");
-      context.setProviderApiKeyPresence(false);
-      context.setProviderApiKeyPresenceState("missing");
-      context.setProviderApiKeyActionState("idle");
-      context.setProviderApiKeyStatusDetail(
+      context.setProviderReady(false);
+      context.setProviderReadinessState("missing");
+      context.setProviderSetupActionState("idle");
+      context.setProviderSetupStatusDetail(
         cleared
           ? "API key cleared from the OS keychain."
           : "No API key was stored in the OS keychain."
@@ -437,13 +493,13 @@ export function createSettingsController(context: SettingsControllerContext) {
       if (context.getSettingsDraft().provider !== provider) {
         return;
       }
-      const detail = summarizeProviderApiKeyFailure(readKeyError(error), "clear");
+      const detail = summarizeProviderApiKeyFailure(readErrorMessage(error), "clear");
 
-      context.setProviderApiKeyActionState("error");
-      context.setProviderApiKeyPresenceState(
-        context.getProviderApiKeyPresence() ? "present" : "missing"
+      context.setProviderSetupActionState("error");
+      context.setProviderReadinessState(
+        context.getProviderReady() ? "present" : "missing"
       );
-      context.setProviderApiKeyStatusDetail(detail);
+      context.setProviderSetupStatusDetail(detail);
       reportSettingsError("API key could not be cleared.", detail);
     }
   }
@@ -451,9 +507,10 @@ export function createSettingsController(context: SettingsControllerContext) {
   return {
     clearRecordingShortcutSetting,
     hydrateSettings,
+    installSelectedWhisperModel,
     persistSettings,
     reapplySavedRecordingShortcut,
-    refreshProviderApiKeyPresence,
+    refreshProviderReadiness,
     refreshRecordingShortcutStatus,
     removeProviderApiKey,
     saveAndApplyRecordingShortcut,
@@ -463,6 +520,7 @@ export function createSettingsController(context: SettingsControllerContext) {
     updateLanguage,
     updateMicrophone,
     updateOpenRouterModel,
+    updateWhisperModel,
     updateProvider
   };
 }

@@ -1,5 +1,6 @@
 import type { RecordingShortcutStatus } from "$lib/native/shortcut";
 import { formatRecordingShortcutForText } from "$lib/features/shortcut/presenter";
+import type { TranscriptionLanguage } from "$lib/settings/schema";
 
 export type ShortcutActionState =
   | "idle"
@@ -12,6 +13,15 @@ export type ShortcutActionState =
 interface LanguageOption {
   value: string;
   label: string;
+}
+
+export function buildWhisperLanguageOptions(languages: TranscriptionLanguage[]): LanguageOption[] {
+  return languages
+    .map(({ code, name }) => ({
+      value: code,
+      label: name.replace(/\b[a-z]/gu, (letter) => letter.toUpperCase())
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label, "en"));
 }
 
 export function buildRecordingShortcutStatusMessage(
@@ -104,24 +114,9 @@ export function resolveLanguageOptionLabel(
   languageCode: string | null | undefined,
   languageOptions: LanguageOption[]
 ): string | null {
-  if (!languageCode) {
+  if (!languageCode || languageCode === "Auto / unspecified" || languageCode === "auto") {
     return null;
   }
 
   return languageOptions.find((option) => option.value === languageCode)?.label ?? languageCode;
-}
-
-export function resolveDetectedLanguageCodeFromHistory(
-  languageValue: string | null | undefined,
-  languageOptions: LanguageOption[]
-): string | null {
-  if (!languageValue || languageValue === "Auto / unspecified") {
-    return null;
-  }
-
-  const matchedOption = languageOptions.find(
-    (option) => option.value === languageValue || option.label === languageValue
-  );
-
-  return matchedOption?.value ?? languageValue;
 }

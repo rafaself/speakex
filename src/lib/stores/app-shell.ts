@@ -224,8 +224,10 @@ function createSettingsDraftStore() {
   };
 }
 
-export const languageOptions = [
-  { value: "auto", label: "Auto-detect" },
+export const autoDetectLanguage = { value: "auto", label: "Auto-detect" };
+
+export const cloudLanguageOptions = [
+  autoDetectLanguage,
   { value: "en-US", label: "English (US)" },
   { value: "pt-BR", label: "Português (Brasil)" }
 ];

@@ -1,8 +1,12 @@
 use crate::app_settings::{read_settings, write_settings};
 use crate::secret_store::SecretStoreService;
 use crate::shortcut::{self, RecordingShortcutStatus, ShortcutService};
-use crate::transcription::{ProviderDescriptor, ProviderId, TranscriptionService};
+use crate::transcription::{
+    ProviderDescriptor, ProviderId, ProviderReadiness, TranscriptionService,
+};
+use crate::whisper_models::{ModelDownloadProgress, WhisperModels};
 use std::collections::BTreeMap;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_store::JsonValue;
 
@@ -45,11 +49,37 @@ pub fn save_provider_api_key(
 }
 
 #[tauri::command]
-pub fn has_provider_api_key(
+pub async fn get_transcription_provider_readiness(
     provider: ProviderId,
+    model: Option<String>,
+    service: State<'_, TranscriptionService>,
     secret_store: State<'_, SecretStoreService>,
-) -> Result<bool, String> {
-    secret_store.has_provider_api_key(provider)
+) -> Result<ProviderReadiness, String> {
+    let service = service.inner().clone();
+    let secrets = secret_store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service
+            .readiness(provider, model.as_deref(), &secrets)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "The transcription provider check stopped unexpectedly.")?
+}
+
+#[tauri::command]
+pub async fn install_whisper_model(
+    model: String,
+    progress: Channel<ModelDownloadProgress>,
+    models: State<'_, WhisperModels>,
+) -> Result<(), String> {
+    let models = models.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        models.install(&model, |status| {
+            let _ = progress.send(status);
+        })
+    })
+    .await
+    .map_err(|_| "The Whisper model download stopped unexpectedly.")?
 }
 
 #[tauri::command]

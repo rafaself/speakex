@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 
-import { createDefaultAppSettings } from "$lib/settings/schema";
+import { createDefaultAppSettings, normalizeStoredAppSettings, toStoredAppSettings } from "$lib/settings/schema";
 import {
   activeSection,
   appStatus,
@@ -35,13 +35,14 @@ const shortcutMocks = vi.hoisted(() => ({
   getRecordingShortcutStatus: vi.fn()
 }));
 const settingsMocks = vi.hoisted(() => ({
+  getTranscriptionProviderReadiness: vi.fn(),
+  installWhisperModel: vi.fn(),
   loadAppSettings: vi.fn(),
   listTranscriptionProviders: vi.fn(),
   saveAppSettings: vi.fn()
 }));
 const secretStoreMocks = vi.hoisted(() => ({
   clearProviderApiKey: vi.fn(),
-  hasProviderApiKey: vi.fn(),
   saveProviderApiKey: vi.fn()
 }));
 
@@ -71,6 +72,8 @@ vi.mock("$lib/native/shortcut", () => ({
 }));
 
 vi.mock("$lib/native/settings", () => ({
+  getTranscriptionProviderReadiness: settingsMocks.getTranscriptionProviderReadiness,
+  installWhisperModel: settingsMocks.installWhisperModel,
   loadAppSettings: settingsMocks.loadAppSettings,
   listTranscriptionProviders: settingsMocks.listTranscriptionProviders,
   saveAppSettings: settingsMocks.saveAppSettings
@@ -78,7 +81,6 @@ vi.mock("$lib/native/settings", () => ({
 
 vi.mock("$lib/native/secret-store", () => ({
   clearProviderApiKey: secretStoreMocks.clearProviderApiKey,
-  hasProviderApiKey: secretStoreMocks.hasProviderApiKey,
   saveProviderApiKey: secretStoreMocks.saveProviderApiKey
 }));
 
@@ -143,21 +145,39 @@ describe("+page integration", () => {
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
     settingsMocks.listTranscriptionProviders.mockResolvedValue([
-      { id: "gemini", label: "Gemini", defaultModel: "gemini-3.5-flash-lite", models: [] },
-      { id: "openai", label: "OpenAI", defaultModel: "gpt-transcribe", models: [] },
+      { id: "gemini", label: "Gemini", defaultModel: "gemini-3.5-flash-lite", setup: "apiKey", models: [] },
+      { id: "openai", label: "OpenAI", defaultModel: "gpt-transcribe", setup: "apiKey", models: [] },
       {
         id: "openrouter",
         label: "OpenRouter",
         defaultModel: "openai/gpt-transcribe",
+        setup: "apiKey",
         models: [
           { id: "openai/gpt-transcribe", label: "GPT Transcribe" },
           { id: "google/gemini-3.5-transcribe", label: "Gemini 3.5 Transcribe" }
+        ]
+      },
+      {
+        id: "local-whisper",
+        label: "Local Whisper",
+        setup: "localModel",
+        defaultModel: "base-q5_1",
+        languageHints: [
+          { code: "es", name: "spanish" },
+          { code: "ja", name: "japanese" },
+          { code: "en", name: "english" }
+        ],
+        models: [
+          { id: "tiny-q5_1", label: "Whisper Tiny", downloadSizeBytes: 32_152_673 },
+          { id: "base-q5_1", label: "Whisper Base", downloadSizeBytes: 59_707_625 }
         ]
       }
     ]);
     settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
     secretStoreMocks.clearProviderApiKey.mockResolvedValue(true);
-    secretStoreMocks.hasProviderApiKey.mockResolvedValue(false);
+    settingsMocks.getTranscriptionProviderReadiness.mockImplementation(async (provider) =>
+      provider === "local-whisper" ? "missingLocalModel" : "missingApiKey"
+    );
     secretStoreMocks.saveProviderApiKey.mockResolvedValue(undefined);
     shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
       state: "unconfigured",
@@ -250,7 +270,7 @@ describe("+page integration", () => {
     expect(screen.queryByText("Status:")).toBeNull();
     expect(screen.queryByText("No recorded audio yet.")).toBeNull();
     expect(screen.queryByDisplayValue("pong from Rust")).toBeNull();
-    expect(await screen.findByText(/Choose a transcription provider in/i)).toBeTruthy();
+    expect(await screen.findByText(/Install a Whisper model in/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start your transcription..." })).toBeDisabled();
 
@@ -284,6 +304,65 @@ describe("+page integration", () => {
 
     expect(await screen.findByText("No saved transcripts yet.")).toBeTruthy();
     expect(historyMocks.clearHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores separate Whisper and cloud language choices after reopening SpeakEx", async () => {
+    const user = userEvent.setup();
+    let stored = toStoredAppSettings(createDefaultAppSettings());
+    settingsMocks.loadAppSettings.mockImplementation(async () => normalizeStoredAppSettings(stored));
+    settingsMocks.saveAppSettings.mockImplementation(async (settings) => {
+      stored = toStoredAppSettings(settings);
+      return normalizeStoredAppSettings(stored);
+    });
+    historyMocks.getHistory.mockResolvedValue([
+      { ...createHistorySummary("entry-ja", "Japanese transcript"), language: "ja" }
+    ]);
+    historyMocks.getTranscription.mockResolvedValue({
+      ...createHistoryEntry("entry-ja", "Japanese transcript"),
+      language: "ja"
+    });
+
+    const firstLaunch = render(Page);
+    const openSettings = () =>
+      user.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Settings" }));
+    const language = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Language" });
+    const languageValues = () => Array.from(language().options, (option) => option.value);
+    const provider = () => screen.getByRole("combobox", { name: "Provider" });
+
+    await openSettings();
+    await waitFor(() => {
+      expect(language()).toHaveValue("auto");
+      expect(language().options[0]).toHaveTextContent("Auto-detect (Japanese)");
+      expect(languageValues()).toEqual(["auto", "en", "ja", "es"]);
+    });
+    await user.selectOptions(language(), "ja");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "tiny-q5_1");
+    expect(languageValues()).toEqual(["auto", "en", "ja", "es"]);
+    expect(language()).toHaveValue("ja");
+
+    await user.selectOptions(provider(), "openai");
+    expect(language()).toHaveValue("auto");
+    expect(languageValues()).toEqual(["auto", "en-US", "pt-BR"]);
+    await user.selectOptions(language(), "pt-BR");
+    await user.selectOptions(provider(), "local-whisper");
+    await waitFor(() => {
+      expect(language()).toHaveValue("ja");
+      expect(stored).toMatchObject({
+        transcription_provider: "local-whisper",
+        default_language: "pt-BR",
+        whisper_language: "ja",
+        whisper_model: "tiny-q5_1"
+      });
+    });
+
+    firstLaunch.unmount();
+    resetAppStores();
+    render(Page);
+    await openSettings();
+    await waitFor(() => expect(language()).toHaveValue("ja"));
+
+    await user.selectOptions(provider(), "openai");
+    expect(language()).toHaveValue("pt-BR");
   });
 
   it("starts and discards a recording from the recording screen", async () => {
@@ -322,6 +401,7 @@ describe("+page integration", () => {
 
   it("stops a recording locally when no provider is selected", async () => {
     const user = userEvent.setup();
+    settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: null });
     render(Page);
 
     const start = screen.getByRole("button", { name: "Start recording" });
@@ -331,7 +411,7 @@ describe("+page integration", () => {
 
     expect(await screen.findByText("Recorded audio")).toBeTruthy();
     expect(transcriptionMocks.runCompletedRecordingTranscription).not.toHaveBeenCalled();
-    expect(secretStoreMocks.hasProviderApiKey).not.toHaveBeenCalled();
+    expect(settingsMocks.getTranscriptionProviderReadiness).not.toHaveBeenCalled();
   });
 
   it("shows a recording completed through a native shortcut without uploading it", async () => {
@@ -356,7 +436,7 @@ describe("+page integration", () => {
   it("requires an explicit upload action after switching providers on an existing transcription", async () => {
     const user = userEvent.setup();
     settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
-    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
     render(Page);
 
     const start = screen.getByRole("button", { name: "Start recording" });
@@ -409,7 +489,7 @@ describe("+page integration", () => {
     await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(
       expect.objectContaining({ provider: "openrouter", openRouterModel: "google/gemini-3.5-transcribe" })
     ));
-    expect(secretStoreMocks.hasProviderApiKey).toHaveBeenCalledWith("openrouter");
+    expect(settingsMocks.getTranscriptionProviderReadiness).toHaveBeenCalledWith("openrouter", null);
 
     await user.type(screen.getByLabelText("OpenRouter API key"), "openrouter-example-key");
     await user.click(screen.getByRole("button", { name: "Save key" }));
@@ -427,10 +507,59 @@ describe("+page integration", () => {
     );
   });
 
+  it("defaults to Local Whisper and keeps audio available through model setup retries", async () => {
+    const user = userEvent.setup();
+    const installedModels = new Set<string>();
+    settingsMocks.getTranscriptionProviderReadiness.mockImplementation(async (_provider, model) =>
+      installedModels.has(model ?? "base-q5_1") ? "ready" : "missingLocalModel"
+    );
+    let failDownload: (error: string) => void = () => {};
+    settingsMocks.installWhisperModel
+      .mockImplementationOnce((_model, onProgress) => {
+        onProgress({ downloadedBytes: 16_076_337, totalBytes: 32_152_673 });
+        return new Promise<void>((_, reject) => { failDownload = reject; });
+      })
+      .mockImplementationOnce(async (model) => { installedModels.add(model); });
+
+    render(Page);
+
+    expect(await screen.findByText(/Install a Whisper model in/u)).toBeInTheDocument();
+    expect(settingsMocks.getTranscriptionProviderReadiness).toHaveBeenCalledWith("local-whisper", null);
+    expect(settingsMocks.installWhisperModel).not.toHaveBeenCalled();
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await user.click(await screen.findByRole("button", { name: "Stop recording" }));
+    expect(transcriptionMocks.runCompletedRecordingTranscription).not.toHaveBeenCalled();
+    expect(recordingMocks.stopRecording).toHaveBeenCalledTimes(1);
+
+    await user.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Settings" }));
+    expect(screen.queryByLabelText(/API key/iu)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Provider")).toHaveValue("local-whisper");
+    expect(screen.getByLabelText("Model")).toHaveValue("base-q5_1");
+    await user.selectOptions(screen.getByLabelText("Model"), "tiny-q5_1");
+    const install = () => screen.getByRole("button", { name: "Install model (32 MB)" });
+    await waitFor(() => expect(install()).toBeEnabled());
+    await user.click(install());
+    expect(await screen.findByText("Downloading model… 50%")).toBeInTheDocument();
+    expect(screen.getByLabelText("Model")).toBeDisabled();
+    failDownload("The model download could not be completed.");
+
+    expect(await screen.findByText("The model download could not be completed.")).toBeInTheDocument();
+    await user.click(install());
+    expect(await screen.findByText("Model installed")).toBeInTheDocument();
+    expect(settingsMocks.getTranscriptionProviderReadiness).toHaveBeenLastCalledWith("local-whisper", "tiny-q5_1");
+    expect(secretStoreMocks.saveProviderApiKey).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Recording" }));
+    expect(await screen.findByRole("button", { name: "Transcribe with Local Whisper" })).toBeEnabled();
+    expect(recordingMocks.startRecording).toHaveBeenCalledTimes(1);
+  });
+
   it("shows remote cleanup warnings and offers a local retry alongside the transcript", async () => {
     const user = userEvent.setup();
     settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
-    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
     transcriptionMocks.runCompletedRecordingTranscription.mockResolvedValueOnce({
       transcript: { text: "Recovered text", provider: "gemini", model: null, language: null, durationMs: 42_000 },
       remoteCleanupError: "Gemini file deletion could not be confirmed.",
@@ -465,7 +594,7 @@ describe("+page integration", () => {
   it("shows the detected language inside the auto-detect option label", async () => {
     const user = userEvent.setup();
     settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
-    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
 
     render(Page);
 
@@ -498,7 +627,7 @@ describe("+page integration", () => {
     };
 
     settingsMocks.loadAppSettings.mockResolvedValue(persistedSettings);
-    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
     shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
       state: "active",
       source: "saved",
@@ -514,8 +643,7 @@ describe("+page integration", () => {
 
     expect(screen.getByLabelText("Gemini API key saved")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Language" }));
-    await user.click(screen.getByRole("option", { name: "Português (Brasil)" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Language" }), "pt-BR");
 
     const updatedSettings = {
       ...persistedSettings,

@@ -1,11 +1,12 @@
 <script lang="ts">
+  import type { ModelDownloadProgress } from "$lib/native/settings";
   import MenuList from "$lib/components/ui/MenuList.svelte";
   import {
     captureShortcutFromKeyboardEvent,
     getRecordingShortcutDisplayTokens
   } from "$lib/features/shortcut/presenter";
   import type { RecordingInputOption, SettingsDraft } from "$lib/types/app-shell";
-  import type { ProviderId, TranscriptionProvider } from "$lib/settings/schema";
+  import { selectedTranscriptionModel, type ProviderId, type TranscriptionProvider } from "$lib/settings/schema";
   import type { DraftToggleKey } from "$lib/stores/app-shell";
 
   export let transcriptionProviders: TranscriptionProvider[] = [];
@@ -14,17 +15,23 @@
   export let disableProviderSelection = false;
   export let onUpdateProvider: (provider: ProviderId | null) => void;
   export let onUpdateOpenRouterModel: (model: string) => void;
+  export let onUpdateWhisperModel: (model: string) => void;
+  export let onInstallWhisperModel: (model: string, sizeBytes: number) => void;
+  export let whisperModelDownload: ModelDownloadProgress | null = null;
+  export let whisperModelStatusDetail = "";
+  export let whisperModelChecking = false;
   export let providerApiKeyDraft = "";
   export let recordingShortcutDraft = "";
   export let settingsDraft: SettingsDraft;
   export let selectedMicrophoneValue = "default";
   export let recordingInputOptions: RecordingInputOption[] = [];
   export let languageOptions: Array<{ value: string; label: string }> = [];
-  export let providerApiKeyPresence = false;
+  export let selectedLanguage = "auto";
+  export let providerReady = false;
   export let providerApiKeyStatusMessage = "";
   export let settingsStatusMessage = "";
   export let recordingDevicesStatusMessage = "";
-  export let isProviderApiKeyBusy = false;
+  export let isProviderSetupBusy = false;
   export let providerApiKeyPrimaryActionLabel = "Save key";
   export let canRemoveProviderApiKey = false;
   export let recordingShortcutStatusMessage = "";
@@ -42,16 +49,18 @@
   export let onReapplyRecordingShortcut: () => void;
   export let onClearRecordingShortcut: () => void;
 
+  $: selectedModelId = selectedTranscriptionModel(settingsDraft) ?? selectedProvider?.defaultModel;
+  $: selectedModel = selectedProvider?.models.find((model) => model.id === selectedModelId);
+  $: modelDownloadPercent = whisperModelDownload
+    ? Math.floor(100 * whisperModelDownload.downloadedBytes / whisperModelDownload.totalBytes)
+    : 0;
+
   $: microphoneMenuOptions = recordingInputOptions.map((option) => ({
     value: option.value,
     label: option.label,
     disabled: option.unavailable ?? false
   }));
 
-  $: languageMenuOptions = languageOptions.map((option) => ({
-    value: option.value,
-    label: option.label
-  }));
   $: recordingShortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcutDraft);
   $: recordingShortcutHelperMessage =
     recordingShortcutCaptureFeedback !== ""
@@ -123,13 +132,16 @@
           <p class="status-copy">{providerCatalogError}</p>
         {/if}
         {#if selectedProvider}
-          {#if selectedProvider.id === "openrouter" && selectedProvider.models.length > 0}
+          {#if selectedProvider.models.length > 0}
             <label for="transcription-model">Model</label>
             <select
               id="transcription-model"
               class="provider-select"
-              value={settingsDraft.openRouterModel ?? selectedProvider.defaultModel}
-              on:change={(event) => onUpdateOpenRouterModel(event.currentTarget.value)}
+              value={selectedModelId}
+              disabled={whisperModelDownload !== null}
+              on:change={(event) => (selectedProvider?.setup === "localModel"
+                ? onUpdateWhisperModel
+                : onUpdateOpenRouterModel)(event.currentTarget.value)}
             >
               {#each selectedProvider.models as model (model.id)}
                 <option value={model.id}>{model.label}</option>
@@ -138,48 +150,76 @@
           {:else}
             <p class="status-copy muted-copy">Model {selectedProvider.defaultModel}</p>
           {/if}
-          <label for="provider-api-key">{selectedProvider.label} API key</label>
-          <div class="chat-input-wrapper compact-field">
-            <input
-              id="provider-api-key"
-              type="password"
-              autocomplete="off"
-              class="chat-input"
-              bind:value={providerApiKeyDraft}
-              placeholder={providerApiKeyPresence ? "••••••••••••" : "Enter API Key"}
-            />
-            {#if providerApiKeyPresence}
-              <span class="field-indicator" role="img" aria-label={`${selectedProvider.label} API key saved`}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-                  <path d="M20 6 9 17l-5-5" />
-                </svg>
-              </span>
-            {/if}
-          </div>
-          <div class="action-bar">
-            <div class="action-group">
-              <button
-                class="secondary-pill"
-                type="button"
-                on:click={onRemoveProviderApiKey}
-                disabled={!canRemoveProviderApiKey}
-              >
-                Remove saved key
-              </button>
-            </div>
-            <div class="action-group action-group-end">
+          {#if selectedProvider.setup === "localModel"}
+            <p class="status-copy muted-copy">Audio stays on this device. Once installed, this model works offline.</p>
+            {#if whisperModelDownload}
+              <progress aria-label="Whisper model download" value={modelDownloadPercent} max="100"></progress>
+              <p class="status-copy" role="status">
+                {modelDownloadPercent === 100 ? "Verifying model…" : `Downloading model… ${modelDownloadPercent}%`}
+              </p>
+            {:else if whisperModelChecking}
+              <p class="status-copy" role="status">Checking the installed model…</p>
+            {:else if providerReady}
+              <p class="status-copy status-ok" role="status">Model installed</p>
+            {:else if selectedModel?.downloadSizeBytes}
+              {@const model = selectedModel}
+              {@const sizeBytes = selectedModel.downloadSizeBytes}
               <button
                 class="primary-pill"
                 type="button"
-                on:click={onSubmitProviderApiKey}
-                disabled={isProviderApiKeyBusy || providerApiKeyDraft.trim().length === 0}
+                disabled={isProviderSetupBusy}
+                on:click={() => onInstallWhisperModel(model.id, sizeBytes)}
               >
-                {providerApiKeyPrimaryActionLabel}
+                Install model ({Math.round(sizeBytes / 1_000_000)} MB)
               </button>
+            {/if}
+            {#if whisperModelStatusDetail}
+              <p class="status-copy" role="status">{whisperModelStatusDetail}</p>
+            {/if}
+          {:else}
+            <label for="provider-api-key">{selectedProvider.label} API key</label>
+            <div class="chat-input-wrapper compact-field">
+              <input
+                id="provider-api-key"
+                type="password"
+                autocomplete="off"
+                class="chat-input"
+                bind:value={providerApiKeyDraft}
+                placeholder={providerReady ? "••••••••••••" : "Enter API Key"}
+              />
+              {#if providerReady}
+                <span class="field-indicator" role="img" aria-label={`${selectedProvider.label} API key saved`}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                </span>
+              {/if}
             </div>
-          </div>
-          {#if providerApiKeyStatusMessage}
-            <p class:status-ok={providerApiKeyPresence} class="status-copy">{providerApiKeyStatusMessage}</p>
+            <div class="action-bar">
+              <div class="action-group">
+                <button
+                  class="secondary-pill"
+                  type="button"
+                  on:click={onRemoveProviderApiKey}
+                  disabled={!canRemoveProviderApiKey}
+                >
+                  Remove saved key
+                </button>
+              </div>
+              <div class="action-group action-group-end">
+                <button
+                  class="primary-pill"
+                  type="button"
+                  on:click={onSubmitProviderApiKey}
+                  disabled={isProviderSetupBusy || providerApiKeyDraft.trim().length === 0}
+                >
+                  {providerApiKeyPrimaryActionLabel}
+                </button>
+              </div>
+            </div>
+            {#if providerApiKeyStatusMessage}
+              <p class:status-ok={providerReady} class="status-copy">{providerApiKeyStatusMessage}</p>
+            {/if}
           {/if}
         {/if}
       </section>
@@ -196,13 +236,17 @@
       </section>
 
       <section class="settings-section">
-        <h3>Language</h3>
-        <MenuList
-          label="Language"
-          value={settingsDraft.defaultLanguage}
-          options={languageMenuOptions}
-          onSelect={onUpdateLanguage}
-        />
+        <h3 id="transcription-language-heading">Language</h3>
+        <select
+          class="provider-select"
+          aria-labelledby="transcription-language-heading"
+          value={selectedLanguage}
+          on:change={(event) => onUpdateLanguage(event.currentTarget.value)}
+        >
+          {#each languageOptions as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
       </section>
 
       <section class="settings-section preferences">

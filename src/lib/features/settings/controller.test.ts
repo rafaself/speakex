@@ -10,11 +10,11 @@ const shortcutMocks = vi.hoisted(() => ({
 
 const secretStoreMocks = vi.hoisted(() => ({
   clearProviderApiKey: vi.fn(),
-  hasProviderApiKey: vi.fn(),
   saveProviderApiKey: vi.fn()
 }));
 
 const settingsMocks = vi.hoisted(() => ({
+  getTranscriptionProviderReadiness: vi.fn(),
   loadAppSettings: vi.fn(),
   saveAppSettings: vi.fn()
 }));
@@ -26,11 +26,11 @@ vi.mock("$lib/native/shortcut", () => ({
 
 vi.mock("$lib/native/secret-store", () => ({
   clearProviderApiKey: secretStoreMocks.clearProviderApiKey,
-  hasProviderApiKey: secretStoreMocks.hasProviderApiKey,
   saveProviderApiKey: secretStoreMocks.saveProviderApiKey
 }));
 
 vi.mock("$lib/native/settings", () => ({
+  getTranscriptionProviderReadiness: settingsMocks.getTranscriptionProviderReadiness,
   loadAppSettings: settingsMocks.loadAppSettings,
   saveAppSettings: settingsMocks.saveAppSettings
 }));
@@ -48,10 +48,10 @@ function createControllerHarness() {
       selectedMicrophone: string;
     } | null,
     providerApiKeyDraft: "",
-    providerApiKeyPresence: false,
-    providerApiKeyPresenceState: "missing" as "loading" | "present" | "missing" | "error",
-    providerApiKeyActionState: "idle" as "idle" | "checking" | "saving" | "clearing" | "error",
-    providerApiKeyStatusDetail: "",
+    providerReady: false,
+    providerReadinessState: "missing" as "loading" | "present" | "missing" | "error",
+    providerSetupActionState: "idle" as "idle" | "checking" | "saving" | "clearing" | "error",
+    providerSetupStatusDetail: "",
     recordingShortcutDraft: "",
     recordingShortcutStatus: null as RecordingShortcutStatus | null,
     recordingShortcutActionState: "idle" as
@@ -90,20 +90,21 @@ function createControllerHarness() {
     setProviderApiKeyDraft: (value) => {
       state.providerApiKeyDraft = value;
     },
-    getProviderApiKeyPresence: () => state.providerApiKeyPresence,
-    setProviderApiKeyPresence: (value) => {
-      state.providerApiKeyPresence = value;
+    getProviderReady: () => state.providerReady,
+    setProviderReady: (value) => {
+      state.providerReady = value;
     },
-    setProviderApiKeyPresenceState: (value) => {
-      state.providerApiKeyPresenceState = value;
+    setProviderReadinessState: (value) => {
+      state.providerReadinessState = value;
     },
-    setProviderApiKeyActionState: (value) => {
-      state.providerApiKeyActionState = value;
+    setProviderSetupActionState: (value) => {
+      state.providerSetupActionState = value;
     },
-    getProviderApiKeyActionState: () => state.providerApiKeyActionState,
-    setProviderApiKeyStatusDetail: (value) => {
-      state.providerApiKeyStatusDetail = value;
+    getProviderSetupActionState: () => state.providerSetupActionState,
+    setProviderSetupStatusDetail: (value) => {
+      state.providerSetupStatusDetail = value;
     },
+    setWhisperModelDownload: vi.fn(),
     getRecordingShortcutDraft: () => state.recordingShortcutDraft,
     setRecordingShortcutDraft: (value) => {
       state.recordingShortcutDraft = value;
@@ -207,9 +208,9 @@ describe("createSettingsController", () => {
 
     expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("gemini", "api-key-123");
     expect(state.providerApiKeyDraft).toBe("");
-    expect(state.providerApiKeyPresence).toBe(true);
-    expect(state.providerApiKeyPresenceState).toBe("present");
-    expect(state.providerApiKeyStatusDetail).toBe("");
+    expect(state.providerReady).toBe(true);
+    expect(state.providerReadinessState).toBe("present");
+    expect(state.providerSetupStatusDetail).toBe("");
   });
 
   it("summarizes secure storage failures when saving the Gemini API key", async () => {
@@ -221,35 +222,60 @@ describe("createSettingsController", () => {
 
     await controller.submitProviderApiKey();
 
-    expect(state.providerApiKeyActionState).toBe("error");
-    expect(state.providerApiKeyStatusDetail).toBe(
+    expect(state.providerSetupActionState).toBe("error");
+    expect(state.providerSetupStatusDetail).toBe(
       "Secure storage is unavailable, so SpeakEx could not save the API key."
     );
   });
 
   it("clears the draft and ignores an older keychain result after selecting another provider", async () => {
-    let resolveFirstCheck: (present: boolean) => void = () => undefined;
-    const pending = new Promise<boolean>((resolve) => {
+    let resolveFirstCheck: (present: string) => void = () => undefined;
+    const pending = new Promise<string>((resolve) => {
       resolveFirstCheck = resolve;
     });
-    secretStoreMocks.hasProviderApiKey
+    settingsMocks.getTranscriptionProviderReadiness
       .mockReturnValueOnce(pending)
-      .mockResolvedValueOnce(false);
+      .mockResolvedValueOnce("missingApiKey");
     settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
     const { controller, state } = createControllerHarness();
     state.settingsDraft.provider = "gemini";
 
-    const firstCheck = controller.refreshProviderApiKeyPresence();
+    const firstCheck = controller.refreshProviderReadiness();
     state.providerApiKeyDraft = "unsaved-gemini-key";
     controller.updateProvider("openai");
-    resolveFirstCheck(true);
+    resolveFirstCheck("ready");
     await firstCheck;
 
     expect(state.settingsDraft.provider).toBe("openai");
     expect(state.providerApiKeyDraft).toBe("");
-    expect(state.providerApiKeyPresence).toBe(false);
-    expect(state.providerApiKeyPresenceState).toBe("missing");
-    expect(secretStoreMocks.hasProviderApiKey.mock.calls).toEqual([["gemini"], ["openai"]]);
+    expect(state.providerReady).toBe(false);
+    expect(state.providerReadinessState).toBe("missing");
+    expect(settingsMocks.getTranscriptionProviderReadiness.mock.calls).toEqual([["gemini", null], ["openai", null]]);
+  });
+
+  it("ignores readiness for an older Whisper model selection", async () => {
+    let finishFirstCheck: (status: string) => void = () => {};
+    const pending = new Promise<string>((resolve) => { finishFirstCheck = resolve; });
+    settingsMocks.getTranscriptionProviderReadiness
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce("missingLocalModel");
+    settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
+    const { controller, state } = createControllerHarness();
+    state.settingsDraft = {
+      ...state.settingsDraft, provider: "local-whisper", whisperModel: "tiny-q5_1"
+    };
+
+    const firstCheck = controller.refreshProviderReadiness();
+    controller.updateWhisperModel("base-q5_1");
+    finishFirstCheck("ready");
+    await firstCheck;
+
+    expect(state.settingsDraft.whisperModel).toBe("base-q5_1");
+    expect(state.providerReady).toBe(false);
+    expect(state.providerReadinessState).toBe("missing");
+    expect(settingsMocks.getTranscriptionProviderReadiness.mock.calls).toEqual([
+      ["local-whisper", "tiny-q5_1"], ["local-whisper", "base-q5_1"]
+    ]);
   });
 
   it("saves and applies the recording shortcut", async () => {

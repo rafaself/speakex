@@ -1,5 +1,7 @@
+use crate::local_whisper::whisper_language_code;
 use crate::multipart_transcription::OPENROUTER_MODELS;
-use crate::transcription::ProviderId;
+use crate::transcription::{ProviderId, TranscriptionModel};
+use crate::whisper_models::{DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
@@ -10,17 +12,22 @@ pub const SETTINGS_STORE_PATH: &str = "settings.json";
 const AUTO_COPY_KEY: &str = "auto_copy";
 const PROVIDER_KEY: &str = "transcription_provider";
 const OPENROUTER_MODEL_KEY: &str = "openrouter_model";
+const WHISPER_MODEL_KEY: &str = "whisper_model";
 const DEFAULT_LANGUAGE_KEY: &str = "default_language";
+const WHISPER_LANGUAGE_KEY: &str = "whisper_language";
+const AUTO_LANGUAGE: &str = "auto";
 const PASTE_AFTER_SHORTCUT_RECORDING_KEY: &str = "paste_after_shortcut_recording";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
 const SAVE_TRANSCRIPTION_HISTORY_KEY: &str = "save_transcription_history";
 const SELECTED_MICROPHONE_KEY: &str = "selected_microphone";
 const SHORTCUT_KEY: &str = "shortcut";
 
-const SETTINGS_KEYS: [&str; 9] = [
+const SETTINGS_KEYS: [&str; 11] = [
     PROVIDER_KEY,
     OPENROUTER_MODEL_KEY,
+    WHISPER_MODEL_KEY,
     DEFAULT_LANGUAGE_KEY,
+    WHISPER_LANGUAGE_KEY,
     SHORTCUT_KEY,
     PASTE_AFTER_SHORTCUT_RECORDING_KEY,
     AUTO_COPY_KEY,
@@ -38,9 +45,19 @@ pub(crate) fn read_settings<R: Runtime>(
     Ok(SETTINGS_KEYS
         .into_iter()
         .filter_map(|key| {
+            if key == PROVIDER_KEY {
+                let provider = resolve_provider_preference(store.get(key).as_ref());
+                return Some((
+                    key,
+                    provider.map_or(JsonValue::Null, |id| JsonValue::from(id.as_str())),
+                ));
+            }
             store.get(key).map(|value| {
-                if (key == PROVIDER_KEY && !valid_provider_preference(&value))
-                    || (key == OPENROUTER_MODEL_KEY && !valid_openrouter_model_preference(&value))
+                if key == WHISPER_LANGUAGE_KEY && !valid_whisper_language(&value) {
+                    return (key, JsonValue::from(AUTO_LANGUAGE));
+                }
+                if model_catalog_for_key(key)
+                    .is_some_and(|catalog| !valid_model_preference(&value, catalog))
                 {
                     (key, JsonValue::Null)
                 } else {
@@ -76,8 +93,10 @@ fn validate_settings(settings: &BTreeMap<String, JsonValue>) -> Result<(), Strin
             | SAVE_TRANSCRIPTION_HISTORY_KEY
             | PASTE_AFTER_SHORTCUT_RECORDING_KEY => value.is_boolean(),
             PROVIDER_KEY => valid_provider_preference(value),
-            OPENROUTER_MODEL_KEY => valid_openrouter_model_preference(value),
+            OPENROUTER_MODEL_KEY | WHISPER_MODEL_KEY => model_catalog_for_key(key)
+                .is_some_and(|catalog| valid_model_preference(value, catalog)),
             DEFAULT_LANGUAGE_KEY => value.as_str().is_some_and(|text| text.len() <= 64),
+            WHISPER_LANGUAGE_KEY => valid_whisper_language(value),
             SELECTED_MICROPHONE_KEY => value.as_str().is_some_and(|text| text.len() <= 512),
             SHORTCUT_KEY => value.is_null() || value.as_str().is_some_and(|text| text.len() <= 128),
             _ => false,
@@ -93,13 +112,51 @@ fn valid_provider_preference(value: &JsonValue) -> bool {
     value.is_null() || ProviderId::deserialize(value).is_ok()
 }
 
-fn valid_openrouter_model_preference(value: &JsonValue) -> bool {
-    value.is_null() || resolve_openrouter_model(value).is_some()
+fn valid_whisper_language(value: &JsonValue) -> bool {
+    value
+        .as_str()
+        .is_some_and(|code| code == AUTO_LANGUAGE || whisper_language_code(code).is_some())
 }
 
-fn resolve_openrouter_model(value: &JsonValue) -> Option<&'static str> {
+fn transcription_language(
+    provider: Option<ProviderId>,
+    get: impl FnOnce(&str) -> Option<JsonValue>,
+) -> Option<String> {
+    if provider == Some(ProviderId::LocalWhisper) {
+        let value = get(WHISPER_LANGUAGE_KEY)?;
+        return whisper_language_code(value.as_str()?).map(str::to_owned);
+    }
+
+    normalize_optional_string(
+        get(DEFAULT_LANGUAGE_KEY)
+            .as_ref()
+            .and_then(JsonValue::as_str),
+    )
+    .filter(|value| value != AUTO_LANGUAGE)
+}
+
+fn resolve_provider_preference(value: Option<&JsonValue>) -> Option<ProviderId> {
+    match value {
+        None => Some(ProviderId::LocalWhisper),
+        Some(value) => ProviderId::deserialize(value).ok(),
+    }
+}
+
+fn model_catalog_for_key(key: &str) -> Option<&'static [TranscriptionModel]> {
+    match key {
+        OPENROUTER_MODEL_KEY => Some(OPENROUTER_MODELS),
+        WHISPER_MODEL_KEY => Some(WHISPER_MODELS),
+        _ => None,
+    }
+}
+
+fn valid_model_preference(value: &JsonValue, catalog: &[TranscriptionModel]) -> bool {
+    value.is_null() || resolve_model(value, catalog).is_some()
+}
+
+fn resolve_model(value: &JsonValue, catalog: &[TranscriptionModel]) -> Option<&'static str> {
     let model = value.as_str()?;
-    OPENROUTER_MODELS
+    catalog
         .iter()
         .find(|entry| entry.id == model)
         .map(|entry| entry.id)
@@ -139,24 +196,15 @@ pub fn load_transcription_settings<R: Runtime>(
         .get(PASTE_AFTER_SHORTCUT_RECORDING_KEY)
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    let default_language = normalize_optional_string(
-        store
-            .get(DEFAULT_LANGUAGE_KEY)
-            .as_ref()
-            .and_then(|value| value.as_str()),
-    )
-    .filter(|value| value != "auto");
-
-    let provider = store
-        .get(PROVIDER_KEY)
-        .and_then(|value| ProviderId::deserialize(value).ok());
-    let model = if provider == Some(ProviderId::OpenRouter) {
-        store
-            .get(OPENROUTER_MODEL_KEY)
-            .as_ref()
-            .and_then(resolve_openrouter_model)
-    } else {
-        None
+    let provider = resolve_provider_preference(store.get(PROVIDER_KEY).as_ref());
+    let default_language = transcription_language(provider, |key| store.get(key));
+    let preferred_model = |key| resolve_model(&store.get(key)?, model_catalog_for_key(key)?);
+    let model = match provider {
+        Some(ProviderId::OpenRouter) => preferred_model(OPENROUTER_MODEL_KEY),
+        Some(ProviderId::LocalWhisper) => {
+            preferred_model(WHISPER_MODEL_KEY).or(Some(DEFAULT_WHISPER_MODEL))
+        }
+        _ => None,
     };
 
     Ok(TranscriptionSettings {
@@ -207,15 +255,104 @@ mod tests {
     use super::*;
 
     #[test]
-    fn openrouter_model_preference_only_accepts_catalog_models() {
-        assert!(valid_openrouter_model_preference(&JsonValue::Null));
+    fn transcription_uses_the_active_providers_language_preference() {
+        let stored = BTreeMap::from([
+            (WHISPER_LANGUAGE_KEY, JsonValue::from("ja")),
+            (DEFAULT_LANGUAGE_KEY, JsonValue::from("pt-BR")),
+        ]);
         assert_eq!(
-            resolve_openrouter_model(&JsonValue::from("google/gemini-3.5-transcribe")),
+            transcription_language(Some(ProviderId::LocalWhisper), |key| stored
+                .get(key)
+                .cloned())
+            .as_deref(),
+            Some("ja")
+        );
+        for provider in [
+            ProviderId::Gemini,
+            ProviderId::OpenAi,
+            ProviderId::OpenRouter,
+        ] {
+            assert_eq!(
+                transcription_language(Some(provider), |key| stored.get(key).cloned()).as_deref(),
+                Some("pt-BR")
+            );
+        }
+        assert_eq!(
+            transcription_language(Some(ProviderId::LocalWhisper), |key| {
+                (key == DEFAULT_LANGUAGE_KEY).then(|| JsonValue::from("pt-BR"))
+            }),
+            None
+        );
+        for provider in [ProviderId::LocalWhisper, ProviderId::OpenAi] {
+            assert_eq!(
+                transcription_language(Some(provider), |_| Some(JsonValue::from(AUTO_LANGUAGE))),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn whisper_language_preference_rejects_codes_outside_the_model_catalog() {
+        assert!(valid_whisper_language(&JsonValue::from("ja")));
+        assert!(valid_whisper_language(&JsonValue::from(AUTO_LANGUAGE)));
+        for value in [
+            JsonValue::from("yue"),
+            JsonValue::from("zz"),
+            JsonValue::Null,
+        ] {
+            assert!(!valid_whisper_language(&value));
+        }
+    }
+
+    #[test]
+    fn provider_defaults_to_whisper_only_when_no_preference_was_saved() {
+        assert_eq!(
+            resolve_provider_preference(None),
+            Some(ProviderId::LocalWhisper)
+        );
+        assert_eq!(resolve_provider_preference(Some(&JsonValue::Null)), None);
+        assert_eq!(
+            resolve_provider_preference(Some(&JsonValue::from("openrouter"))),
+            Some(ProviderId::OpenRouter)
+        );
+    }
+
+    #[test]
+    fn openrouter_model_preference_only_accepts_catalog_models() {
+        assert!(valid_model_preference(&JsonValue::Null, OPENROUTER_MODELS));
+        assert_eq!(
+            resolve_model(
+                &JsonValue::from("google/gemini-3.5-transcribe"),
+                OPENROUTER_MODELS
+            ),
             Some("google/gemini-3.5-transcribe")
         );
-        assert!(!valid_openrouter_model_preference(&JsonValue::from(
-            "gpt-transcribe"
-        )));
-        assert!(!valid_openrouter_model_preference(&JsonValue::from(123)));
+        assert!(!valid_model_preference(
+            &JsonValue::from("gpt-transcribe"),
+            OPENROUTER_MODELS
+        ));
+        assert!(!valid_model_preference(
+            &JsonValue::from(123),
+            OPENROUTER_MODELS
+        ));
+    }
+
+    #[test]
+    fn whisper_model_preference_only_accepts_catalog_models() {
+        assert!(valid_model_preference(&JsonValue::Null, WHISPER_MODELS));
+        assert_eq!(
+            resolve_model(&JsonValue::from("base-q5_1"), WHISPER_MODELS),
+            Some("base-q5_1")
+        );
+        for invalid in [
+            "tiny.en-q5_1",
+            "google/gemini-3.5-transcribe",
+            "../base-q5_1",
+        ] {
+            assert!(!valid_model_preference(
+                &JsonValue::from(invalid),
+                WHISPER_MODELS
+            ));
+        }
     }
 }

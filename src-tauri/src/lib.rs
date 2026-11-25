@@ -3,16 +3,19 @@ mod commands;
 mod gemini;
 pub mod history_database;
 pub mod history_repository;
+mod local_whisper;
 pub mod manual_flow;
 mod multipart_transcription;
 mod notifications;
 pub mod recorder;
+mod recording_audio;
 mod recording_files;
 pub mod secret_store;
 pub mod shortcut;
 mod shortcut_flow;
 pub mod transcription;
 pub mod tray;
+mod whisper_models;
 
 use multipart_transcription::{MultipartEndpoint, MultipartTranscriptionProvider};
 use recorder::RecorderService;
@@ -38,11 +41,8 @@ pub fn run() {
                 history_database::initialize(app.handle()).map_err(io::Error::other)?;
 
             app.manage(history_database.clone());
-            let recordings_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(io::Error::other)?
-                .join("recordings");
+            let app_data = app.path().app_data_dir().map_err(io::Error::other)?;
+            let recordings_dir = app_data.join("recordings");
 
             let pending_dir = recording_files::prepare_recording_directory(&recordings_dir)?;
             app.manage(RecorderService::new(pending_dir));
@@ -52,7 +52,14 @@ pub fn run() {
                 history_database,
             );
             provider.schedule_cleanup_recovery();
+            let models = whisper_models::WhisperModels::new(app_data);
+            let local_whisper = local_whisper::LocalWhisperProvider::new(models.clone());
+            app.manage(models);
             app.manage(TranscriptionService::new([
+                (
+                    ProviderId::LocalWhisper,
+                    Arc::new(local_whisper) as Arc<dyn TranscriptionProvider>,
+                ),
                 (
                     ProviderId::Gemini,
                     Arc::new(provider) as Arc<dyn TranscriptionProvider>,
@@ -104,7 +111,8 @@ pub fn run() {
             commands::settings::apply_recording_shortcut,
             commands::settings::list_transcription_providers,
             commands::settings::save_provider_api_key,
-            commands::settings::has_provider_api_key,
+            commands::settings::get_transcription_provider_readiness,
+            commands::settings::install_whisper_model,
             commands::settings::clear_provider_api_key,
             commands::transcription::run_completed_recording_transcription,
             commands::transcription::get_completed_transcription_status

@@ -1,16 +1,25 @@
 export type ProviderId = string;
 
+export interface TranscriptionLanguage {
+  code: string;
+  name: string;
+}
+
 export interface TranscriptionProvider {
   id: ProviderId;
   label: string;
   defaultModel: string;
-  models: { id: string; label: string }[];
+  setup: "apiKey" | "localModel";
+  models: { id: string; label: string; downloadSizeBytes?: number }[];
+  languageHints?: TranscriptionLanguage[];
 }
 
 export interface AppSettings {
   provider: ProviderId | null;
   openRouterModel: string | null;
+  whisperModel: string | null;
   defaultLanguage: string;
+  whisperLanguage: string;
   shortcut: string | null;
   pasteAfterShortcutRecording: boolean;
   autoCopy: boolean;
@@ -19,10 +28,20 @@ export interface AppSettings {
   selectedMicrophone: string;
 }
 
+export function selectedTranscriptionModel(settings: AppSettings): string | null {
+  switch (settings.provider) {
+    case "openrouter": return settings.openRouterModel;
+    case "local-whisper": return settings.whisperModel;
+    default: return null;
+  }
+}
+
 export interface StoredAppSettings {
   transcription_provider: ProviderId | null;
   openrouter_model: string | null;
+  whisper_model: string | null;
   default_language: string;
+  whisper_language: string;
   shortcut: string | null;
   paste_after_shortcut_recording: boolean;
   auto_copy: boolean;
@@ -36,7 +55,9 @@ export const appSettingsStorePath = "settings.json";
 export const appSettingsStoreKeys = {
   provider: "transcription_provider",
   openRouterModel: "openrouter_model",
+  whisperModel: "whisper_model",
   defaultLanguage: "default_language",
+  whisperLanguage: "whisper_language",
   shortcut: "shortcut",
   pasteAfterShortcutRecording: "paste_after_shortcut_recording",
   autoCopy: "auto_copy",
@@ -50,9 +71,11 @@ export type AppSettingsStoreKey = (typeof appSettingsStoreKeys)[keyof typeof app
 export const appSettingsStoreKeyList = Object.values(appSettingsStoreKeys);
 
 export const defaultAppSettings: AppSettings = Object.freeze({
-  provider: null,
+  provider: "local-whisper",
   openRouterModel: null,
+  whisperModel: null,
   defaultLanguage: "auto",
+  whisperLanguage: "auto",
   shortcut: null,
   pasteAfterShortcutRecording: false,
   autoCopy: true,
@@ -69,9 +92,11 @@ export function normalizeAppSettings(settings: Partial<AppSettings> | null | und
   const value = settings ?? {};
 
   return {
-    provider: normalizeOptionalStringSetting(value.provider),
+    provider: normalizeProviderSetting(value.provider),
     openRouterModel: normalizeOptionalStringSetting(value.openRouterModel),
+    whisperModel: normalizeOptionalStringSetting(value.whisperModel),
     defaultLanguage: normalizeStringSetting(value.defaultLanguage, defaultAppSettings.defaultLanguage),
+    whisperLanguage: normalizeStringSetting(value.whisperLanguage, defaultAppSettings.whisperLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
     pasteAfterShortcutRecording: normalizeBooleanSetting(
       value.pasteAfterShortcutRecording,
@@ -96,9 +121,11 @@ export function normalizeStoredAppSettings(
   const value = settings ?? {};
 
   return {
-    provider: normalizeOptionalStringSetting(value.transcription_provider),
+    provider: normalizeProviderSetting(value.transcription_provider),
     openRouterModel: normalizeOptionalStringSetting(value.openrouter_model),
+    whisperModel: normalizeOptionalStringSetting(value.whisper_model),
     defaultLanguage: normalizeStringSetting(value.default_language, defaultAppSettings.defaultLanguage),
+    whisperLanguage: normalizeStringSetting(value.whisper_language, defaultAppSettings.whisperLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
     pasteAfterShortcutRecording: normalizeBooleanSetting(
       value.paste_after_shortcut_recording,
@@ -123,7 +150,9 @@ export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
   return {
     transcription_provider: normalized.provider,
     openrouter_model: normalized.openRouterModel,
+    whisper_model: normalized.whisperModel,
     default_language: normalized.defaultLanguage,
+    whisper_language: normalized.whisperLanguage,
     shortcut: normalized.shortcut,
     paste_after_shortcut_recording: normalized.pasteAfterShortcutRecording,
     auto_copy: normalized.autoCopy,
@@ -151,6 +180,10 @@ function normalizeOptionalStringSetting(value: unknown): string | null {
   const normalized = value.trim();
 
   return normalized.length > 0 ? normalized : null;
+}
+
+function normalizeProviderSetting(value: unknown): ProviderId | null {
+  return value === undefined ? defaultAppSettings.provider : normalizeOptionalStringSetting(value);
 }
 
 function normalizeBooleanSetting(value: unknown, fallback: boolean): boolean {

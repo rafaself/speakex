@@ -1,0 +1,11 @@
+[env]
+# Use whisper-rs-sys's bundled bindings with the bundled C++ source.
+WHISPER_DONT_GENERATE_BINDINGS = "1"
+# Keep desktop builds independent of the build machine's x86 features.
+GGML_NATIVE = "OFF"
+GGML_SSE42 = "OFF"
+GGML_AVX = "OFF"
+GGML_AVX2 = "OFF"
+GGML_BMI2 = "OFF"
+GGML_FMA = "OFF"
+GGML_F16C = "OFF"

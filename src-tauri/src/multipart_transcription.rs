@@ -21,14 +21,17 @@ pub(crate) const OPENROUTER_MODELS: &[TranscriptionModel] = &[
     TranscriptionModel {
         id: "openai/gpt-transcribe",
         label: "GPT Transcribe",
+        download_size_bytes: None,
     },
     TranscriptionModel {
         id: "google/gemini-3.5-transcribe",
         label: "Gemini 3.5 Transcribe",
+        download_size_bytes: None,
     },
     TranscriptionModel {
         id: "openai/whisper-large-v3-turbo",
         label: "Whisper Large V3 Turbo",
+        download_size_bytes: None,
     },
 ];
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;

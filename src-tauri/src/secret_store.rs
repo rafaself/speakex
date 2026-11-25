@@ -3,8 +3,11 @@ use keyring::{Entry, Error as KeyringError};
 use std::sync::Arc;
 
 const SECRET_SERVICE_NAME: &str = "com.rafaself.speakex";
-fn provider_key_account(provider: ProviderId) -> String {
-    format!("transcription-{}-api-key", provider.as_str())
+fn provider_key_account(provider: ProviderId) -> Result<String, String> {
+    if provider == ProviderId::LocalWhisper {
+        return Err("Local Whisper does not use an API key.".into());
+    }
+    Ok(format!("transcription-{}-api-key", provider.as_str()))
 }
 
 #[derive(Clone)]
@@ -46,7 +49,7 @@ impl SecretStoreService {
         self.backend
             .set_password(
                 SECRET_SERVICE_NAME,
-                &provider_key_account(provider),
+                &provider_key_account(provider)?,
                 normalized_api_key,
             )
             .map_err(|error| match error {
@@ -68,7 +71,7 @@ impl SecretStoreService {
     pub(crate) fn read_provider_api_key(&self, provider: ProviderId) -> Result<String, String> {
         match self
             .backend
-            .get_password(SECRET_SERVICE_NAME, &provider_key_account(provider))
+            .get_password(SECRET_SERVICE_NAME, &provider_key_account(provider)?)
         {
             Ok(api_key) => {
                 let normalized_api_key = api_key.trim();
@@ -95,7 +98,7 @@ impl SecretStoreService {
     pub fn has_provider_api_key(&self, provider: ProviderId) -> Result<bool, String> {
         match self
             .backend
-            .get_password(SECRET_SERVICE_NAME, &provider_key_account(provider))
+            .get_password(SECRET_SERVICE_NAME, &provider_key_account(provider)?)
         {
             Ok(api_key) => Ok(!api_key.trim().is_empty()),
             Err(SecretStorageBackendError::NotFound) => Ok(false),
@@ -113,7 +116,7 @@ impl SecretStoreService {
     pub fn clear_provider_api_key(&self, provider: ProviderId) -> Result<bool, String> {
         match self
             .backend
-            .delete_password(SECRET_SERVICE_NAME, &provider_key_account(provider))
+            .delete_password(SECRET_SERVICE_NAME, &provider_key_account(provider)?)
         {
             Ok(()) => Ok(true),
             Err(SecretStorageBackendError::NotFound) => Ok(false),
@@ -321,7 +324,7 @@ mod tests {
                 .password
                 .lock()
                 .expect("password lock should succeed")
-                .get(&super::provider_key_account(ProviderId::Gemini))
+                .get(&super::provider_key_account(ProviderId::Gemini).unwrap())
                 .map(String::as_str),
             Some("gemini-secret-token")
         );
@@ -334,6 +337,20 @@ mod tests {
         assert!(!service
             .has_provider_api_key(ProviderId::Gemini)
             .expect("checking empty Gemini API key presence should succeed"));
+    }
+
+    #[test]
+    fn local_whisper_does_not_access_the_keychain() {
+        let (service, backend) = secret_store_service_for_tests();
+        let provider = ProviderId::LocalWhisper;
+
+        assert!(service
+            .save_provider_api_key(provider, "unused-key")
+            .is_err());
+        assert!(service.read_provider_api_key(provider).is_err());
+        assert!(service.has_provider_api_key(provider).is_err());
+        assert!(service.clear_provider_api_key(provider).is_err());
+        assert!(backend.password.lock().unwrap().is_empty());
     }
 
     #[test]

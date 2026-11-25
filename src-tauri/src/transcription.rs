@@ -1,3 +1,4 @@
+use crate::secret_store::SecretStoreService;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 
@@ -7,6 +8,8 @@ pub enum ProviderId {
     Gemini,
     OpenAi,
     OpenRouter,
+    #[serde(rename = "local-whisper")]
+    LocalWhisper,
 }
 
 impl ProviderId {
@@ -15,6 +18,7 @@ impl ProviderId {
             Self::Gemini => "gemini",
             Self::OpenAi => "openai",
             Self::OpenRouter => "openrouter",
+            Self::LocalWhisper => "local-whisper",
         }
     }
 
@@ -23,6 +27,7 @@ impl ProviderId {
             Self::Gemini => "Gemini",
             Self::OpenAi => "OpenAI",
             Self::OpenRouter => "OpenRouter",
+            Self::LocalWhisper => "Local Whisper",
         }
     }
 }
@@ -34,12 +39,39 @@ pub(crate) struct ProviderDescriptor {
     label: &'static str,
     default_model: &'static str,
     models: &'static [TranscriptionModel],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    language_hints: &'static [TranscriptionLanguage],
+    setup: ProviderSetup,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ProviderSetup {
+    ApiKey,
+    LocalModel,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ProviderReadiness {
+    Ready,
+    MissingApiKey,
+    MissingLocalModel,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TranscriptionModel {
     pub id: &'static str,
     pub label: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_size_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct TranscriptionLanguage {
+    pub code: &'static str,
+    pub name: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,7 +191,14 @@ pub trait TranscriptionProvider: Send + Sync {
     fn models(&self) -> &'static [TranscriptionModel] {
         &[]
     }
+    fn language_hints(&self) -> &'static [TranscriptionLanguage] {
+        &[]
+    }
     fn capabilities(&self) -> ProviderCapabilities;
+
+    fn local_model_installed(&self, _model: &str) -> Result<bool, TranscriptionProviderError> {
+        Ok(false)
+    }
 }
 
 #[derive(Clone)]
@@ -184,6 +223,12 @@ impl TranscriptionService {
                 label: id.label(),
                 default_model: provider.default_model(),
                 models: provider.models(),
+                language_hints: provider.language_hints(),
+                setup: if provider.capabilities().supports_local_execution {
+                    ProviderSetup::LocalModel
+                } else {
+                    ProviderSetup::ApiKey
+                },
             })
             .collect()
     }
@@ -206,6 +251,29 @@ impl TranscriptionService {
         Ok(TranscriptionTarget {
             provider: id,
             model,
+        })
+    }
+
+    pub(crate) fn readiness(
+        &self,
+        id: ProviderId,
+        preferred_model: Option<&str>,
+        secrets: &SecretStoreService,
+    ) -> Result<ProviderReadiness, TranscriptionProviderError> {
+        let target = self.target(id, preferred_model)?;
+        let provider = self.provider(id)?;
+        if provider.capabilities().supports_local_execution {
+            return Ok(if provider.local_model_installed(target.model)? {
+                ProviderReadiness::Ready
+            } else {
+                ProviderReadiness::MissingLocalModel
+            });
+        }
+
+        Ok(if secrets.has_provider_api_key(id)? {
+            ProviderReadiness::Ready
+        } else {
+            ProviderReadiness::MissingApiKey
         })
     }
 
@@ -232,5 +300,67 @@ impl TranscriptionService {
         self.providers
             .get(&id)
             .ok_or_else(|| format!("{} is unavailable.", id.label()).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::whisper_models::{DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
+
+    struct LocalModelFixture;
+
+    #[async_trait::async_trait]
+    impl TranscriptionProvider for LocalModelFixture {
+        async fn transcribe(
+            &self,
+            _input: AudioInput,
+            _options: TranscriptionOptions,
+        ) -> Result<TranscriptionOutcome, TranscriptionProviderError> {
+            unreachable!("checking readiness does not transcribe audio")
+        }
+
+        fn name(&self) -> &'static str {
+            ProviderId::LocalWhisper.as_str()
+        }
+
+        fn default_model(&self) -> &'static str {
+            DEFAULT_WHISPER_MODEL
+        }
+
+        fn models(&self) -> &'static [TranscriptionModel] {
+            WHISPER_MODELS
+        }
+
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::new(true, true, false)
+        }
+
+        fn local_model_installed(&self, model: &str) -> Result<bool, TranscriptionProviderError> {
+            Ok(model == "tiny-q5_1")
+        }
+    }
+
+    #[test]
+    fn readiness_uses_the_selected_local_model_without_querying_the_keychain() {
+        let id = ProviderId::LocalWhisper;
+        let provider = Arc::new(LocalModelFixture) as Arc<dyn TranscriptionProvider>;
+        let service = TranscriptionService::new([(id, provider)]);
+        let secrets = SecretStoreService::new();
+
+        let descriptor = &service.descriptors()[0];
+        assert_eq!(descriptor.setup, ProviderSetup::LocalModel);
+        let json = serde_json::to_value(descriptor).unwrap();
+        assert_eq!(json["models"][0]["downloadSizeBytes"], 32_152_673);
+        assert_eq!(json["models"][1]["downloadSizeBytes"], 59_707_625);
+        assert_eq!(
+            service.readiness(id, None, &secrets).unwrap(),
+            ProviderReadiness::MissingLocalModel
+        );
+        assert_eq!(
+            service.readiness(id, Some("tiny-q5_1"), &secrets).unwrap(),
+            ProviderReadiness::Ready
+        );
+        assert!(service.readiness(id, Some("unknown"), &secrets).is_err());
     }
 }

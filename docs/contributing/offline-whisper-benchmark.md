@@ -1,0 +1,29 @@
+# Offline Whisper model benchmark
+
+Use multilingual **Whisper Base Q5_1** as the Local Whisper default. Keep **Whisper Tiny Q5_1** available for shorter wait times and a smaller download. Base lowered word error in both clean languages and in noisy Portuguese. Noisy English was poor with either model on this sample.
+
+## Results
+
+| Input | Tiny word error | Base word error | Tiny elapsed | Base elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| English, clean | 17.31% | 7.69% | 0.73 s | 1.48 s |
+| English, +10 dB SNR | 80.13% | 80.13% | 0.71 s | 1.49 s |
+| Brazilian Portuguese, clean | 27.88% | 19.71% | 0.83 s | 1.61 s |
+| Brazilian Portuguese, +10 dB SNR | 77.88% | 47.12% | 0.92 s | 1.65 s |
+| Brazilian Portuguese, 15 minutes clean | 27.09% | 17.48% | 35.34 s | 69.67 s |
+
+Short-clip times are medians across eight fresh CLI processes per condition. The 15-minute row times a single process per model. The elapsed time includes opening the model. Peak resident memory on that long recording was 273 MiB for Tiny and 321 MiB for Base. The weights are 32,152,673 bytes for Tiny and 59,707,625 bytes for Base. [Pinned model catalog](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1)
+
+## Method
+
+Ran the `whisper-cli` from whisper.cpp v1.8.3 on Fedora Linux, using four CPU threads on an AMD Ryzen 7 6800H. The Release build disabled host-specific tuning and OpenMP. The x86-64 CPU backend used AVX2. Timings and memory describe the standalone process on this host. [whisper.cpp v1.8.3](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.3)
+
+```sh
+whisper-cli -m ggml-base-q5_1.bin -f sample.wav -t 4 -ng -l pt -bs 1 -bo 1 -oj -of result
+```
+
+Use the FLEURS test splits `en_us` and `pt_br`. Read each Parquet split in row order, selecting the first occurrence of each clip ID with 3 to 20 seconds of audio. Take the first eight clips per language for dictation. Convert to 16 kHz mono signed 16-bit PCM and add 0.5 seconds of trailing silence per clip. Generate the noisy copies with seeded Gaussian noise (Python seed 137) at 10 dB SNR relative to the combined clean signal for each language, then split back into clips. The 15-minute input combines 70 selected Portuguese clips with the same pauses and pads the remaining time with silence. Supply `en` or `pt` as the language hint. [FLEURS dataset and license](https://huggingface.co/datasets/google/fleurs)
+
+English dictation clip IDs are `1904, 1675, 1950, 1728, 1972, 1938, 1876, 1914`. Portuguese dictation clip IDs are `1960, 1769, 1853, 1660, 1785, 1863, 1869, 1987`. Word error uses the dataset's raw references, Unicode NFC normalization, case folding, and punctuation-insensitive tokenization. Short-clip errors are summed before dividing by the total reference words.
+
+The test uses a small sample of read speech and a single synthetic noise condition. Spontaneous dictation, language detection, warm model reuse, and packaged desktop performance remain unmeasured.

@@ -50,9 +50,9 @@ export interface RecordingInputOption {
   unavailable?: boolean;
 }
 
-export type ProviderApiKeyPresenceState = "loading" | "present" | "missing" | "error";
+export type ProviderReadinessState = "loading" | "present" | "missing" | "error";
 
-export type ProviderApiKeyActionState = "idle" | "checking" | "saving" | "clearing" | "error";
+export type ProviderSetupActionState = "idle" | "checking" | "saving" | "clearing" | "error";
 
 export type SettingsDraft = AppSettings;
 

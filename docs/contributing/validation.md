@@ -26,6 +26,8 @@ For structural frontend changes, prefer this order:
 
 ## Rust And Tauri Validation
 
+Install CMake and a native C++ compiler for the bundled Whisper CPU engine. Use `gcc-c++` and `cmake` in the Fedora Toolbox, `build-essential` and `cmake` on Debian-based Linux, Xcode command line tools and CMake on macOS, and MSVC Build Tools and CMake on Windows. Cargo uses the bindings bundled with whisper-rs-sys.
+
 - Format check: `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`
 - Type and dependency check: `cargo check --locked --manifest-path src-tauri/Cargo.toml`
 - Rust tests: `cargo test --locked --manifest-path src-tauri/Cargo.toml`
@@ -56,6 +58,10 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml captures_selected_linux
 If the selected source came from a removable module on the private server, set `SPEAKEX_TEST_SELECTED_MODULE` to that module ID to exercise disconnection. Set `SPEAKEX_TEST_EXPECT_REROUTE=1` when the private server moves the stream to its default source. SpeakEx then discards the affected recording. The other case verifies partial WAV preservation.
 
 For CSP, launch the binary from the no-bundle Tauri build in a clean profile. Check the rendered recording and settings views, native settings and recording IPC, and that the WebView blocks inline script injection. This runtime smoke check is separate from the cross-platform compile and test job.
+
+## Offline Whisper benchmark
+
+Install a model from Settings in a clean profile. Relaunch the built app with external networking isolated and transcribe a recording using the installed model. Confirm that history, clipboard, and retention match the saved preferences, and exercise the hidden-window shortcut with paste enabled. Try selecting a model that has not been installed to confirm that recording still works and remains available. See the model comparison and CPU test conditions. [Model benchmark](offline-whisper-benchmark.md)
 
 ## Dependency audits
 

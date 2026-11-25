@@ -187,7 +187,7 @@ impl ManualTranscriptionFlow {
                     .ok_or("Choose a transcription provider in Settings.")?;
                 if expected_provider != provider {
                     return Err(format!(
-                        "This recording is set to use {}. Check the provider before uploading.",
+                        "This recording is set to use {}. Check the provider before transcribing.",
                         provider.label()
                     ));
                 }
@@ -561,6 +561,7 @@ mod tests {
         AudioInput, ProviderId, Transcript, TranscriptionOptions, TranscriptionOutcome,
         TranscriptionProvider, TranscriptionProviderError, TranscriptionService,
     };
+    use crate::whisper_models::WHISPER_MODELS;
     use std::{
         path::{Path, PathBuf},
         sync::{Arc, Mutex},
@@ -1045,6 +1046,75 @@ mod tests {
         assert_eq!(
             openrouter.calls.load(std::sync::atomic::Ordering::Relaxed),
             2
+        );
+    }
+
+    #[test]
+    fn failed_local_transcription_keeps_audio_and_retries_the_pinned_model() {
+        let provider = ProviderId::LocalWhisper;
+        let local = Arc::new(FakeTranscriptionProvider {
+            model: WHISPER_MODELS[1].id,
+            models: WHISPER_MODELS,
+            next_error: Mutex::new(Some("Local inference failed.".into())),
+            ..FakeTranscriptionProvider::succeed_with("Local transcript")
+        });
+        let history = Arc::new(FakeHistoryRepository::default());
+        let clipboard = Arc::new(FakeClipboard::default());
+        let files = Arc::new(FakeFileSystem::default());
+        let flow = ManualTranscriptionFlow::with_dependencies(
+            TranscriptionService::new([(provider, local as Arc<dyn TranscriptionProvider>)]),
+            history.clone(),
+            clipboard.clone(),
+            Arc::new(FakeInputPaster::default()),
+            files.clone(),
+        );
+        let recording = StoppedRecording {
+            session_id: "offline-test".into(),
+            audio_input: AudioInput::new("recording.wav".into(), "audio/wav", Some(100)),
+            input_device_name: "test mic".into(),
+            sample_rate_hz: 48_000,
+            channels: 1,
+            file_size_bytes: 100,
+            limit_reached: false,
+        };
+        let transcription = Arc::new(tauri::async_runtime::Mutex::default());
+        let submit = |model| {
+            tauri::async_runtime::block_on(flow.run_recording(
+                CompletedRecording {
+                    recording: recording.clone(),
+                    transcription: transcription.clone(),
+                },
+                ManualTranscriptionSettings {
+                    provider: Some(provider),
+                    model: Some(model),
+                    auto_copy: true,
+                    save_transcription_history: true,
+                    ..Default::default()
+                },
+                RecordingSubmission::Transcribe {
+                    expected_provider: provider,
+                },
+            ))
+        };
+
+        assert!(submit(WHISPER_MODELS[1].id)
+            .unwrap_err()
+            .contains("Local inference failed"));
+        assert!(files.deleted_paths.lock().unwrap().is_empty());
+        assert!(history.saved_entries.lock().unwrap().is_empty());
+        assert!(clipboard.writes.lock().unwrap().is_empty());
+
+        let result = submit(WHISPER_MODELS[0].id).unwrap();
+        assert_eq!(result.transcript.provider, provider.as_str());
+        assert_eq!(
+            result.transcript.model.as_deref(),
+            Some(WHISPER_MODELS[1].id)
+        );
+        assert!(result.audio_deleted);
+        assert_eq!(history.saved_entries.lock().unwrap().len(), 1);
+        assert_eq!(
+            clipboard.writes.lock().unwrap().as_slice(),
+            ["Local transcript"]
         );
     }
 
