@@ -81,7 +81,7 @@ export function buildActiveRecordingStatus(args: {
           : args.status.phase === "cancelling"
             ? "Recording is cancelling."
             : "Recording is in progress.",
-    detail: `Audio capture is active and will stop automatically at ${args.formatDuration(args.status.maxDurationMs)}. Use the check button to stop and send the audio to Gemini, or X to discard it sooner.`,
+    detail: `Audio capture is active and will stop automatically at ${args.formatDuration(args.status.maxDurationMs)}. Use the check button to stop, or X to discard the recording.`,
     transcriptTitle: "Live capture in progress…",
     transcriptPreview: `Recording session ${args.status.activeSessionId ?? "current"} is saving a temporary audio file locally. Nothing is sent until you confirm it with the check button, including before the duration limit is reached.`,
     inputLabel: args.status.inputDeviceName ?? args.selectedMicrophoneLabel,
@@ -124,11 +124,11 @@ export function buildCompletedRecordingStatus(args: {
       : "Recorded audio is ready.",
     detail: args.stoppedRecording.limitReached
       ? `Capture stopped automatically because the maximum recording duration of ${args.formatDuration(recordingTiming.maxDurationMs)} was reached. The audio file was kept locally, and no transcription ran automatically.`
-      : "Recording stopped successfully and kept the audio file locally. Run Gemini transcription when you are ready.",
+      : "Recording stopped successfully and kept the audio file locally. Run transcription when you are ready.",
     transcriptTitle: "Recorded audio metadata",
     transcriptPreview: args.stoppedRecording.limitReached
-      ? `${args.formatFileName(recordedAudio.path)} was captured locally after the automatic safety stop. Run Gemini transcription when you are ready.`
-      : `${args.formatFileName(recordedAudio.path)} is available locally and ready for Gemini transcription.`,
+      ? `${args.formatFileName(recordedAudio.path)} was captured locally after the automatic safety stop. Run transcription when you are ready.`
+      : `${args.formatFileName(recordedAudio.path)} is available locally and ready for transcription.`,
     inputLabel: args.stoppedRecording.inputDeviceName,
     durationLabel: buildDurationSummaryLabel(recordingTiming, args),
     recordingTiming,

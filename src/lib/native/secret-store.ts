@@ -1,13 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ProviderId } from "$lib/settings/schema";
 
-export async function saveGeminiApiKey(apiKey: string): Promise<void> {
-  await invoke("save_gemini_api_key", { apiKey });
+export async function saveProviderApiKey(provider: ProviderId, apiKey: string): Promise<void> {
+  await invoke("save_provider_api_key", { provider, apiKey });
 }
 
-export async function hasGeminiApiKey(): Promise<boolean> {
-  return invoke<boolean>("has_gemini_api_key");
+export async function hasProviderApiKey(provider: ProviderId): Promise<boolean> {
+  return invoke<boolean>("has_provider_api_key", { provider });
 }
 
-export async function clearGeminiApiKey(): Promise<boolean> {
-  return invoke<boolean>("clear_gemini_api_key");
+export async function clearProviderApiKey(provider: ProviderId): Promise<boolean> {
+  return invoke<boolean>("clear_provider_api_key", { provider });
 }

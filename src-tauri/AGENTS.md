@@ -12,7 +12,7 @@
 - `capabilities/` and `tauri.conf.json` define Tauri capabilities and app configuration.
 
 ## Guardrails
-- Preserve Tauri invoke names, serialized field names, settings store keys, and SQL schema behavior unless the task explicitly changes them.
+- When changing Tauri commands, payloads, settings, or schemas, update the affected callers and tests together. Apply the root guide's pre-release compatibility policy.
 - Keep platform wiring thin; move business logic into focused modules or services when extracting code.
 - Do not mix structural refactors with plugin or OS-behavior changes unless required by the task.
 - Add or edit migrations only when behavior or persisted data actually changes.

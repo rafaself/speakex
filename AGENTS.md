@@ -3,7 +3,11 @@
 ## Guardrails
 - Ask for confirmation before adding new production dependencies.
 - Avoid implementations that can introduce security vulnerabilities. If a risky change is genuinely necessary, stop and warn before proceeding.
-- Preserve public behavior, exported names, serialized shapes, settings keys, and Tauri command names unless the task explicitly changes them.
+
+## Pre-release Compatibility
+- SpeakEx has never been released and has no existing users. Backward compatibility with earlier development builds is unnecessary unless the task explicitly requires it.
+- Change exported APIs, Tauri commands, serialized shapes, settings keys, and database schemas directly when the task calls for it. Update affected callers, tests, and documentation in the same change.
+- Remove superseded code. Add aliases, fallback readers, or migrations for old development data only when explicitly requested.
 
 ## Canonical Tooling
 - Package manager: `npm`.
@@ -28,7 +32,6 @@
 - Prefer the smallest cohesive change that fits the current monorepo boundaries.
 - Use TDD when it is convenient and the touched slice already has a test seam.
 - If behavior, contracts, or architecture change, update the relevant document in `docs/` in the same task when practical.
-- Do not keep legacy code or backward-compatibility shims unless the task requires them.
 
 ## Overrides
 - More specific `AGENTS.md` files inside subdirectories override this file for their subtree.

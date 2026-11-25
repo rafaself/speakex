@@ -28,7 +28,20 @@
     </div>
   </button>
 
-  <nav class="sidebar-nav" aria-label="Secondary">
+  <nav class="sidebar-nav" aria-label="Workspace">
+    <button
+      class:active={currentSection === "recording"}
+      class="nav-item"
+      type="button"
+      aria-current={currentSection === "recording" ? "page" : undefined}
+      on:click={() => onSelectSection("recording")}
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="9" y="2" width="6" height="12" rx="3" />
+        <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6" />
+      </svg>
+      <span>Recording</span>
+    </button>
     <button
       class:active={currentSection === "history"}
       class="nav-item"

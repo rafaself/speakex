@@ -15,7 +15,7 @@
 ## Guardrails
 - Prefer route files that compose existing feature modules instead of accumulating more orchestration logic.
 - Do not call `@tauri-apps/api` directly from random components when a `lib/native/` adapter already exists or should exist.
-- Keep controller and presenter APIs stable unless the task explicitly changes the contract.
+- When changing controller or presenter contracts, update their consumers and tests together. Apply the root guide's pre-release compatibility policy.
 - Keep tests close to the feature they validate whenever practical.
 
 ## Validation

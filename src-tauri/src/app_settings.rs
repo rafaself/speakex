@@ -1,3 +1,5 @@
+use crate::transcription::ProviderId;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::{JsonValue, StoreExt};
@@ -5,7 +7,7 @@ use tauri_plugin_store::{JsonValue, StoreExt};
 pub const SETTINGS_STORE_PATH: &str = "settings.json";
 
 const AUTO_COPY_KEY: &str = "auto_copy";
-const PROVIDER_KEY: &str = "default_provider";
+const PROVIDER_KEY: &str = "transcription_provider";
 const DEFAULT_LANGUAGE_KEY: &str = "default_language";
 const PASTE_AFTER_SHORTCUT_RECORDING_KEY: &str = "paste_after_shortcut_recording";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
@@ -32,7 +34,15 @@ pub(crate) fn read_settings<R: Runtime>(
         .map_err(|_| "Unable to open settings.")?;
     Ok(SETTINGS_KEYS
         .into_iter()
-        .filter_map(|key| store.get(key).map(|value| (key, value)))
+        .filter_map(|key| {
+            store.get(key).map(|value| {
+                if key == PROVIDER_KEY && !valid_provider_preference(&value) {
+                    (key, JsonValue::Null)
+                } else {
+                    (key, value)
+                }
+            })
+        })
         .collect())
 }
 
@@ -60,7 +70,7 @@ fn validate_settings(settings: &BTreeMap<String, JsonValue>) -> Result<(), Strin
             | SAVE_AUDIO_FILES_KEY
             | SAVE_TRANSCRIPTION_HISTORY_KEY
             | PASTE_AFTER_SHORTCUT_RECORDING_KEY => value.is_boolean(),
-            PROVIDER_KEY => value.as_str() == Some("gemini"),
+            PROVIDER_KEY => valid_provider_preference(value),
             DEFAULT_LANGUAGE_KEY => value.as_str().is_some_and(|text| text.len() <= 64),
             SELECTED_MICROPHONE_KEY => value.as_str().is_some_and(|text| text.len() <= 512),
             SHORTCUT_KEY => value.is_null() || value.as_str().is_some_and(|text| text.len() <= 128),
@@ -73,8 +83,13 @@ fn validate_settings(settings: &BTreeMap<String, JsonValue>) -> Result<(), Strin
     Ok(())
 }
 
+fn valid_provider_preference(value: &JsonValue) -> bool {
+    value.is_null() || ProviderId::deserialize(value).is_ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptionSettings {
+    pub provider: Option<ProviderId>,
     pub auto_copy: bool,
     pub save_transcription_history: bool,
     pub save_audio_files: bool,
@@ -114,6 +129,9 @@ pub fn load_transcription_settings<R: Runtime>(
     .filter(|value| value != "auto");
 
     Ok(TranscriptionSettings {
+        provider: store
+            .get(PROVIDER_KEY)
+            .and_then(|value| ProviderId::deserialize(value).ok()),
         auto_copy,
         save_transcription_history,
         save_audio_files,

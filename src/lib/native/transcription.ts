@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ProviderId } from "$lib/settings/schema";
 
 export interface Transcript {
   text: string;
@@ -23,18 +24,29 @@ export interface RunCompletedRecordingTranscriptionResult {
   retainedAudioPath: string | null;
 }
 
+export type RecordingSubmission =
+  | { kind: "transcribe"; expectedProvider: ProviderId }
+  | { kind: "retryLocal" }
+  | { kind: "switchProvider"; provider: ProviderId };
+
+export interface CompletedTranscriptionStatus {
+  attemptedProvider: ProviderId | null;
+  hasAudio: boolean;
+  hasResult: boolean;
+  canRetryLocalSteps: boolean;
+}
+
 export async function runCompletedRecordingTranscription(
-  sessionId: string
+  sessionId: string,
+  submission: RecordingSubmission
 ): Promise<RunCompletedRecordingTranscriptionResult> {
   return invoke<RunCompletedRecordingTranscriptionResult>("run_completed_recording_transcription", {
-    request: { sessionId }
+    request: { sessionId, submission }
   });
 }
 
-export async function hasCompletedRecordingAudio(
+export async function getCompletedTranscriptionStatus(
   sessionId: string
-): Promise<boolean> {
-  return invoke<boolean>("has_completed_recording_audio", {
-    request: { sessionId }
-  });
+): Promise<CompletedTranscriptionStatus | null> {
+  return invoke<CompletedTranscriptionStatus | null>("get_completed_transcription_status", { sessionId });
 }

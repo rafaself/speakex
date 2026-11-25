@@ -4,15 +4,16 @@ import {
   type RecordingShortcutStatus
 } from "$lib/native/shortcut";
 import {
-  clearGeminiApiKey,
-  hasGeminiApiKey,
-  saveGeminiApiKey
+  clearProviderApiKey,
+  hasProviderApiKey,
+  saveProviderApiKey
 } from "$lib/native/secret-store";
 import { loadAppSettings, saveAppSettings } from "$lib/native/settings";
 import { type DraftToggleKey } from "$lib/stores/app-shell";
 import type {
-  GeminiApiKeyActionState,
-  GeminiApiKeyPresenceState,
+  ProviderApiKeyActionState,
+  ProviderApiKeyPresenceState,
+  ProviderId,
   SettingsDraft
 } from "$lib/types/app-shell";
 import type { RecordingInputDevice } from "$lib/native/recording";
@@ -27,15 +28,14 @@ interface SettingsControllerContext {
   getActiveRecordingSession: () => boolean;
   getAppStatusPhase: () => string;
   syncIdleStatus: () => void;
-  getGeminiApiKeyDraft: () => string;
-  setGeminiApiKeyDraft: (value: string) => void;
-  getGeminiApiKeyPresence: () => boolean;
-  setGeminiApiKeyPresence: (value: boolean) => void;
-  setGeminiApiKeyPresenceState: (value: GeminiApiKeyPresenceState) => void;
-  getGeminiApiKeyPresenceState: () => GeminiApiKeyPresenceState;
-  setGeminiApiKeyActionState: (value: GeminiApiKeyActionState) => void;
-  getGeminiApiKeyActionState: () => GeminiApiKeyActionState;
-  setGeminiApiKeyStatusDetail: (value: string) => void;
+  getProviderApiKeyDraft: () => string;
+  setProviderApiKeyDraft: (value: string) => void;
+  getProviderApiKeyPresence: () => boolean;
+  setProviderApiKeyPresence: (value: boolean) => void;
+  setProviderApiKeyPresenceState: (value: ProviderApiKeyPresenceState) => void;
+  setProviderApiKeyActionState: (value: ProviderApiKeyActionState) => void;
+  getProviderApiKeyActionState: () => ProviderApiKeyActionState;
+  setProviderApiKeyStatusDetail: (value: string) => void;
   getRecordingShortcutDraft: () => string;
   setRecordingShortcutDraft: (value: string) => void;
   setRecordingShortcutStatus: (value: RecordingShortcutStatus | null) => void;
@@ -48,37 +48,19 @@ interface SettingsControllerContext {
   reportErrorLog: (entry: { scope: string; summary: string; detail: string }) => Promise<void>;
 }
 
-function summarizeGeminiApiKeyFailure(detail: string, action: "check" | "save" | "clear") {
-  const normalized = detail.replace(/\s+/gu, " ").trim();
-
-  if (normalized === "") {
-    return "SpeakEx could not determine the secure storage failure cause.";
+function summarizeProviderApiKeyFailure(detail: string, action: "check" | "save" | "clear") {
+  if (/^secure storage is unavailable$/iu.test(detail.trim())) {
+    return `Secure storage is unavailable, so SpeakEx could not ${action} the API key.`;
   }
 
-  if (/^secure storage is unavailable$/iu.test(normalized)) {
-    if (action === "save") {
-      return "Secure storage is unavailable, so SpeakEx could not save the Gemini API key.";
-    }
-
-    if (action === "clear") {
-      return "Secure storage is unavailable, so SpeakEx could not clear the Gemini API key.";
-    }
-
-    return "Secure storage is unavailable, so SpeakEx could not check the Gemini API key.";
-  }
-
-  if (/^Gemini API key cannot be empty$/iu.test(normalized)) {
-    return "Enter a Gemini API key before saving.";
-  }
-
-  const summarized = normalized.endsWith(".") ? normalized : `${normalized}.`;
-  return summarized;
+  return `SpeakEx could not ${action} the API key in the OS keychain.`;
 }
 
 export function createSettingsController(context: SettingsControllerContext) {
   let lastSavedSettings: SettingsDraft | null = null;
   let settingsSaveQueue = Promise.resolve();
   let latestSettingsRequest = 0;
+  let latestKeyCheck = 0;
 
   function reportSettingsError(summary: string, detail: string) {
     void context.reportErrorLog({
@@ -163,7 +145,11 @@ export function createSettingsController(context: SettingsControllerContext) {
       reportSettingsError("Preferences could not be saved.", resolvedError.message);
 
       if (lastSavedSettings) {
+        const providerChanged = context.getSettingsDraft().provider !== lastSavedSettings.provider;
         context.patchSettingsDraft(lastSavedSettings);
+        if (providerChanged) {
+          await refreshProviderApiKeyPresence();
+        }
         context.setRecordingInputOptions(
           context.getAvailableRecordingDevices(),
           lastSavedSettings.selectedMicrophone
@@ -203,39 +189,53 @@ export function createSettingsController(context: SettingsControllerContext) {
     }
   }
 
-  async function refreshGeminiApiKeyPresence(showFeedback = true) {
-    if (
-      context.getGeminiApiKeyActionState() === "saving" ||
-      context.getGeminiApiKeyActionState() === "clearing"
-    ) {
+  async function refreshProviderApiKeyPresence() {
+    const provider = context.getSettingsDraft().provider;
+    const check = ++latestKeyCheck;
+    context.setProviderApiKeyDraft("");
+    context.setProviderApiKeyPresence(false);
+    context.setProviderApiKeyStatusDetail("");
+
+    if (provider === null) {
+      context.setProviderApiKeyActionState("idle");
+      context.setProviderApiKeyPresenceState("missing");
       return;
     }
 
-    context.setGeminiApiKeyActionState("checking");
-    context.setGeminiApiKeyPresenceState("loading");
-
-    if (showFeedback) {
-      context.setGeminiApiKeyStatusDetail("");
-    }
+    context.setProviderApiKeyActionState("checking");
+    context.setProviderApiKeyPresenceState("loading");
 
     try {
-      const geminiApiKeyPresence = await hasGeminiApiKey();
-      context.setGeminiApiKeyPresence(geminiApiKeyPresence);
-      context.setGeminiApiKeyPresenceState(geminiApiKeyPresence ? "present" : "missing");
-      context.setGeminiApiKeyActionState("idle");
-
-      if (showFeedback) {
-        context.setGeminiApiKeyStatusDetail("");
+      const present = await hasProviderApiKey(provider);
+      if (check === latestKeyCheck && context.getSettingsDraft().provider === provider) {
+        context.setProviderApiKeyPresence(present);
+        context.setProviderApiKeyPresenceState(present ? "present" : "missing");
+        context.setProviderApiKeyActionState("idle");
       }
     } catch (error) {
-      const detail =
-        error instanceof Error ? error.message : "Unable to check the Gemini API key status.";
-
-      context.setGeminiApiKeyPresenceState("error");
-      context.setGeminiApiKeyActionState("error");
-      context.setGeminiApiKeyStatusDetail(summarizeGeminiApiKeyFailure(detail, "check"));
-      reportSettingsError("Gemini API key status could not be checked.", detail);
+      if (check === latestKeyCheck && context.getSettingsDraft().provider === provider) {
+        const detail = summarizeProviderApiKeyFailure(readKeyError(error), "check");
+        context.setProviderApiKeyPresenceState("error");
+        context.setProviderApiKeyActionState("error");
+        context.setProviderApiKeyStatusDetail(detail);
+        reportSettingsError("API key status could not be checked.", detail);
+      }
     }
+  }
+
+  function readKeyError(error: unknown): string {
+    return typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  }
+
+  function updateProvider(provider: ProviderId | null) {
+    const settings = context.getSettingsDraft();
+    const action = context.getProviderApiKeyActionState();
+    if (settings.provider === provider || action === "saving" || action === "clearing") {
+      return;
+    }
+
+    void persistSettings({ ...settings, provider });
+    void refreshProviderApiKeyPresence();
   }
 
   function updateLanguage(defaultLanguage: string) {
@@ -354,74 +354,90 @@ export function createSettingsController(context: SettingsControllerContext) {
     await saveAndApplyRecordingShortcut(null, "clearing");
   }
 
-  async function submitGeminiApiKey() {
-    const geminiApiKeyDraftValue = context.getGeminiApiKeyDraft().trim();
+  async function submitProviderApiKey() {
+    const provider = context.getSettingsDraft().provider;
+    const providerApiKeyDraftValue = context.getProviderApiKeyDraft().trim();
 
     if (
-      context.getGeminiApiKeyActionState() === "checking" ||
-      context.getGeminiApiKeyActionState() === "saving" ||
-      context.getGeminiApiKeyActionState() === "clearing" ||
-      geminiApiKeyDraftValue.length === 0
+      provider === null ||
+      context.getProviderApiKeyActionState() === "checking" ||
+      context.getProviderApiKeyActionState() === "saving" ||
+      context.getProviderApiKeyActionState() === "clearing" ||
+      providerApiKeyDraftValue.length === 0
     ) {
       return;
     }
 
-    context.setGeminiApiKeyActionState("saving");
-    context.setGeminiApiKeyStatusDetail("");
+    context.setProviderApiKeyActionState("saving");
+    context.setProviderApiKeyStatusDetail("");
 
     try {
-      await saveGeminiApiKey(geminiApiKeyDraftValue);
-      context.setGeminiApiKeyDraft("");
-      context.setGeminiApiKeyPresence(true);
-      context.setGeminiApiKeyPresenceState("present");
-      context.setGeminiApiKeyActionState("idle");
-      context.setGeminiApiKeyStatusDetail("");
+      await saveProviderApiKey(provider, providerApiKeyDraftValue);
+      if (context.getSettingsDraft().provider !== provider) {
+        return;
+      }
+      context.setProviderApiKeyDraft("");
+      context.setProviderApiKeyPresence(true);
+      context.setProviderApiKeyPresenceState("present");
+      context.setProviderApiKeyActionState("idle");
+      context.setProviderApiKeyStatusDetail("");
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "Unable to save the Gemini API key.";
+      if (context.getSettingsDraft().provider !== provider) {
+        return;
+      }
+      const detail = summarizeProviderApiKeyFailure(readKeyError(error), "save");
 
-      context.setGeminiApiKeyActionState("error");
-      context.setGeminiApiKeyPresenceState(
-        context.getGeminiApiKeyPresence() ? "present" : "missing"
+      context.setProviderApiKeyActionState("error");
+      context.setProviderApiKeyPresenceState(
+        context.getProviderApiKeyPresence() ? "present" : "missing"
       );
-      context.setGeminiApiKeyStatusDetail(summarizeGeminiApiKeyFailure(detail, "save"));
-      reportSettingsError("Gemini API key could not be saved.", detail);
+      context.setProviderApiKeyStatusDetail(detail);
+      reportSettingsError("API key could not be saved.", detail);
     }
   }
 
-  async function removeGeminiApiKey() {
+  async function removeProviderApiKey() {
+    const provider = context.getSettingsDraft().provider;
     if (
-      context.getGeminiApiKeyActionState() === "checking" ||
-      context.getGeminiApiKeyActionState() === "saving" ||
-      context.getGeminiApiKeyActionState() === "clearing" ||
-      !context.getGeminiApiKeyPresence()
+      provider === null ||
+      context.getProviderApiKeyActionState() === "checking" ||
+      context.getProviderApiKeyActionState() === "saving" ||
+      context.getProviderApiKeyActionState() === "clearing" ||
+      !context.getProviderApiKeyPresence()
     ) {
       return;
     }
 
-    context.setGeminiApiKeyActionState("clearing");
-    context.setGeminiApiKeyStatusDetail("");
+    context.setProviderApiKeyActionState("clearing");
+    context.setProviderApiKeyStatusDetail("");
 
     try {
-      const cleared = await clearGeminiApiKey();
+      const cleared = await clearProviderApiKey(provider);
+      if (context.getSettingsDraft().provider !== provider) {
+        return;
+      }
 
-      context.setGeminiApiKeyDraft("");
-      context.setGeminiApiKeyPresence(false);
-      context.setGeminiApiKeyPresenceState("missing");
-      context.setGeminiApiKeyActionState("idle");
-      context.setGeminiApiKeyStatusDetail(
+      context.setProviderApiKeyDraft("");
+      context.setProviderApiKeyPresence(false);
+      context.setProviderApiKeyPresenceState("missing");
+      context.setProviderApiKeyActionState("idle");
+      context.setProviderApiKeyStatusDetail(
         cleared
-          ? "Gemini API key cleared from the OS keychain."
-          : "No Gemini API key was stored in the OS keychain."
+          ? "API key cleared from the OS keychain."
+          : "No API key was stored in the OS keychain."
       );
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "Unable to clear the Gemini API key.";
+      if (context.getSettingsDraft().provider !== provider) {
+        return;
+      }
+      const detail = summarizeProviderApiKeyFailure(readKeyError(error), "clear");
 
-      context.setGeminiApiKeyActionState("error");
-      context.setGeminiApiKeyPresenceState(
-        context.getGeminiApiKeyPresence() ? "present" : "missing"
+      context.setProviderApiKeyActionState("error");
+      context.setProviderApiKeyPresenceState(
+        context.getProviderApiKeyPresence() ? "present" : "missing"
       );
-      context.setGeminiApiKeyStatusDetail(summarizeGeminiApiKeyFailure(detail, "clear"));
-      reportSettingsError("Gemini API key could not be cleared.", detail);
+      context.setProviderApiKeyStatusDetail(detail);
+      reportSettingsError("API key could not be cleared.", detail);
     }
   }
 
@@ -430,14 +446,15 @@ export function createSettingsController(context: SettingsControllerContext) {
     hydrateSettings,
     persistSettings,
     reapplySavedRecordingShortcut,
-    refreshGeminiApiKeyPresence,
+    refreshProviderApiKeyPresence,
     refreshRecordingShortcutStatus,
-    removeGeminiApiKey,
+    removeProviderApiKey,
     saveAndApplyRecordingShortcut,
-    submitGeminiApiKey,
+    submitProviderApiKey,
     submitRecordingShortcut,
     toggleSetting,
     updateLanguage,
-    updateMicrophone
+    updateMicrophone,
+    updateProvider
   };
 }

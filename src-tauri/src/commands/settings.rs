@@ -1,6 +1,7 @@
 use crate::app_settings::{read_settings, write_settings};
 use crate::secret_store::SecretStoreService;
 use crate::shortcut::{self, RecordingShortcutStatus, ShortcutService};
+use crate::transcription::{ProviderDescriptor, ProviderId, TranscriptionService};
 use std::collections::BTreeMap;
 use tauri::{AppHandle, State};
 use tauri_plugin_store::JsonValue;
@@ -28,31 +29,35 @@ pub fn apply_recording_shortcut(
 }
 
 #[tauri::command]
-pub fn save_gemini_api_key(
+pub fn list_transcription_providers(
+    service: State<'_, TranscriptionService>,
+) -> Vec<ProviderDescriptor> {
+    service.descriptors()
+}
+
+#[tauri::command]
+pub fn save_provider_api_key(
+    provider: ProviderId,
     api_key: String,
-    secret_store_service: State<'_, SecretStoreService>,
+    secret_store: State<'_, SecretStoreService>,
 ) -> Result<(), String> {
-    secret_store_service
-        .save_gemini_api_key(&api_key)
-        .map_err(|error| format!("failed to save Gemini API key: {error}"))
+    secret_store.save_provider_api_key(provider, &api_key)
 }
 
 #[tauri::command]
-pub fn has_gemini_api_key(
-    secret_store_service: State<'_, SecretStoreService>,
+pub fn has_provider_api_key(
+    provider: ProviderId,
+    secret_store: State<'_, SecretStoreService>,
 ) -> Result<bool, String> {
-    secret_store_service
-        .has_gemini_api_key()
-        .map_err(|error| format!("failed to check Gemini API key: {error}"))
+    secret_store.has_provider_api_key(provider)
 }
 
 #[tauri::command]
-pub fn clear_gemini_api_key(
-    secret_store_service: State<'_, SecretStoreService>,
+pub fn clear_provider_api_key(
+    provider: ProviderId,
+    secret_store: State<'_, SecretStoreService>,
 ) -> Result<bool, String> {
-    secret_store_service
-        .clear_gemini_api_key()
-        .map_err(|error| format!("failed to clear Gemini API key: {error}"))
+    secret_store.clear_provider_api_key(provider)
 }
 
 #[tauri::command]

@@ -26,6 +26,8 @@
   import { createSettingsController } from "$lib/features/settings/controller";
   import { type HistoryTranscription } from "$lib/native/history";
   import { createErrorLog, type ErrorLogEntry } from "$lib/native/logs";
+  import { listTranscriptionProviders } from "$lib/native/settings";
+  import type { TranscriptionProvider } from "$lib/settings/schema";
   import { type RecordingShortcutStatus } from "$lib/native/shortcut";
   import {
     type ActiveRecordingSession,
@@ -33,6 +35,8 @@
     type RecordingStatus
   } from "$lib/native/recording";
   import {
+    type CompletedTranscriptionStatus,
+    type RecordingSubmission,
     type RunCompletedRecordingTranscriptionResult,
     type Transcript
   } from "$lib/native/transcription";
@@ -47,8 +51,8 @@
   } from "$lib/stores/app-shell";
   import type {
     AppSection,
-    GeminiApiKeyActionState,
-    GeminiApiKeyPresenceState,
+    ProviderApiKeyActionState,
+    ProviderApiKeyPresenceState,
     RecordedAudioMetadata
   } from "$lib/types/app-shell";
 
@@ -69,11 +73,14 @@
 
   let settingsState: SettingsState = "loading";
   let settingsError = "";
-  let geminiApiKeyDraft = "";
-  let geminiApiKeyPresence = false;
-  let geminiApiKeyPresenceState: GeminiApiKeyPresenceState = "loading";
-  let geminiApiKeyActionState: GeminiApiKeyActionState = "checking";
-  let geminiApiKeyStatusDetail = "";
+  let transcriptionProviders: TranscriptionProvider[] = [];
+  let providerCatalogError = "";
+  let completedTranscriptionStatus: CompletedTranscriptionStatus | null = null;
+  let providerApiKeyDraft = "";
+  let providerApiKeyPresence = false;
+  let providerApiKeyPresenceState: ProviderApiKeyPresenceState = "loading";
+  let providerApiKeyActionState: ProviderApiKeyActionState = "checking";
+  let providerApiKeyStatusDetail = "";
   let recordingShortcutDraft = "";
   let recordingShortcutStatus: RecordingShortcutStatus | null = null;
   let recordingShortcutActionState: ShortcutActionState = "loading";
@@ -143,32 +150,28 @@
         : settingsState === "error"
           ? settingsError
           : "Preferences are stored locally and secrets stay in the OS keychain.";
-  $: isGeminiApiKeyBusy =
-    geminiApiKeyActionState === "checking" ||
-    geminiApiKeyActionState === "saving" ||
-    geminiApiKeyActionState === "clearing";
-  $: geminiApiKeyPrimaryActionLabel =
-    geminiApiKeyActionState === "saving"
-      ? geminiApiKeyPresence
+  $: selectedProvider = transcriptionProviders.find((provider) => provider.id === $settingsDraft.provider);
+  $: isProviderKeyChanging =
+    providerApiKeyActionState === "saving" || providerApiKeyActionState === "clearing";
+  $: isProviderApiKeyBusy =
+    providerApiKeyActionState === "checking" ||
+    isProviderKeyChanging;
+  $: providerApiKeyPrimaryActionLabel =
+    providerApiKeyActionState === "saving"
+      ? providerApiKeyPresence
         ? "Replacing…"
         : "Saving…"
-      : geminiApiKeyPresence
+      : providerApiKeyPresence
         ? "Replace saved key"
         : "Save key";
-  $: geminiApiKeyStatusMessage =
-    geminiApiKeyActionState === "checking"
-      ? "Checking the OS keychain for a saved Gemini API key…"
-      : geminiApiKeyActionState === "saving"
-        ? "Saving the Gemini API key to the OS keychain…"
-        : geminiApiKeyActionState === "clearing"
-          ? "Clearing the Gemini API key from the OS keychain…"
-          : geminiApiKeyPresenceState === "error"
-            ? geminiApiKeyStatusDetail
-            : geminiApiKeyStatusDetail !== ""
-              ? geminiApiKeyStatusDetail
-              : geminiApiKeyPresenceState === "loading"
-                ? "Checking the OS keychain for a saved Gemini API key…"
-                : "";
+  $: providerApiKeyStatusMessage =
+    providerApiKeyActionState === "checking"
+      ? "Checking the OS keychain for a saved API key…"
+      : providerApiKeyActionState === "saving"
+        ? "Saving the API key to the OS keychain…"
+        : providerApiKeyActionState === "clearing"
+          ? "Clearing the API key from the OS keychain…"
+          : providerApiKeyStatusDetail;
   $: savedRecordingShortcut = $settingsDraft.shortcut;
   $: normalizedRecordingShortcutDraft = recordingShortcutDraft.trim();
   $: isRecordingShortcutBusy =
@@ -216,38 +219,60 @@
   $: canConfirmRecordingAndTranscribe =
     activeRecordingSession !== null &&
     recordingCommandState === null &&
-    !isRunningTranscription &&
-    !isGeminiApiKeyBusy &&
-    geminiApiKeyPresenceState !== "error" &&
-    geminiApiKeyPresence;
-  $: canRetryLocalSteps = Boolean(
+    !isRunningTranscription;
+  $: readyProvider =
+    selectedProvider && providerApiKeyPresence &&
+    providerApiKeyPresenceState === "present" && !isProviderApiKeyBusy &&
+    settingsState !== "loading" && settingsState !== "saving"
+      ? selectedProvider
+      : null;
+  $: canRetryLocalSteps = completedTranscriptionStatus?.canRetryLocalSteps ?? Boolean(
     latestManualTranscriptionResult?.historyError || latestManualTranscriptionResult?.audioDeleteError
   );
+  $: attemptedProvider = completedTranscriptionStatus?.attemptedProvider ?? null;
+  $: switchingProvider =
+    attemptedProvider !== null && selectedProvider !== undefined && attemptedProvider !== selectedProvider.id;
+  $: manualSubmission = (
+    canRetryLocalSteps
+      ? { kind: "retryLocal" }
+      : readyProvider && switchingProvider && completedTranscriptionStatus?.hasAudio
+        ? { kind: "switchProvider", provider: readyProvider.id }
+        : readyProvider && !switchingProvider && !completedTranscriptionStatus?.hasResult &&
+            (completedTranscriptionStatus?.hasAudio ?? true)
+          ? { kind: "transcribe", expectedProvider: readyProvider.id }
+          : null
+  ) satisfies RecordingSubmission | null;
   $: canRunManualTranscription =
-    transcribableRecordedAudio !== null &&
-    (latestManualTranscriptionResult === null || canRetryLocalSteps) &&
-    activeRecordingSession === null &&
-    recordingCommandState === null &&
-    !isRunningTranscription &&
-    (canRetryLocalSteps || (
-      !isGeminiApiKeyBusy &&
-      geminiApiKeyPresenceState !== "error" &&
-      geminiApiKeyPresence
-    ));
+    transcribableRecordedAudio !== null && manualSubmission !== null &&
+    activeRecordingSession === null && recordingCommandState === null && !isRunningTranscription;
   $: hasTranscribableRecordedAudio = transcribableRecordedAudio !== null;
-  $: canRemoveGeminiApiKey = !isGeminiApiKeyBusy && geminiApiKeyPresence;
+  $: canRemoveProviderApiKey = !isProviderApiKeyBusy && settingsState !== "saving" && providerApiKeyPresence;
   $: canReapplyRecordingShortcut = !isRecordingShortcutBusy && savedRecordingShortcut !== null;
   $: manualTranscriptionActionLabel =
     canRetryLocalSteps
       ? "Retry local save"
-      : $appStatus.phase === "error" && transcribableRecordedAudio !== null
-        ? "Retry transcription"
-        : "Run transcription";
+      : switchingProvider
+        ? `Transcribe with ${selectedProvider?.label} instead`
+        : selectedProvider && attemptedProvider
+          ? `Retry transcription with ${selectedProvider.label}`
+          : selectedProvider
+            ? `Transcribe with ${selectedProvider.label}`
+            : "Run transcription";
+  $: recordingProviderMessage =
+    settingsState === "loading" || providerApiKeyActionState === "checking"
+      ? ""
+      : selectedProvider
+        ? providerApiKeyPresence ? "" : `Add an API key for ${selectedProvider.label} in`
+        : "Choose a transcription provider in";
 
   async function initializeWorkspace() {
     await Promise.all([
-      settingsController.hydrateSettings(),
-      settingsController.refreshGeminiApiKeyPresence(false),
+      settingsController.hydrateSettings().then(settingsController.refreshProviderApiKeyPresence),
+      listTranscriptionProviders().then((providers) => {
+        transcriptionProviders = providers;
+      }).catch(() => {
+        providerCatalogError = "SpeakEx could not load transcription providers.";
+      }),
       settingsController.refreshRecordingShortcutStatus(false)
     ]);
     await recordingController.loadRecordingDevices();
@@ -276,24 +301,23 @@
     getActiveRecordingSession: () => activeRecordingSession !== null,
     getAppStatusPhase: () => get(appStatus).phase,
     syncIdleStatus,
-    getGeminiApiKeyDraft: () => geminiApiKeyDraft,
-    setGeminiApiKeyDraft: (value) => {
-      geminiApiKeyDraft = value;
+    getProviderApiKeyDraft: () => providerApiKeyDraft,
+    setProviderApiKeyDraft: (value) => {
+      providerApiKeyDraft = value;
     },
-    getGeminiApiKeyPresence: () => geminiApiKeyPresence,
-    setGeminiApiKeyPresence: (value) => {
-      geminiApiKeyPresence = value;
+    getProviderApiKeyPresence: () => providerApiKeyPresence,
+    setProviderApiKeyPresence: (value) => {
+      providerApiKeyPresence = value;
     },
-    setGeminiApiKeyPresenceState: (value) => {
-      geminiApiKeyPresenceState = value;
+    setProviderApiKeyPresenceState: (value) => {
+      providerApiKeyPresenceState = value;
     },
-    getGeminiApiKeyPresenceState: () => geminiApiKeyPresenceState,
-    setGeminiApiKeyActionState: (value) => {
-      geminiApiKeyActionState = value;
+    setProviderApiKeyActionState: (value) => {
+      providerApiKeyActionState = value;
     },
-    getGeminiApiKeyActionState: () => geminiApiKeyActionState,
-    setGeminiApiKeyStatusDetail: (value) => {
-      geminiApiKeyStatusDetail = value;
+    getProviderApiKeyActionState: () => providerApiKeyActionState,
+    setProviderApiKeyStatusDetail: (value) => {
+      providerApiKeyStatusDetail = value;
     },
     getRecordingShortcutDraft: () => recordingShortcutDraft,
     setRecordingShortcutDraft: (value) => {
@@ -396,6 +420,7 @@
 
     if (options.clearCompletedRecordingMetadata) {
       latestCompletedRecordingMetadata = null;
+      completedTranscriptionStatus = null;
     }
   }
 
@@ -510,6 +535,11 @@
     getCanDiscardRecording: () => canDiscardRecording,
     getCanConfirmRecordingAndTranscribe: () => canConfirmRecordingAndTranscribe,
     getCanRunManualTranscription: () => canRunManualTranscription,
+    getManualSubmission: () => manualSubmission,
+    getReadyProvider: () => readyProvider,
+    setCompletedTranscriptionStatus: (status) => {
+      completedTranscriptionStatus = status;
+    },
     resolveSelectedDeviceName,
     resolveRecordingLimitMs,
     setLatestRecordingStatus: (status) => {
@@ -552,7 +582,7 @@
   <title>SpeakEx — Local-first Transcription</title>
   <meta
     name="description"
-    content="SpeakEx desktop app with local recording, Gemini transcription, retry guidance, privacy-safe hidden-window notifications, history, and settings."
+    content="SpeakEx desktop app with local recording, selectable transcription providers, retry guidance, privacy-safe hidden-window notifications, history, and settings."
   />
 </svelte:head>
 
@@ -603,7 +633,9 @@
         hasTranscribableRecordedAudio={hasTranscribableRecordedAudio}
         canRunManualTranscription={canRunManualTranscription}
         manualTranscriptionActionLabel={manualTranscriptionActionLabel}
-        geminiApiKeyPresence={geminiApiKeyPresence}
+        stopRecordingLabel={readyProvider ? `Stop and transcribe with ${readyProvider.label}` : "Stop recording"}
+        providerMessage={recordingProviderMessage}
+        providerError={providerCatalogError}
         recordingShortcut={activeRecordingShortcut}
         onBeginRecording={recordingController.beginRecording}
         onDiscardRecording={recordingController.discardRecording}
@@ -637,27 +669,32 @@
       />
     {:else if $activeSection === "settings"}
       <SettingsSection
-        bind:geminiApiKeyDraft
+        transcriptionProviders={transcriptionProviders}
+        providerCatalogError={providerCatalogError}
+        selectedProvider={selectedProvider}
+        disableProviderSelection={settingsState === "loading" || isProviderKeyChanging}
+        onUpdateProvider={settingsController.updateProvider}
+        bind:providerApiKeyDraft
         bind:recordingShortcutDraft
         settingsDraft={$settingsDraft}
         selectedMicrophoneValue={effectiveSelectedMicrophoneValue}
         recordingInputOptions={$recordingInputOptions}
         languageOptions={settingsLanguageOptions}
-        geminiApiKeyPresence={geminiApiKeyPresence}
-        geminiApiKeyStatusMessage={geminiApiKeyStatusMessage}
+        providerApiKeyPresence={providerApiKeyPresence}
+        providerApiKeyStatusMessage={providerApiKeyStatusMessage}
         settingsStatusMessage={settingsStatusMessage}
         recordingDevicesStatusMessage={recordingDevicesStatusMessage}
-        isGeminiApiKeyBusy={isGeminiApiKeyBusy}
-        geminiApiKeyPrimaryActionLabel={geminiApiKeyPrimaryActionLabel}
-        canRemoveGeminiApiKey={canRemoveGeminiApiKey}
+        isProviderApiKeyBusy={isProviderApiKeyBusy || settingsState === "saving"}
+        providerApiKeyPrimaryActionLabel={providerApiKeyPrimaryActionLabel}
+        canRemoveProviderApiKey={canRemoveProviderApiKey}
         recordingShortcutStatusMessage={recordingShortcutStatusMessage}
         isRecordingShortcutBusy={isRecordingShortcutBusy}
         recordingShortcutPrimaryActionLabel={recordingShortcutPrimaryActionLabel}
         canSubmitRecordingShortcut={canSubmitRecordingShortcut}
         canReapplyRecordingShortcut={canReapplyRecordingShortcut}
         canClearRecordingShortcut={canClearRecordingShortcut}
-        onSubmitGeminiApiKey={settingsController.submitGeminiApiKey}
-        onRemoveGeminiApiKey={settingsController.removeGeminiApiKey}
+        onSubmitProviderApiKey={settingsController.submitProviderApiKey}
+        onRemoveProviderApiKey={settingsController.removeProviderApiKey}
         onUpdateMicrophone={settingsController.updateMicrophone}
         onUpdateLanguage={settingsController.updateLanguage}
         onToggleSetting={settingsController.toggleSetting}

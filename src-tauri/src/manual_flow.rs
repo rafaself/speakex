@@ -1,21 +1,26 @@
 use crate::history_repository::{HistoryRepository, NewHistoryTranscription};
 use crate::recorder::CompletedRecording;
 use crate::recording_files::{remove_recording, retain_recording};
-use crate::transcription::{AudioInput, Transcript, TranscriptionOptions, TranscriptionService};
+use crate::transcription::{
+    AudioInput, ProviderId, Transcript, TranscriptionOptions, TranscriptionService,
+    TranscriptionTarget,
+};
 use enigo::{
     Direction::{Click, Press, Release},
     Enigo, Key, Keyboard, Settings as InputSettings,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ManualTranscriptionSettings {
+    pub provider: Option<ProviderId>,
     pub default_language: Option<String>,
     pub auto_copy: bool,
     pub save_audio_files: bool,
@@ -40,23 +45,59 @@ pub struct RunCompletedRecordingTranscriptionResult {
     pub retained_audio_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum RecordingSubmission {
+    Transcribe { expected_provider: ProviderId },
+    RetryLocal,
+    SwitchProvider { provider: ProviderId },
+}
+
+struct CachedTranscription {
+    result: RunCompletedRecordingTranscriptionResult,
+    settings: ManualTranscriptionSettings,
+    source_path: PathBuf,
+}
+
 #[derive(Default)]
 pub(crate) struct ManualTranscriptionState {
-    completed: Option<RunCompletedRecordingTranscriptionResult>,
+    attempted: Option<TranscriptionTarget>,
+    completed: BTreeMap<ProviderId, CachedTranscription>,
+    retained_path: Option<PathBuf>,
     discarded: bool,
-    settings: Option<ManualTranscriptionSettings>,
 }
 
 impl ManualTranscriptionState {
     pub(crate) fn discard(&mut self) {
         self.discarded = true;
-        self.completed = None;
+        self.completed.clear();
+        self.retained_path = None;
+    }
+
+    pub(crate) fn attempted_provider(&self) -> Option<ProviderId> {
+        self.attempted.map(|target| target.provider)
+    }
+
+    pub(crate) fn audio_path<'a>(&'a self, original: &'a Path) -> &'a Path {
+        self.retained_path.as_deref().unwrap_or(original)
+    }
+
+    pub(crate) fn has_result(&self) -> bool {
+        self.attempted_provider()
+            .is_some_and(|provider| self.completed.contains_key(&provider))
     }
 
     pub(crate) fn can_retry_local_steps(&self) -> bool {
-        self.completed.as_ref().is_some_and(|result| {
-            result.history_error.is_some() || result.audio_delete_error.is_some()
-        })
+        self.attempted_provider()
+            .and_then(|provider| self.completed.get(&provider))
+            .is_some_and(|cached| {
+                cached.result.history_error.is_some() || cached.result.audio_delete_error.is_some()
+            })
     }
 }
 
@@ -103,7 +144,8 @@ impl ManualTranscriptionFlow {
     pub(crate) async fn run_recording(
         &self,
         completed: CompletedRecording,
-        settings: ManualTranscriptionSettings,
+        mut settings: ManualTranscriptionSettings,
+        submission: RecordingSubmission,
     ) -> Result<RunCompletedRecordingTranscriptionResult, String> {
         let mut state = completed
             .transcription
@@ -112,37 +154,109 @@ impl ManualTranscriptionFlow {
         if state.discarded {
             return Err("The completed recording is no longer available.".into());
         }
-        if let Some(mut result) = state.completed.clone() {
-            if state.can_retry_local_steps() {
-                self.finish_local_steps(
-                    &completed.recording.session_id,
-                    &completed.recording.audio_input.path,
-                    state
-                        .settings
-                        .as_ref()
-                        .expect("completed workflow has settings"),
-                    &mut result,
-                );
-                state.completed = Some(result.clone());
+        let recording = completed.recording;
+        let attempted = state.attempted;
+        let target = match submission {
+            RecordingSubmission::RetryLocal => {
+                let provider = state
+                    .attempted_provider()
+                    .ok_or("No transcript available for local retry.")?;
+                let needs_retry = state.can_retry_local_steps();
+                let cached = state
+                    .completed
+                    .get_mut(&provider)
+                    .ok_or("No transcript available for local retry.")?;
+                if needs_retry {
+                    self.finish_local_steps(
+                        &history_entry_id(&recording.session_id, provider),
+                        &cached.source_path,
+                        &cached.settings,
+                        &mut cached.result,
+                    );
+                }
+                let result = cached.result.clone();
+                state.retained_path = result.retained_audio_path.clone();
+                return Ok(result);
             }
+            RecordingSubmission::Transcribe { expected_provider } => {
+                let provider = attempted
+                    .map(|target| target.provider)
+                    .or(settings.provider)
+                    .ok_or("Choose a transcription provider in Settings.")?;
+                if expected_provider != provider {
+                    return Err(format!(
+                        "This recording is set to use {}. Check the provider before uploading.",
+                        provider.label()
+                    ));
+                }
+                match attempted {
+                    Some(target) => target,
+                    None => self
+                        .transcription_service
+                        .target(provider)
+                        .map_err(|error| error.to_string())?,
+                }
+            }
+            RecordingSubmission::SwitchProvider { provider } => {
+                if state.can_retry_local_steps() {
+                    return Err(
+                        "Finish saving the current transcript before changing providers.".into(),
+                    );
+                }
+                if attempted.is_none_or(|target| target.provider == provider)
+                    || settings.provider != Some(provider)
+                {
+                    return Err(
+                        "Select a different transcription provider in Settings before switching."
+                            .into(),
+                    );
+                }
+                self.transcription_service
+                    .target(provider)
+                    .map_err(|error| error.to_string())?
+            }
+        };
+
+        if let Some(cached) = state.completed.get(&target.provider) {
+            let result = cached.result.clone();
+            state.attempted = Some(target);
             return Ok(result);
         }
 
+        let mut input = recording.audio_input;
+        if let Some(path) = &state.retained_path {
+            if input.path != *path {
+                // A later transcription must not delete an explicitly retained original.
+                settings.save_audio_files = true;
+            }
+            input.path = path.clone();
+        }
+        let source_path = input.path.clone();
+        state.attempted = Some(target);
         let result = self
             .run(
-                &completed.recording.session_id,
-                completed.recording.audio_input,
+                &history_entry_id(&recording.session_id, target.provider),
+                target,
+                input,
                 &settings,
             )
             .await?;
-        state.completed = Some(result.clone());
-        state.settings = Some(settings);
+        state.retained_path = result.retained_audio_path.clone();
+        state.completed.insert(
+            target.provider,
+            CachedTranscription {
+                result: result.clone(),
+                settings,
+                source_path,
+            },
+        );
         Ok(result)
     }
 
     async fn run(
         &self,
         history_id: &str,
+        target: TranscriptionTarget,
         audio_input: AudioInput,
         settings: &ManualTranscriptionSettings,
     ) -> Result<RunCompletedRecordingTranscriptionResult, String> {
@@ -156,6 +270,7 @@ impl ManualTranscriptionFlow {
         let outcome = self
             .transcription_service
             .transcribe(
+                target,
                 audio_input.clone(),
                 TranscriptionOptions {
                     language: settings.default_language.clone(),
@@ -296,6 +411,10 @@ impl ManualTranscriptionFlow {
     }
 }
 
+fn history_entry_id(session_id: &str, provider: ProviderId) -> String {
+    format!("{session_id}-{}", provider.as_str())
+}
+
 trait HistorySink: Send + Sync {
     fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<(), String>;
     fn update_audio(
@@ -429,12 +548,13 @@ fn paste_modifier_key() -> Key {
 mod tests {
     use super::{
         ClipboardSink, FileSystem, HistorySink, InputPasteSink, ManualTranscriptionFlow,
-        ManualTranscriptionSettings,
+        ManualTranscriptionSettings, RecordingSubmission,
     };
     use crate::history_repository::NewHistoryTranscription;
+    use crate::recorder::{CompletedRecording, StoppedRecording};
     use crate::transcription::{
-        AudioInput, Transcript, TranscriptionOptions, TranscriptionOutcome, TranscriptionProvider,
-        TranscriptionProviderError, TranscriptionService,
+        AudioInput, ProviderId, Transcript, TranscriptionOptions, TranscriptionOutcome,
+        TranscriptionProvider, TranscriptionProviderError, TranscriptionService,
     };
     use std::{
         path::{Path, PathBuf},
@@ -455,17 +575,23 @@ mod tests {
         );
         let audio_input = AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210));
 
-        let result = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            audio_input.clone(),
-            &ManualTranscriptionSettings {
-                default_language: Some("en-US".to_string()),
-                auto_copy: true,
-                save_audio_files: false,
-                save_transcription_history: true,
-                paste_after_transcription: false,
-            },
-        ))
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                audio_input.clone(),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: Some("en-US".to_string()),
+                    auto_copy: true,
+                    save_audio_files: false,
+                    save_transcription_history: true,
+                    paste_after_transcription: false,
+                },
+            ),
+        )
         .expect("manual flow should succeed");
 
         assert_eq!(result.transcript.text, "Transcript text");
@@ -521,17 +647,23 @@ mod tests {
         );
         let audio_input = AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210));
 
-        let result = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            audio_input.clone(),
-            &ManualTranscriptionSettings {
-                default_language: None,
-                auto_copy: false,
-                save_audio_files: true,
-                save_transcription_history: false,
-                paste_after_transcription: false,
-            },
-        ))
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                audio_input.clone(),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: None,
+                    auto_copy: false,
+                    save_audio_files: true,
+                    save_transcription_history: false,
+                    paste_after_transcription: false,
+                },
+            ),
+        )
         .expect("manual flow should succeed");
 
         assert!(!result.history_saved);
@@ -582,17 +714,23 @@ mod tests {
         );
         let audio_input = AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210));
 
-        let result = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            audio_input.clone(),
-            &ManualTranscriptionSettings {
-                default_language: None,
-                auto_copy: true,
-                save_audio_files: false,
-                save_transcription_history: true,
-                paste_after_transcription: false,
-            },
-        ))
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                audio_input.clone(),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: None,
+                    auto_copy: true,
+                    save_audio_files: false,
+                    save_transcription_history: true,
+                    paste_after_transcription: false,
+                },
+            ),
+        )
         .expect("manual flow should keep transcript results even when side effects fail");
 
         assert!(!result.copied_to_clipboard);
@@ -641,17 +779,23 @@ mod tests {
             Arc::new(FakeFileSystem::default()),
         );
 
-        let result = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
-            &ManualTranscriptionSettings {
-                default_language: None,
-                auto_copy: false,
-                save_audio_files: false,
-                save_transcription_history: true,
-                paste_after_transcription: false,
-            },
-        ))
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: None,
+                    auto_copy: false,
+                    save_audio_files: false,
+                    save_transcription_history: true,
+                    paste_after_transcription: false,
+                },
+            ),
+        )
         .expect("manual flow should still return the transcript");
 
         assert!(!result.history_saved);
@@ -674,7 +818,6 @@ mod tests {
 
     #[test]
     fn retry_after_database_failure_reuses_transcript_without_repeating_side_effects() {
-        use crate::recorder::{CompletedRecording, StoppedRecording};
         let history = Arc::new(FakeHistoryRepository {
             save_error: Mutex::new(Some("database busy".into())),
             ..Default::default()
@@ -704,6 +847,7 @@ mod tests {
             transcription: transcription.clone(),
         };
         let settings = ManualTranscriptionSettings {
+            provider: Some(ProviderId::Gemini),
             default_language: None,
             auto_copy: true,
             save_audio_files: false,
@@ -711,31 +855,152 @@ mod tests {
             paste_after_transcription: false,
         };
         let in_progress = transcription.try_lock().unwrap();
-        assert!(
-            tauri::async_runtime::block_on(flow.run_recording(completed(), settings.clone()))
-                .is_err()
-        );
+        assert!(tauri::async_runtime::block_on(flow.run_recording(
+            completed(),
+            settings.clone(),
+            RecordingSubmission::Transcribe {
+                expected_provider: ProviderId::Gemini
+            }
+        ))
+        .is_err());
         drop(in_progress);
 
-        let first =
-            tauri::async_runtime::block_on(flow.run_recording(completed(), settings.clone()))
-                .unwrap();
+        let first = tauri::async_runtime::block_on(flow.run_recording(
+            completed(),
+            settings.clone(),
+            RecordingSubmission::Transcribe {
+                expected_provider: ProviderId::Gemini,
+            },
+        ))
+        .unwrap();
         assert!(first.history_error.is_some());
         assert!(files.deleted_paths.lock().unwrap().is_empty());
-        let retry =
-            tauri::async_runtime::block_on(flow.run_recording(completed(), settings.clone()))
-                .unwrap();
+        let retry = tauri::async_runtime::block_on(flow.run_recording(
+            completed(),
+            ManualTranscriptionSettings {
+                provider: None,
+                ..settings.clone()
+            },
+            RecordingSubmission::RetryLocal,
+        ))
+        .unwrap();
         assert!(retry.history_saved);
         assert!(retry.audio_deleted);
         assert_eq!(retry.transcript, first.transcript);
         assert_eq!(
-            tauri::async_runtime::block_on(flow.run_recording(completed(), settings)).unwrap(),
+            tauri::async_runtime::block_on(flow.run_recording(
+                completed(),
+                settings,
+                RecordingSubmission::Transcribe {
+                    expected_provider: ProviderId::Gemini
+                }
+            ))
+            .unwrap(),
             retry
         );
         assert_eq!(provider.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert_eq!(history.saved_entries.lock().unwrap().len(), 1);
         assert_eq!(clipboard.writes.lock().unwrap().len(), 1);
         assert_eq!(files.deleted_paths.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_recording_keeps_its_provider_until_an_explicit_switch() {
+        let gemini = Arc::new(FakeTranscriptionProvider::succeed_with("Gemini result"));
+        let openai = Arc::new(FakeTranscriptionProvider {
+            model: "openai-test-model",
+            ..FakeTranscriptionProvider::succeed_with("OpenAI result")
+        });
+        let history = Arc::new(FakeHistoryRepository::default());
+        let flow = ManualTranscriptionFlow::with_dependencies(
+            TranscriptionService::new([
+                (
+                    ProviderId::Gemini,
+                    gemini.clone() as Arc<dyn TranscriptionProvider>,
+                ),
+                (
+                    ProviderId::OpenAi,
+                    openai.clone() as Arc<dyn TranscriptionProvider>,
+                ),
+            ]),
+            history.clone(),
+            Arc::new(FakeClipboard::default()),
+            Arc::new(FakeInputPaster::default()),
+            Arc::new(FakeFileSystem::default()),
+        );
+        let recording = StoppedRecording {
+            session_id: "recording-test".into(),
+            audio_input: AudioInput::new("recording.wav".into(), "audio/wav", Some(100)),
+            input_device_name: "test mic".into(),
+            sample_rate_hz: 48_000,
+            channels: 1,
+            file_size_bytes: 100,
+            limit_reached: false,
+        };
+        let transcription = Arc::new(tauri::async_runtime::Mutex::default());
+        let run = |provider, submission| {
+            tauri::async_runtime::block_on(flow.run_recording(
+                CompletedRecording {
+                    recording: recording.clone(),
+                    transcription: transcription.clone(),
+                },
+                ManualTranscriptionSettings {
+                    provider,
+                    save_audio_files: true,
+                    save_transcription_history: true,
+                    ..Default::default()
+                },
+                submission,
+            ))
+        };
+
+        let first = run(
+            Some(ProviderId::Gemini),
+            RecordingSubmission::Transcribe {
+                expected_provider: ProviderId::Gemini,
+            },
+        )
+        .unwrap();
+        assert_eq!(first.transcript.provider, "gemini");
+        assert_eq!(
+            first.transcript.model.as_deref(),
+            Some("fake-transcription-model")
+        );
+
+        let changed = run(
+            Some(ProviderId::OpenAi),
+            RecordingSubmission::Transcribe {
+                expected_provider: ProviderId::OpenAi,
+            },
+        );
+        assert!(changed.unwrap_err().contains("set to use Gemini"));
+        assert_eq!(openai.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+        let switched = run(
+            Some(ProviderId::OpenAi),
+            RecordingSubmission::SwitchProvider {
+                provider: ProviderId::OpenAi,
+            },
+        )
+        .unwrap();
+        assert_eq!(switched.transcript.provider, "openai");
+        assert_eq!(
+            switched.transcript.model.as_deref(),
+            Some("openai-test-model")
+        );
+        assert_ne!(switched.history_id, first.history_id);
+        assert_eq!(history.saved_entries.lock().unwrap().len(), 2);
+
+        let cached = run(
+            Some(ProviderId::Gemini),
+            RecordingSubmission::SwitchProvider {
+                provider: ProviderId::Gemini,
+            },
+        )
+        .unwrap();
+        assert_eq!(cached, first);
+        assert_eq!(gemini.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(openai.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -754,17 +1019,23 @@ mod tests {
             file_system.clone(),
         );
 
-        let error = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            AudioInput::new(PathBuf::from("missing.wav"), "audio/wav", Some(3210)),
-            &ManualTranscriptionSettings {
-                default_language: None,
-                auto_copy: true,
-                save_audio_files: false,
-                save_transcription_history: true,
-                paste_after_transcription: false,
-            },
-        ))
+        let error = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                AudioInput::new(PathBuf::from("missing.wav"), "audio/wav", Some(3210)),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: None,
+                    auto_copy: true,
+                    save_audio_files: false,
+                    save_transcription_history: true,
+                    paste_after_transcription: false,
+                },
+            ),
+        )
         .expect_err("manual flow should fail when the local audio file is missing");
 
         assert_eq!(
@@ -800,17 +1071,23 @@ mod tests {
             Arc::new(FakeFileSystem::default()),
         );
 
-        let result = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
-            &ManualTranscriptionSettings {
-                default_language: None,
-                auto_copy: false,
-                save_audio_files: false,
-                save_transcription_history: false,
-                paste_after_transcription: true,
-            },
-        ))
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: None,
+                    auto_copy: false,
+                    save_audio_files: false,
+                    save_transcription_history: false,
+                    paste_after_transcription: true,
+                },
+            ),
+        )
         .expect("manual flow should paste after transcribing");
 
         assert!(result.copied_to_clipboard);
@@ -848,17 +1125,23 @@ mod tests {
             Arc::new(FakeFileSystem::default()),
         );
 
-        let result = tauri::async_runtime::block_on(flow.run(
-            "recording-test",
-            AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
-            &ManualTranscriptionSettings {
-                default_language: None,
-                auto_copy: false,
-                save_audio_files: false,
-                save_transcription_history: false,
-                paste_after_transcription: true,
-            },
-        ))
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini)
+                    .unwrap(),
+                AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
+                &ManualTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    default_language: None,
+                    auto_copy: false,
+                    save_audio_files: false,
+                    save_transcription_history: false,
+                    paste_after_transcription: true,
+                },
+            ),
+        )
         .expect("manual flow should keep the transcript when paste fails");
 
         assert!(result.copied_to_clipboard);
@@ -877,7 +1160,7 @@ mod tests {
         file_system: Arc<dyn FileSystem>,
     ) -> ManualTranscriptionFlow {
         ManualTranscriptionFlow::with_dependencies(
-            TranscriptionService::new(provider),
+            TranscriptionService::new([(ProviderId::Gemini, provider)]),
             history_repository,
             clipboard_writer,
             input_paster,
@@ -887,6 +1170,7 @@ mod tests {
 
     struct FakeTranscriptionProvider {
         transcript_text: String,
+        model: &'static str,
         calls: std::sync::atomic::AtomicUsize,
     }
 
@@ -894,6 +1178,7 @@ mod tests {
         fn succeed_with(text: &str) -> Self {
             Self {
                 transcript_text: text.to_string(),
+                model: "fake-transcription-model",
                 calls: Default::default(),
             }
         }
@@ -918,6 +1203,10 @@ mod tests {
                 },
                 remote_cleanup_error: None,
             })
+        }
+
+        fn default_model(&self) -> &'static str {
+            self.model
         }
 
         fn name(&self) -> &'static str {

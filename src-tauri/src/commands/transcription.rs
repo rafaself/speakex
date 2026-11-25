@@ -2,18 +2,20 @@ use crate::app_settings::load_transcription_settings;
 use crate::history_database::HistoryDatabase;
 use crate::history_repository::HistoryRepository;
 use crate::manual_flow::{
-    ManualTranscriptionFlow, ManualTranscriptionSettings, RunCompletedRecordingTranscriptionResult,
+    ManualTranscriptionFlow, ManualTranscriptionSettings, RecordingSubmission,
+    RunCompletedRecordingTranscriptionResult,
 };
 use crate::notifications;
 use crate::recorder::RecorderService;
-use crate::transcription::TranscriptionService;
-use serde::Deserialize;
+use crate::transcription::{ProviderId, TranscriptionService};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RunCompletedRecordingTranscriptionRequest {
     session_id: String,
+    submission: RecordingSubmission,
 }
 
 #[tauri::command]
@@ -25,7 +27,19 @@ pub async fn run_completed_recording_transcription(
     transcription_service: State<'_, TranscriptionService>,
 ) -> Result<RunCompletedRecordingTranscriptionResult, String> {
     let recording = recorder_service.completed_recording(&request.session_id)?;
-    let settings = load_transcription_settings(&app)?;
+    let settings = if matches!(request.submission, RecordingSubmission::RetryLocal) {
+        ManualTranscriptionSettings::default()
+    } else {
+        let settings = load_transcription_settings(&app)?;
+        ManualTranscriptionSettings {
+            provider: settings.provider,
+            default_language: settings.default_language,
+            auto_copy: settings.auto_copy,
+            save_audio_files: settings.save_audio_files,
+            save_transcription_history: settings.save_transcription_history,
+            paste_after_transcription: false,
+        }
+    };
     let manual_flow = ManualTranscriptionFlow::new(
         transcription_service.inner().clone(),
         HistoryRepository::new(history_database.inner().clone()),
@@ -34,16 +48,7 @@ pub async fn run_completed_recording_transcription(
 
     let outcome = tauri::async_runtime::spawn(async move {
         manual_flow
-            .run_recording(
-                recording,
-                ManualTranscriptionSettings {
-                    default_language: settings.default_language,
-                    auto_copy: settings.auto_copy,
-                    save_audio_files: settings.save_audio_files,
-                    save_transcription_history: settings.save_transcription_history,
-                    paste_after_transcription: false,
-                },
-            )
+            .run_recording(recording, settings, request.submission)
             .await
     })
     .await
@@ -65,21 +70,34 @@ pub async fn run_completed_recording_transcription(
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompletedTranscriptionStatus {
+    attempted_provider: Option<ProviderId>,
+    has_audio: bool,
+    has_result: bool,
+    can_retry_local_steps: bool,
+}
+
 #[tauri::command]
-pub fn has_completed_recording_audio(
-    request: RunCompletedRecordingTranscriptionRequest,
+pub fn get_completed_transcription_status(
+    session_id: String,
     recorder_service: State<'_, RecorderService>,
-) -> bool {
-    recorder_service
-        .completed_recording(&request.session_id)
-        .is_ok_and(|completed| {
-            completed
-                .transcription
-                .try_lock()
-                .is_ok_and(|state| state.can_retry_local_steps())
-                || crate::recording_files::open_recording(&completed.recording.audio_input.path)
-                    .is_ok()
-        })
+) -> Result<Option<CompletedTranscriptionStatus>, String> {
+    let Ok(completed) = recorder_service.completed_recording(&session_id) else {
+        return Ok(None);
+    };
+    let state = completed
+        .transcription
+        .try_lock()
+        .map_err(|_| "Transcription is already running for this recording.")?;
+    let path = state.audio_path(&completed.recording.audio_input.path);
+    Ok(Some(CompletedTranscriptionStatus {
+        attempted_provider: state.attempted_provider(),
+        has_audio: crate::recording_files::open_recording(path).is_ok(),
+        has_result: state.has_result(),
+        can_retry_local_steps: state.can_retry_local_steps(),
+    }))
 }
 
 #[cfg(test)]
@@ -88,16 +106,18 @@ mod tests {
     use serde_json::{from_value, json};
 
     #[test]
-    fn transcription_ipc_accepts_only_a_session_id() {
+    fn transcription_ipc_accepts_session_and_selection_but_rejects_audio_paths() {
         assert!(
             from_value::<RunCompletedRecordingTranscriptionRequest>(json!({
-                "sessionId": "recording-1"
+                "sessionId": "recording-1",
+                "submission": {"kind": "transcribe", "expectedProvider": "openai"}
             }))
             .is_ok()
         );
         assert!(
             from_value::<RunCompletedRecordingTranscriptionRequest>(json!({
                 "sessionId": "recording-1",
+                "submission": {"kind": "retryLocal"},
                 "audioInput": { "path": "arbitrary.txt", "mimeType": "audio/wav" }
             }))
             .is_err()

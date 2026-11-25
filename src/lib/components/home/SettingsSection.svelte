@@ -5,29 +5,35 @@
     getRecordingShortcutDisplayTokens
   } from "$lib/features/shortcut/presenter";
   import type { RecordingInputOption, SettingsDraft } from "$lib/types/app-shell";
+  import type { ProviderId, TranscriptionProvider } from "$lib/settings/schema";
   import type { DraftToggleKey } from "$lib/stores/app-shell";
 
-  export let geminiApiKeyDraft = "";
+  export let transcriptionProviders: TranscriptionProvider[] = [];
+  export let selectedProvider: TranscriptionProvider | undefined = undefined;
+  export let providerCatalogError = "";
+  export let disableProviderSelection = false;
+  export let onUpdateProvider: (provider: ProviderId | null) => void;
+  export let providerApiKeyDraft = "";
   export let recordingShortcutDraft = "";
   export let settingsDraft: SettingsDraft;
   export let selectedMicrophoneValue = "default";
   export let recordingInputOptions: RecordingInputOption[] = [];
   export let languageOptions: Array<{ value: string; label: string }> = [];
-  export let geminiApiKeyPresence = false;
-  export let geminiApiKeyStatusMessage = "";
+  export let providerApiKeyPresence = false;
+  export let providerApiKeyStatusMessage = "";
   export let settingsStatusMessage = "";
   export let recordingDevicesStatusMessage = "";
-  export let isGeminiApiKeyBusy = false;
-  export let geminiApiKeyPrimaryActionLabel = "Save key";
-  export let canRemoveGeminiApiKey = false;
+  export let isProviderApiKeyBusy = false;
+  export let providerApiKeyPrimaryActionLabel = "Save key";
+  export let canRemoveProviderApiKey = false;
   export let recordingShortcutStatusMessage = "";
   export let isRecordingShortcutBusy = false;
   export let recordingShortcutPrimaryActionLabel = "Save and activate";
   export let canSubmitRecordingShortcut = false;
   export let canReapplyRecordingShortcut = false;
   export let canClearRecordingShortcut = false;
-  export let onSubmitGeminiApiKey: () => void;
-  export let onRemoveGeminiApiKey: () => void;
+  export let onSubmitProviderApiKey: () => void;
+  export let onRemoveProviderApiKey: () => void;
   export let onUpdateMicrophone: (value: string) => void;
   export let onUpdateLanguage: (value: string) => void;
   export let onToggleSetting: (key: DraftToggleKey) => void;
@@ -96,46 +102,70 @@
 
     <div class="settings-groups">
       <section class="settings-section">
-        <h3>Gemini API Key</h3>
-        <div class="chat-input-wrapper compact-field">
-          <input
-            type="password"
-            class="chat-input"
-            bind:value={geminiApiKeyDraft}
-            placeholder={geminiApiKeyPresence ? "••••••••••••" : "Enter API Key"}
-          />
-          {#if geminiApiKeyPresence}
-            <span class="field-indicator" role="img" aria-label="Gemini API key saved">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-            </span>
+        <h3>Transcription</h3>
+        <label for="transcription-provider">Provider</label>
+        <select
+          id="transcription-provider"
+          class="provider-select"
+          value={settingsDraft.provider ?? ""}
+          disabled={disableProviderSelection || transcriptionProviders.length === 0}
+          on:change={(event) => onUpdateProvider(
+            transcriptionProviders.find((provider) => provider.id === event.currentTarget.value)?.id ?? null
+          )}
+        >
+          <option value="">Local recording only</option>
+          {#each transcriptionProviders as provider (provider.id)}
+            <option value={provider.id}>{provider.label}</option>
+          {/each}
+        </select>
+        {#if providerCatalogError}
+          <p class="status-copy">{providerCatalogError}</p>
+        {/if}
+        {#if selectedProvider}
+          <p class="status-copy muted-copy">Model {selectedProvider.defaultModel}</p>
+          <label for="provider-api-key">{selectedProvider.label} API key</label>
+          <div class="chat-input-wrapper compact-field">
+            <input
+              id="provider-api-key"
+              type="password"
+              autocomplete="off"
+              class="chat-input"
+              bind:value={providerApiKeyDraft}
+              placeholder={providerApiKeyPresence ? "••••••••••••" : "Enter API Key"}
+            />
+            {#if providerApiKeyPresence}
+              <span class="field-indicator" role="img" aria-label={`${selectedProvider.label} API key saved`}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+              </span>
+            {/if}
+          </div>
+          <div class="action-bar">
+            <div class="action-group">
+              <button
+                class="secondary-pill"
+                type="button"
+                on:click={onRemoveProviderApiKey}
+                disabled={!canRemoveProviderApiKey}
+              >
+                Remove saved key
+              </button>
+            </div>
+            <div class="action-group action-group-end">
+              <button
+                class="primary-pill"
+                type="button"
+                on:click={onSubmitProviderApiKey}
+                disabled={isProviderApiKeyBusy || providerApiKeyDraft.trim().length === 0}
+              >
+                {providerApiKeyPrimaryActionLabel}
+              </button>
+            </div>
+          </div>
+          {#if providerApiKeyStatusMessage}
+            <p class:status-ok={providerApiKeyPresence} class="status-copy">{providerApiKeyStatusMessage}</p>
           {/if}
-        </div>
-        <div class="action-bar">
-          <div class="action-group">
-            <button
-              class="secondary-pill"
-              type="button"
-              on:click={onRemoveGeminiApiKey}
-              disabled={!canRemoveGeminiApiKey}
-            >
-              Remove saved key
-            </button>
-          </div>
-          <div class="action-group action-group-end">
-            <button
-              class="primary-pill"
-              type="button"
-              on:click={onSubmitGeminiApiKey}
-              disabled={isGeminiApiKeyBusy || geminiApiKeyDraft.trim().length === 0}
-            >
-              {geminiApiKeyPrimaryActionLabel}
-            </button>
-          </div>
-        </div>
-        {#if geminiApiKeyStatusMessage}
-          <p class:status-ok={geminiApiKeyPresence} class="status-copy">{geminiApiKeyStatusMessage}</p>
         {/if}
       </section>
 
@@ -313,6 +343,16 @@
 </div>
 
 <style>
+  .provider-select {
+    align-self: stretch;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid rgba(160, 160, 160, 0.4);
+    background: Canvas;
+    color: CanvasText;
+    font: inherit;
+  }
+
   .main-content {
     flex: 1;
     display: flex;

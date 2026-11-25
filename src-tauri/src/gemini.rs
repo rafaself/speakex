@@ -4,8 +4,8 @@ mod transport;
 use crate::history_database::HistoryDatabase;
 use crate::secret_store::SecretStoreService;
 use crate::transcription::{
-    AudioInput, ProviderCapabilities, Transcript, TranscriptionOptions, TranscriptionOutcome,
-    TranscriptionProvider, TranscriptionProviderError,
+    AudioInput, ProviderCapabilities, ProviderId, Transcript, TranscriptionOptions,
+    TranscriptionOutcome, TranscriptionProvider, TranscriptionProviderError,
 };
 use cleanup::CleanupJournal;
 use serde::{Deserialize, Serialize};
@@ -35,13 +35,6 @@ pub struct GeminiProvider {
 }
 
 impl GeminiProvider {
-    pub fn new(secret_store_service: SecretStoreService) -> Self {
-        Self::with_dependencies(
-            Arc::new(secret_store_service),
-            Arc::new(ReqwestGeminiApiClient::default()),
-        )
-    }
-
     pub(crate) fn with_cleanup_recovery(
         secret_store: SecretStoreService,
         database: HistoryDatabase,
@@ -124,6 +117,10 @@ impl TranscriptionProvider for GeminiProvider {
         })?
     }
 
+    fn default_model(&self) -> &'static str {
+        DEFAULT_GEMINI_MODEL
+    }
+
     fn name(&self) -> &'static str {
         GEMINI_PROVIDER_NAME
     }
@@ -199,7 +196,7 @@ trait GeminiApiKeyProvider: Send + Sync {
 
 impl GeminiApiKeyProvider for SecretStoreService {
     fn read_gemini_api_key(&self) -> Result<String, TranscriptionProviderError> {
-        self.read_gemini_api_key()
+        self.read_provider_api_key(ProviderId::Gemini)
             .map_err(TranscriptionProviderError::new)
     }
 }
@@ -742,7 +739,10 @@ mod tests {
 
     #[test]
     fn transcription_service_delegates_to_provider() {
-        let service = TranscriptionService::new(Arc::new(FakeTranscriptionProvider));
+        let service = TranscriptionService::new([(
+            super::ProviderId::Gemini,
+            Arc::new(FakeTranscriptionProvider) as Arc<dyn TranscriptionProvider>,
+        )]);
         let input = AudioInput::new(PathBuf::from("note.m4a"), "audio/mp4", Some(900));
         let options = TranscriptionOptions {
             language: None,
@@ -750,18 +750,17 @@ mod tests {
             model: Some("delegated-custom".to_string()),
         };
 
-        let transcript = tauri::async_runtime::block_on(service.transcribe(input, options))
-            .expect("transcription service should delegate to the provider")
-            .transcript;
+        let transcript = tauri::async_runtime::block_on(service.transcribe(
+            service.target(super::ProviderId::Gemini).unwrap(),
+            input,
+            options,
+        ))
+        .expect("transcription service should delegate to the provider")
+        .transcript;
 
-        assert_eq!(service.provider_name(), "test-provider");
-        assert_eq!(
-            service.provider_capabilities(),
-            ProviderCapabilities::new(true, false, true)
-        );
         assert_eq!(transcript.text, "Delegated transcript for note.m4a");
-        assert_eq!(transcript.provider, "test-provider");
-        assert_eq!(transcript.model.as_deref(), Some("delegated-custom"));
+        assert_eq!(transcript.provider, "gemini");
+        assert_eq!(transcript.model.as_deref(), Some("test-default"));
         assert_eq!(transcript.language, None);
         assert_eq!(transcript.duration_ms, Some(900));
     }
@@ -791,6 +790,10 @@ mod tests {
                 },
                 remote_cleanup_error: None,
             })
+        }
+
+        fn default_model(&self) -> &'static str {
+            "test-default"
         }
 
         fn name(&self) -> &'static str {

@@ -1,5 +1,7 @@
 use crate::manual_flow::ManualTranscriptionState;
-use crate::recording_files::{check_pending_capacity, remove_recording, MAX_AUDIO_BYTES};
+use crate::recording_files::{
+    check_pending_capacity, remove_recording, write_wav_header, MAX_AUDIO_BYTES,
+};
 use crate::transcription::AudioInput;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -19,8 +21,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RECORDING_MIME_TYPE: &str = "audio/wav";
-const WAV_BITS_PER_SAMPLE: u16 = 16;
-const WAV_BYTES_PER_SAMPLE: u16 = WAV_BITS_PER_SAMPLE / 8;
 const MAX_RECORDING_DURATION: Duration = Duration::from_secs(15 * 60);
 const MAX_RECORDING_DURATION_MS: u64 = 15 * 60 * 1000;
 #[cfg(target_os = "linux")]
@@ -1555,40 +1555,6 @@ impl WavFileWriter {
                 message: error.to_string(),
             })
     }
-}
-
-fn write_wav_header(
-    file: &mut File,
-    sample_rate_hz: u32,
-    channels: u16,
-    data_bytes_written: u32,
-) -> io::Result<()> {
-    let byte_rate = sample_rate_hz
-        .checked_mul(u32::from(channels))
-        .and_then(|value| value.checked_mul(u32::from(WAV_BYTES_PER_SAMPLE)))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid WAV byte rate"))?;
-    let block_align = channels.checked_mul(WAV_BYTES_PER_SAMPLE).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "invalid WAV block alignment")
-    })?;
-    let chunk_size = 36u32
-        .checked_add(data_bytes_written)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid WAV chunk size"))?;
-
-    file.write_all(b"RIFF")?;
-    file.write_all(&chunk_size.to_le_bytes())?;
-    file.write_all(b"WAVE")?;
-    file.write_all(b"fmt ")?;
-    file.write_all(&16u32.to_le_bytes())?;
-    file.write_all(&1u16.to_le_bytes())?;
-    file.write_all(&channels.to_le_bytes())?;
-    file.write_all(&sample_rate_hz.to_le_bytes())?;
-    file.write_all(&byte_rate.to_le_bytes())?;
-    file.write_all(&block_align.to_le_bytes())?;
-    file.write_all(&WAV_BITS_PER_SAMPLE.to_le_bytes())?;
-    file.write_all(b"data")?;
-    file.write_all(&data_bytes_written.to_le_bytes())?;
-
-    Ok(())
 }
 
 #[cfg(test)]

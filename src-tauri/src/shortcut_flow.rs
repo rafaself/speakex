@@ -1,10 +1,15 @@
-use crate::app_settings::{load_selected_microphone_name, load_transcription_settings};
+use crate::app_settings::{
+    load_selected_microphone_name, load_transcription_settings, TranscriptionSettings,
+};
 use crate::history_database::HistoryDatabase;
 use crate::history_repository::HistoryRepository;
-use crate::manual_flow::{ManualTranscriptionFlow, ManualTranscriptionSettings};
+use crate::manual_flow::{
+    ManualTranscriptionFlow, ManualTranscriptionSettings, RecordingSubmission,
+};
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
-use crate::transcription::TranscriptionService;
+use crate::secret_store::SecretStoreService;
+use crate::transcription::{ProviderId, TranscriptionService};
 use crate::tray::{self, MAIN_WINDOW_LABEL};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -56,15 +61,23 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .stop()
         .map_err(|error| format!("failed to stop recording from shortcut: {error}"))?;
 
-    if !should_transcribe_and_paste_after_shortcut_stop(app)? {
+    let settings = load_transcription_settings(app)?;
+    let Some(provider) = settings.provider else {
+        return Ok(());
+    };
+    if !settings.paste_after_shortcut_recording || !is_main_window_inactive(app)? {
         return Ok(());
     }
-
     let completed = recorder_service.completed_recording(&stopped_recording.session_id)?;
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) =
-            transcribe_and_paste_shortcut_recording(app_handle.clone(), completed).await
+        if let Err(error) = transcribe_and_paste_shortcut_recording(
+            app_handle.clone(),
+            completed,
+            settings,
+            provider,
+        )
+        .await
         {
             notifications::notify_shortcut_transcription_failed(&app_handle);
             eprintln!("failed to finish shortcut transcription flow: {error}");
@@ -72,18 +85,6 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     });
 
     Ok(())
-}
-
-fn should_transcribe_and_paste_after_shortcut_stop<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<bool, String> {
-    let settings = load_transcription_settings(app)?;
-
-    if !settings.paste_after_shortcut_recording {
-        return Ok(false);
-    }
-
-    is_main_window_inactive(app)
 }
 
 fn is_main_window_inactive<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
@@ -109,14 +110,22 @@ fn is_main_window_inactive<R: Runtime>(app: &AppHandle<R>) -> Result<bool, Strin
 async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
     app: AppHandle<R>,
     completed: CompletedRecording,
+    settings: TranscriptionSettings,
+    provider: ProviderId,
 ) -> Result<(), String> {
+    let secret_store = app.state::<SecretStoreService>().inner().clone();
+    if !tauri::async_runtime::spawn_blocking(move || secret_store.has_provider_api_key(provider))
+        .await
+        .map_err(|_| "The secure storage check stopped unexpectedly.")??
+    {
+        return Ok(());
+    }
     let history_database = app
         .try_state::<HistoryDatabase>()
         .ok_or_else(|| "history database is unavailable for shortcut transcription".to_string())?;
     let transcription_service = app
         .try_state::<TranscriptionService>()
         .ok_or_else(|| "transcription service is unavailable".to_string())?;
-    let settings = load_transcription_settings(&app)?;
     let flow = ManualTranscriptionFlow::new(
         transcription_service.inner().clone(),
         HistoryRepository::new(history_database.inner().clone()),
@@ -126,11 +135,15 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
         .run_recording(
             completed,
             ManualTranscriptionSettings {
+                provider: settings.provider,
                 default_language: settings.default_language,
                 auto_copy: settings.auto_copy,
                 save_audio_files: settings.save_audio_files,
                 save_transcription_history: settings.save_transcription_history,
                 paste_after_transcription: true,
+            },
+            RecordingSubmission::Transcribe {
+                expected_provider: provider,
             },
         )
         .await?;

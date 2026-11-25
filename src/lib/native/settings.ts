@@ -5,6 +5,7 @@ import {
   toStoredAppSettings,
   type AppSettings,
   type AppSettingsStoreKey,
+  type TranscriptionProvider,
   type StoredAppSettings
 } from "$lib/settings/schema";
 
@@ -39,4 +40,8 @@ function storedSettingsNeedInitialization(
   return Object.entries(normalizedStoredSettings).some(
     ([key, value]) => storedSettings[key as AppSettingsStoreKey] !== value
   );
+}
+
+export async function listTranscriptionProviders(): Promise<TranscriptionProvider[]> {
+  return invoke<TranscriptionProvider[]>("list_transcription_providers");
 }

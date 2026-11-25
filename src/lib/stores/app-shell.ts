@@ -1,4 +1,4 @@
-import { derived, writable } from "svelte/store";
+import { writable } from "svelte/store";
 
 import { createDefaultAppSettings } from "$lib/settings/schema";
 
@@ -9,8 +9,6 @@ import type {
   RecordedAudioMetadata,
   RecordingInputOption,
   RecordingPhase,
-  ProviderId,
-  ProviderOption,
   SettingsDraft
 } from "$lib/types/app-shell";
 
@@ -46,7 +44,7 @@ export const navigationSections: NavigationSection[] = [
 export const recordingPlanSteps = [
   "Choose from the available microphones before you start recording.",
   "While recording is active, show elapsed time, remaining time, and the maximum duration clearly.",
-  "Use the check button to stop and send the recording to Gemini, or use X to discard it. If a transcription fails before cleanup, Retry stays available while the recorded audio file still exists."
+  "Use the check button to stop and send the recording to the selected provider, or use X to discard it. If a transcription fails before cleanup, Retry stays available while the recorded audio file still exists."
 ];
 
 const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
@@ -55,10 +53,10 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     phaseLabel: "Idle",
     headline: "Ready to capture a local recording.",
     detail:
-      "Start a recording, then use the check button to send the captured audio to Gemini. Results can copy to the clipboard, save to history, clean up audio by default, and send desktop notifications only while SpeakEx is hidden.",
+      "Start a recording, then use the check button to send the captured audio to your configured provider. Results can copy to the clipboard, save to history, clean up audio by default, and send desktop notifications only while SpeakEx is hidden.",
     transcriptTitle: "No recorded audio yet.",
     transcriptPreview:
-      "Start a recording to create a temporary audio file locally. While recording, use the check button to send it to Gemini or X to discard it. If a transcription fails before cleanup, Retry stays available while that audio file still exists.",
+      "Start a recording to create a temporary audio file locally. While recording, use the check button to send it to the configured provider or X to discard it. If a transcription fails before cleanup, Retry stays available while that audio file still exists.",
     inputLabel: "System default microphone",
     durationLabel: "—",
     recordingTiming: null,
@@ -69,7 +67,7 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     phaseLabel: "Recording",
     headline: "Recording is in progress.",
     detail:
-      "Audio capture is active. Use the check button to stop and send the current audio to Gemini, or X to discard it.",
+      "Audio capture is active. Use the check button to stop and send the current audio to the configured provider, or X to discard it.",
     transcriptTitle: "Live capture in progress…",
     transcriptPreview:
       "SpeakEx is recording to a temporary local audio file. Nothing is sent until you confirm the recording with the check button.",
@@ -83,10 +81,10 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     phaseLabel: "Transcribing",
     headline: "Transcription is running.",
     detail:
-      "SpeakEx is transcribing the current recorded audio with Gemini.",
+      "SpeakEx is transcribing the current recorded audio with the selected provider.",
     transcriptTitle: "Draft transcript incoming…",
     transcriptPreview:
-      "Gemini transcription stays separate from recording, and Retry only applies to the current recorded audio file while it is still available.",
+      "Transcription stays separate from recording, and Retry only applies to the current recorded audio file while it is still available.",
     inputLabel: "System default microphone",
     durationLabel: "—",
     recordingTiming: null,
@@ -97,9 +95,9 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     phaseLabel: "Completed",
     headline: "Recorded audio is ready.",
     detail:
-      "Recording finished successfully and the audio file is ready for manual Gemini transcription. No transcription ran automatically, and Retry only applies while this file still exists.",
+      "Recording finished successfully and the audio file is ready for manual transcription. No transcription ran automatically, and Retry only applies while this file still exists.",
     transcriptTitle: "Recorded audio metadata",
-    transcriptPreview: "Review the audio details below, then run the Gemini transcription flow.",
+    transcriptPreview: "Review the audio details below, then run transcription.",
     inputLabel: "System default microphone",
     durationLabel: "—",
     recordingTiming: null,
@@ -226,15 +224,6 @@ function createSettingsDraftStore() {
   };
 }
 
-export const providerOptions: ProviderOption[] = [
-  {
-    id: "gemini",
-    label: "Gemini",
-    blurb: "Remote transcription provider for the current MVP.",
-    note: "Save the API key in the OS keychain to enable manual Gemini transcription, optional clipboard copy, history saving, and automatic audio cleanup."
-  }
-];
-
 export const languageOptions = [
   { value: "auto", label: "Auto-detect" },
   { value: "en-US", label: "English (US)" },
@@ -245,12 +234,3 @@ export const activeSection = writable<AppSection>("recording");
 export const appStatus = createAppStatusStore();
 export const recordingInputOptions = writable<RecordingInputOption[]>([defaultRecordingInputOption]);
 export const settingsDraft = createSettingsDraftStore();
-
-export const providerSelection = {
-  subscribe(run: (value: ProviderId) => void) {
-    return derived(settingsDraft, ($settingsDraft) => $settingsDraft.provider).subscribe(run);
-  },
-  set(provider: ProviderId) {
-    settingsDraft.patch({ provider });
-  }
-};

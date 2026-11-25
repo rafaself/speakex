@@ -1,9 +1,13 @@
-export const providerIds = ["gemini"] as const;
+export type ProviderId = string;
 
-export type ProviderId = (typeof providerIds)[number];
+export interface TranscriptionProvider {
+  id: ProviderId;
+  label: string;
+  defaultModel: string;
+}
 
 export interface AppSettings {
-  provider: ProviderId;
+  provider: ProviderId | null;
   defaultLanguage: string;
   shortcut: string | null;
   pasteAfterShortcutRecording: boolean;
@@ -14,7 +18,7 @@ export interface AppSettings {
 }
 
 export interface StoredAppSettings {
-  default_provider: ProviderId;
+  transcription_provider: ProviderId | null;
   default_language: string;
   shortcut: string | null;
   paste_after_shortcut_recording: boolean;
@@ -27,7 +31,7 @@ export interface StoredAppSettings {
 export const appSettingsStorePath = "settings.json";
 
 export const appSettingsStoreKeys = {
-  provider: "default_provider",
+  provider: "transcription_provider",
   defaultLanguage: "default_language",
   shortcut: "shortcut",
   pasteAfterShortcutRecording: "paste_after_shortcut_recording",
@@ -42,7 +46,7 @@ export type AppSettingsStoreKey = (typeof appSettingsStoreKeys)[keyof typeof app
 export const appSettingsStoreKeyList = Object.values(appSettingsStoreKeys);
 
 export const defaultAppSettings: AppSettings = Object.freeze({
-  provider: "gemini",
+  provider: null,
   defaultLanguage: "auto",
   shortcut: null,
   pasteAfterShortcutRecording: false,
@@ -60,7 +64,7 @@ export function normalizeAppSettings(settings: Partial<AppSettings> | null | und
   const value = settings ?? {};
 
   return {
-    provider: normalizeProvider(value.provider),
+    provider: normalizeOptionalStringSetting(value.provider),
     defaultLanguage: normalizeStringSetting(value.defaultLanguage, defaultAppSettings.defaultLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
     pasteAfterShortcutRecording: normalizeBooleanSetting(
@@ -86,7 +90,7 @@ export function normalizeStoredAppSettings(
   const value = settings ?? {};
 
   return {
-    provider: normalizeProvider(value.default_provider),
+    provider: normalizeOptionalStringSetting(value.transcription_provider),
     defaultLanguage: normalizeStringSetting(value.default_language, defaultAppSettings.defaultLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
     pasteAfterShortcutRecording: normalizeBooleanSetting(
@@ -110,7 +114,7 @@ export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
   const normalized = normalizeAppSettings(settings);
 
   return {
-    default_provider: normalized.provider,
+    transcription_provider: normalized.provider,
     default_language: normalized.defaultLanguage,
     shortcut: normalized.shortcut,
     paste_after_shortcut_recording: normalized.pasteAfterShortcutRecording,
@@ -119,12 +123,6 @@ export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
     save_transcription_history: normalized.saveTranscriptionHistory,
     selected_microphone: normalized.selectedMicrophone
   };
-}
-
-function normalizeProvider(value: unknown): ProviderId {
-  return typeof value === "string" && providerIds.includes(value as ProviderId)
-    ? (value as ProviderId)
-    : defaultAppSettings.provider;
 }
 
 function normalizeStringSetting(value: unknown, fallback: string): string {

@@ -11,11 +11,14 @@ import {
   type RecordingStatus
 } from "$lib/native/recording";
 import {
-  hasCompletedRecordingAudio,
+  getCompletedTranscriptionStatus,
   runCompletedRecordingTranscription,
+  type CompletedTranscriptionStatus,
+  type RecordingSubmission,
   type RunCompletedRecordingTranscriptionResult,
   type Transcript
 } from "$lib/native/transcription";
+import type { TranscriptionProvider } from "$lib/settings/schema";
 import type { RecordedAudioMetadata, SettingsDraft } from "$lib/types/app-shell";
 
 import {
@@ -60,20 +63,15 @@ function summarizeTranscriptionFailure(detail: string): string {
     return "SpeakEx could not determine the transcription failure cause.";
   }
 
-  if (/^Gemini API key is not configured$/iu.test(normalized)) {
-    return "Gemini API key is not configured.";
-  }
-
   if (/^secure storage is unavailable$/iu.test(normalized)) {
-    return "Secure storage is unavailable, so SpeakEx could not read the Gemini API key.";
+    return "Secure storage is unavailable, so SpeakEx could not read the provider API key.";
   }
 
   if (/^failed to read audio input /iu.test(normalized)) {
     return "SpeakEx could not read the recorded audio file from disk.";
   }
 
-  const withoutRootPrefix = normalized.replace(/^Gemini transcription failed:\s*/iu, "");
-  const withoutBody = withoutRootPrefix.replace(/\s*\([^)]*\)$/u, "").trim();
+  const withoutBody = normalized.replace(/^Transcription failed:\s*/iu, "").replace(/\s*\([^)]*\)$/u, "").trim();
   const summarized = withoutBody.endsWith(".") ? withoutBody : `${withoutBody}.`;
 
   return summarized.length > 200 ? `${summarized.slice(0, 197).trimEnd()}...` : summarized;
@@ -123,6 +121,9 @@ interface RecordingControllerContext {
   getCanDiscardRecording: () => boolean;
   getCanConfirmRecordingAndTranscribe: () => boolean;
   getCanRunManualTranscription: () => boolean;
+  getManualSubmission: () => RecordingSubmission | null;
+  getReadyProvider: () => TranscriptionProvider | null;
+  setCompletedTranscriptionStatus: (value: CompletedTranscriptionStatus | null) => void;
   resolveSelectedDeviceName: () => string | null;
   resolveRecordingLimitMs: () => number;
   setLatestRecordingStatus: (status: RecordingStatus | null) => void;
@@ -147,6 +148,8 @@ export function createRecordingController(context: RecordingControllerContext) {
   let recordingStatusPoller: number | null = null;
   let recordingDevicesPoller: number | null = null;
   let isRefreshingRecordingStatus = false;
+  let lastCompletedSessionId: string | null = null;
+  let awaitingCompletedStatus: string | null = null;
 
   function reportRecordingError(scope: string, summary: string, detail: string) {
     void context.reportErrorLog({
@@ -213,6 +216,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       }
 
       void refreshRecordingDevices({ showLoading: false, suppressErrors: true });
+      void syncRecorderFromNative(true);
     }, recordingDevicesPollIntervalMs);
   }
 
@@ -303,6 +307,10 @@ export function createRecordingController(context: RecordingControllerContext) {
   }
 
   async function applyNativeRecordingStatus(status: RecordingStatus) {
+    if (context.getAppStatusPhase() === "transcribing") {
+      return;
+    }
+
     const isActivePhase =
       status.phase === "starting" ||
       status.phase === "recording" ||
@@ -330,9 +338,9 @@ export function createRecordingController(context: RecordingControllerContext) {
     const activeRecordingSession = context.getActiveRecordingSession();
 
     if (
-      activeRecordingSession !== null &&
       status.lastCompletedSessionId !== null &&
-      status.lastCompletedSessionId === activeRecordingSession.id &&
+      status.lastCompletedSessionId !== lastCompletedSessionId &&
+      (activeRecordingSession === null || status.lastCompletedSessionId === activeRecordingSession.id) &&
       context.getRecordingCommandState() === null
     ) {
       await finalizeCompletedRecording(status);
@@ -340,12 +348,29 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
 
     if (status.phase === "idle" && context.getRecordingCommandState() === null) {
+      const sessionId = awaitingCompletedStatus;
+      if (sessionId !== null && context.getRecordedAudio()?.sessionId === sessionId) {
+        await refreshCompletedStatus(sessionId);
+      }
       if (activeRecordingSession !== null) {
         context.setActiveRecordingSession(null);
         context.syncIdleStatus("Recording ended before an audio file was available.");
       } else if (context.getAppStatusPhase() === "idle") {
         context.syncIdleStatus();
       }
+    }
+  }
+
+  async function refreshCompletedStatus(sessionId: string) {
+    try {
+      const status = await getCompletedTranscriptionStatus(sessionId);
+      if (context.getRecordedAudio()?.sessionId === sessionId) {
+        context.setCompletedTranscriptionStatus(status);
+      }
+      awaitingCompletedStatus = null;
+    } catch {
+      // A shortcut transcription may still hold the session lock.
+      awaitingCompletedStatus = sessionId;
     }
   }
 
@@ -374,7 +399,8 @@ export function createRecordingController(context: RecordingControllerContext) {
     try {
       const stoppedRecording = await stopRecording();
       context.setActiveRecordingSession(null);
-      context.resetTranscriptionRun();
+      context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
+      lastCompletedSessionId = stoppedRecording.sessionId;
       const completedStatus = buildCompletedRecordingStatus({
         stoppedRecording,
         maxDurationMs: context.resolveRecordingLimitMs(),
@@ -383,6 +409,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       });
       context.setLatestCompletedRecordingMetadata(completedStatus.recordedAudio);
       context.setAppStatus(completedStatus);
+      await refreshCompletedStatus(stoppedRecording.sessionId);
     } catch (error) {
       const detail =
         error instanceof Error ? error.message : "Unable to finalize the completed recording.";
@@ -431,6 +458,7 @@ export function createRecordingController(context: RecordingControllerContext) {
 
     context.setRecordingCommandState("starting");
     context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
+    awaitingCompletedStatus = null;
 
     try {
       const session = await startRecording(context.resolveSelectedDeviceName());
@@ -515,20 +543,22 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
   }
 
-  async function runTranscriptionForRecordedAudio(recordedAudio: RecordedAudioMetadata) {
+  async function runTranscriptionForRecordedAudio(
+    recordedAudio: RecordedAudioMetadata,
+    submission: RecordingSubmission
+  ) {
     const manualOutcomeSettings = context.getManualOutcomeSettingsSnapshot();
 
     context.setActiveTranscriptionCommand("manual");
-    context.resetTranscriptionRun();
-
     context.setAppStatus(
       getAppStatusForPhase("transcribing", {
         headline: "Transcription is running.",
         inputLabel: recordedAudio.inputDeviceName,
-        detail:
-          "SpeakEx is transcribing the current recorded audio with Gemini. Clipboard, history, default audio cleanup, retryable failure state, and hidden-window notifications follow your saved settings.",
-        transcriptTitle: "Transcript incoming…",
-        transcriptPreview: `${context.formatFileName(recordedAudio.path)} is being transcribed with Gemini.`,
+        detail: submission.kind === "retryLocal"
+          ? "SpeakEx is finishing local save and cleanup."
+          : "SpeakEx is transcribing the recording.",
+        transcriptTitle: "Transcription in progress",
+        transcriptPreview: context.formatFileName(recordedAudio.path),
         durationLabel: context.formatDuration(recordedAudio.durationMs),
         recordingTiming: buildRecordingTimingFromRecordedAudio(recordedAudio),
         recordedAudio
@@ -536,7 +566,12 @@ export function createRecordingController(context: RecordingControllerContext) {
     );
 
     try {
-      if (!(await hasCompletedRecordingAudio(recordedAudio.sessionId))) {
+      const status = await getCompletedTranscriptionStatus(recordedAudio.sessionId);
+      context.setCompletedTranscriptionStatus(status);
+      if (
+        status === null ||
+        (submission.kind === "retryLocal" ? !status.canRetryLocalSteps : !status.hasAudio && !status.hasResult)
+      ) {
         const detail = `The completed recording is no longer available at ${recordedAudio.path}.`;
         context.setLatestCompletedRecordingMetadata(recordedAudio);
         context.setAppStatus(
@@ -551,8 +586,16 @@ export function createRecordingController(context: RecordingControllerContext) {
         return;
       }
 
-      const result = await runCompletedRecordingTranscription(recordedAudio.sessionId);
+      const result = await runCompletedRecordingTranscription(recordedAudio.sessionId, submission);
       const retainedRecordedAudio = buildRetainedRecordedAudio(recordedAudio, result);
+      context.setCompletedTranscriptionStatus({
+        attemptedProvider: submission.kind === "retryLocal"
+          ? status.attemptedProvider
+          : submission.kind === "switchProvider" ? submission.provider : submission.expectedProvider,
+        hasResult: true,
+        hasAudio: retainedRecordedAudio !== null,
+        canRetryLocalSteps: Boolean(result.historyError || result.audioDeleteError)
+      });
 
       context.setLatestTranscript(result.transcript);
       context.setLatestManualTranscriptionResult(result);
@@ -577,11 +620,14 @@ export function createRecordingController(context: RecordingControllerContext) {
         "Unable to finish the transcription flow."
       );
       const manualFailureSummary = summarizeTranscriptionFailure(manualFailureDetail);
-      const retryableRecordedAudio = (await hasCompletedRecordingAudio(recordedAudio.sessionId).catch(() => false))
+      const status = await getCompletedTranscriptionStatus(recordedAudio.sessionId).catch(() => undefined);
+      if (status !== undefined) {
+        context.setCompletedTranscriptionStatus(status);
+      }
+      const retryableRecordedAudio = status === undefined || status?.hasAudio || status?.canRetryLocalSteps
         ? recordedAudio
         : null;
 
-      context.setLatestTranscript(null);
       context.setLatestCompletedRecordingMetadata(recordedAudio);
       context.setAppStatus(
         getAppStatusForPhase("error", {
@@ -589,8 +635,8 @@ export function createRecordingController(context: RecordingControllerContext) {
           detail: manualFailureDetail,
           transcriptPreview:
             retryableRecordedAudio === null
-              ? `Transcription did not finish: ${manualFailureSummary} The recorded audio file is no longer available for recovery, so Retry transcription stays hidden until you record again. ${context.hiddenManualNotificationFailedMessage}`
-              : `Transcription did not finish: ${manualFailureSummary} The recorded audio file remains local, so you can use Retry transcription to try the same recording again. ${context.hiddenManualNotificationFailedMessage}`,
+              ? `Transcription did not finish. ${manualFailureSummary} The recorded audio file is unavailable. ${context.hiddenManualNotificationFailedMessage}`
+              : `Transcription did not finish. ${manualFailureSummary} You can retry from SpeakEx. ${context.hiddenManualNotificationFailedMessage}`,
           durationLabel: context.formatDuration(recordedAudio.durationMs),
           recordingTiming: buildRecordingTimingFromRecordedAudio(recordedAudio),
           recordedAudio: retryableRecordedAudio
@@ -607,6 +653,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       return;
     }
 
+    const provider = context.getReadyProvider();
     context.setRecordingCommandState("stopping");
     stopRecordingStatusPolling();
 
@@ -619,20 +666,24 @@ export function createRecordingController(context: RecordingControllerContext) {
         formatFileName: context.formatFileName
       });
       const recordedAudio = completedStatus.recordedAudio;
+      lastCompletedSessionId = stoppedRecording.sessionId;
 
       context.setActiveRecordingSession(null);
       context.setLatestCompletedRecordingMetadata(recordedAudio);
       context.setAppStatus(completedStatus);
       context.setRecordingCommandState(null);
 
-      if (recordedAudio !== null) {
-        await runTranscriptionForRecordedAudio(recordedAudio);
+      if (recordedAudio !== null && provider !== null) {
+        await runTranscriptionForRecordedAudio(recordedAudio, {
+          kind: "transcribe",
+          expectedProvider: provider.id
+        });
       }
     } catch (error) {
       const detail =
         error instanceof Error
           ? error.message
-          : "Unable to finish the recorder before transcription.";
+          : "Unable to stop the recorder.";
       const summary = summarizeRecordingFailure(detail);
 
       context.setActiveRecordingSession(null);
@@ -653,12 +704,13 @@ export function createRecordingController(context: RecordingControllerContext) {
 
   async function startManualTranscription() {
     const transcribableRecordedAudio = context.getTranscribableRecordedAudio();
+    const submission = context.getManualSubmission();
 
-    if (!context.getCanRunManualTranscription() || transcribableRecordedAudio === null) {
+    if (!context.getCanRunManualTranscription() || transcribableRecordedAudio === null || submission === null) {
       return;
     }
 
-    await runTranscriptionForRecordedAudio(transcribableRecordedAudio);
+    await runTranscriptionForRecordedAudio(transcribableRecordedAudio, submission);
   }
 
   return {

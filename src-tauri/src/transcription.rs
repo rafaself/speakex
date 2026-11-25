@@ -1,7 +1,42 @@
 use serde::{Deserialize, Serialize};
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 
-pub use crate::gemini::{GeminiProvider, DEFAULT_GEMINI_MODEL, GEMINI_PROVIDER_NAME};
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderId {
+    Gemini,
+    OpenAi,
+}
+
+impl ProviderId {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::OpenAi => "openai",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Gemini => "Gemini",
+            Self::OpenAi => "OpenAI",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderDescriptor {
+    id: ProviderId,
+    label: &'static str,
+    default_model: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TranscriptionTarget {
+    pub(crate) provider: ProviderId,
+    model: &'static str,
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -110,32 +145,68 @@ pub trait TranscriptionProvider: Send + Sync {
     ) -> Result<TranscriptionOutcome, TranscriptionProviderError>;
 
     fn name(&self) -> &'static str;
+    fn default_model(&self) -> &'static str;
     fn capabilities(&self) -> ProviderCapabilities;
 }
 
 #[derive(Clone)]
 pub struct TranscriptionService {
-    provider: Arc<dyn TranscriptionProvider>,
+    providers: Arc<BTreeMap<ProviderId, Arc<dyn TranscriptionProvider>>>,
 }
 
 impl TranscriptionService {
-    pub fn new(provider: Arc<dyn TranscriptionProvider>) -> Self {
-        Self { provider }
+    pub fn new(
+        providers: impl IntoIterator<Item = (ProviderId, Arc<dyn TranscriptionProvider>)>,
+    ) -> Self {
+        Self {
+            providers: Arc::new(providers.into_iter().collect()),
+        }
     }
 
-    pub async fn transcribe(
+    pub(crate) fn descriptors(&self) -> Vec<ProviderDescriptor> {
+        self.providers
+            .iter()
+            .map(|(&id, provider)| ProviderDescriptor {
+                id,
+                label: id.label(),
+                default_model: provider.default_model(),
+            })
+            .collect()
+    }
+
+    pub(crate) fn target(
         &self,
+        id: ProviderId,
+    ) -> Result<TranscriptionTarget, TranscriptionProviderError> {
+        let provider = self.provider(id)?;
+        Ok(TranscriptionTarget {
+            provider: id,
+            model: provider.default_model(),
+        })
+    }
+
+    pub(crate) async fn transcribe(
+        &self,
+        target: TranscriptionTarget,
         input: AudioInput,
-        options: TranscriptionOptions,
+        mut options: TranscriptionOptions,
     ) -> Result<TranscriptionOutcome, TranscriptionProviderError> {
-        self.provider.transcribe(input, options).await
+        options.model = Some(target.model.into());
+        let mut outcome = self
+            .provider(target.provider)?
+            .transcribe(input, options)
+            .await?;
+        outcome.transcript.provider = target.provider.as_str().into();
+        outcome.transcript.model = Some(target.model.into());
+        Ok(outcome)
     }
 
-    pub fn provider_name(&self) -> &'static str {
-        self.provider.name()
-    }
-
-    pub fn provider_capabilities(&self) -> ProviderCapabilities {
-        self.provider.capabilities()
+    fn provider(
+        &self,
+        id: ProviderId,
+    ) -> Result<&Arc<dyn TranscriptionProvider>, TranscriptionProviderError> {
+        self.providers
+            .get(&id)
+            .ok_or_else(|| format!("{} is unavailable.", id.label()).into())
     }
 }

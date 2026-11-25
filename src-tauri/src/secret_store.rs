@@ -1,8 +1,11 @@
+use crate::transcription::ProviderId;
 use keyring::{Entry, Error as KeyringError};
 use std::sync::Arc;
 
 const SECRET_SERVICE_NAME: &str = "com.rafaself.speakex";
-const GEMINI_API_KEY_ACCOUNT: &str = "gemini-api-key";
+fn provider_key_account(provider: ProviderId) -> String {
+    format!("transcription-{}-api-key", provider.as_str())
+}
 
 #[derive(Clone)]
 pub struct SecretStoreService {
@@ -24,23 +27,26 @@ impl SecretStoreService {
         Self { backend }
     }
 
-    pub fn save_gemini_api_key(&self, api_key: &str) -> Result<(), String> {
+    pub fn save_provider_api_key(&self, provider: ProviderId, api_key: &str) -> Result<(), String> {
         let normalized_api_key = api_key.trim();
         if normalized_api_key.is_empty() {
-            return Err("Gemini API key cannot be empty".to_string());
+            return Err(format!("{} API key cannot be empty", provider.label()));
         }
 
         if normalized_api_key.len() > 512
             || !normalized_api_key.is_ascii()
             || normalized_api_key.chars().any(char::is_control)
         {
-            return Err("Gemini API key has an invalid format".into());
+            return Err(format!(
+                "{} API key has an invalid format",
+                provider.label()
+            ));
         }
 
         self.backend
             .set_password(
                 SECRET_SERVICE_NAME,
-                GEMINI_API_KEY_ACCOUNT,
+                &provider_key_account(provider),
                 normalized_api_key,
             )
             .map_err(|error| match error {
@@ -48,44 +54,48 @@ impl SecretStoreService {
                     "secure storage is unavailable".to_string()
                 }
                 SecretStorageBackendError::InvalidInput => {
-                    "secure storage rejected the Gemini API key".to_string()
+                    format!("secure storage rejected the {} API key", provider.label())
                 }
                 SecretStorageBackendError::Unexpected | SecretStorageBackendError::NotFound => {
-                    "secure storage failed while saving the Gemini API key".to_string()
+                    format!(
+                        "secure storage failed while saving the {} API key",
+                        provider.label()
+                    )
                 }
             })
     }
 
-    pub(crate) fn read_gemini_api_key(&self) -> Result<String, String> {
+    pub(crate) fn read_provider_api_key(&self, provider: ProviderId) -> Result<String, String> {
         match self
             .backend
-            .get_password(SECRET_SERVICE_NAME, GEMINI_API_KEY_ACCOUNT)
+            .get_password(SECRET_SERVICE_NAME, &provider_key_account(provider))
         {
             Ok(api_key) => {
                 let normalized_api_key = api_key.trim();
                 if normalized_api_key.is_empty() {
-                    Err("Gemini API key is not configured".to_string())
+                    Err(format!("{} API key is not configured", provider.label()))
                 } else {
                     Ok(normalized_api_key.to_string())
                 }
             }
             Err(SecretStorageBackendError::NotFound) => {
-                Err("Gemini API key is not configured".to_string())
+                Err(format!("{} API key is not configured", provider.label()))
             }
             Err(SecretStorageBackendError::NoStorageAccess) => {
                 Err("secure storage is unavailable".to_string())
             }
             Err(SecretStorageBackendError::InvalidInput)
-            | Err(SecretStorageBackendError::Unexpected) => {
-                Err("secure storage failed while reading the Gemini API key".to_string())
-            }
+            | Err(SecretStorageBackendError::Unexpected) => Err(format!(
+                "secure storage failed while reading the {} API key",
+                provider.label()
+            )),
         }
     }
 
-    pub fn has_gemini_api_key(&self) -> Result<bool, String> {
+    pub fn has_provider_api_key(&self, provider: ProviderId) -> Result<bool, String> {
         match self
             .backend
-            .get_password(SECRET_SERVICE_NAME, GEMINI_API_KEY_ACCOUNT)
+            .get_password(SECRET_SERVICE_NAME, &provider_key_account(provider))
         {
             Ok(api_key) => Ok(!api_key.trim().is_empty()),
             Err(SecretStorageBackendError::NotFound) => Ok(false),
@@ -93,16 +103,17 @@ impl SecretStoreService {
                 Err("secure storage is unavailable".to_string())
             }
             Err(SecretStorageBackendError::InvalidInput)
-            | Err(SecretStorageBackendError::Unexpected) => {
-                Err("secure storage failed while checking the Gemini API key".to_string())
-            }
+            | Err(SecretStorageBackendError::Unexpected) => Err(format!(
+                "secure storage failed while checking the {} API key",
+                provider.label()
+            )),
         }
     }
 
-    pub fn clear_gemini_api_key(&self) -> Result<bool, String> {
+    pub fn clear_provider_api_key(&self, provider: ProviderId) -> Result<bool, String> {
         match self
             .backend
-            .delete_password(SECRET_SERVICE_NAME, GEMINI_API_KEY_ACCOUNT)
+            .delete_password(SECRET_SERVICE_NAME, &provider_key_account(provider))
         {
             Ok(()) => Ok(true),
             Err(SecretStorageBackendError::NotFound) => Ok(false),
@@ -110,9 +121,10 @@ impl SecretStoreService {
                 Err("secure storage is unavailable".to_string())
             }
             Err(SecretStorageBackendError::InvalidInput)
-            | Err(SecretStorageBackendError::Unexpected) => {
-                Err("secure storage failed while clearing the Gemini API key".to_string())
-            }
+            | Err(SecretStorageBackendError::Unexpected) => Err(format!(
+                "secure storage failed while clearing the {} API key",
+                provider.label()
+            )),
         }
     }
 }
@@ -205,6 +217,8 @@ enum SecretStorageBackendError {
 #[cfg(test)]
 mod tests {
     use super::{SecretStorageBackend, SecretStorageBackendError, SecretStoreService};
+    use crate::transcription::ProviderId;
+    use std::collections::BTreeMap;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
@@ -212,7 +226,7 @@ mod tests {
 
     #[derive(Default)]
     struct FakeSecretStorageBackend {
-        password: Mutex<Option<String>>,
+        password: Mutex<BTreeMap<String, String>>,
         set_error: Mutex<Option<SecretStorageBackendError>>,
         get_error: Mutex<Option<SecretStorageBackendError>>,
         delete_error: Mutex<Option<SecretStorageBackendError>>,
@@ -223,7 +237,7 @@ mod tests {
         fn set_password(
             &self,
             _service: &str,
-            _account: &str,
+            account: &str,
             password: &str,
         ) -> Result<(), SecretStorageBackendError> {
             self.set_calls.fetch_add(1, Ordering::Relaxed);
@@ -236,15 +250,17 @@ mod tests {
                 return Err(error);
             }
 
-            *self.password.lock().expect("password lock should succeed") =
-                Some(password.to_string());
+            self.password
+                .lock()
+                .expect("password lock should succeed")
+                .insert(account.to_string(), password.to_string());
             Ok(())
         }
 
         fn get_password(
             &self,
             _service: &str,
-            _account: &str,
+            account: &str,
         ) -> Result<String, SecretStorageBackendError> {
             if let Some(error) = self
                 .get_error
@@ -258,14 +274,15 @@ mod tests {
             self.password
                 .lock()
                 .expect("password lock should succeed")
-                .clone()
+                .get(account)
+                .cloned()
                 .ok_or(SecretStorageBackendError::NotFound)
         }
 
         fn delete_password(
             &self,
             _service: &str,
-            _account: &str,
+            account: &str,
         ) -> Result<(), SecretStorageBackendError> {
             if let Some(error) = self
                 .delete_error
@@ -277,7 +294,7 @@ mod tests {
             }
 
             let mut password = self.password.lock().expect("password lock should succeed");
-            if password.take().is_some() {
+            if password.remove(account).is_some() {
                 Ok(())
             } else {
                 Err(SecretStorageBackendError::NotFound)
@@ -296,7 +313,7 @@ mod tests {
         let (service, backend) = secret_store_service_for_tests();
 
         service
-            .save_gemini_api_key("  gemini-secret-token  ")
+            .save_provider_api_key(ProviderId::Gemini, "  gemini-secret-token  ")
             .expect("saving Gemini API key should succeed");
 
         assert_eq!(
@@ -304,18 +321,41 @@ mod tests {
                 .password
                 .lock()
                 .expect("password lock should succeed")
-                .as_deref(),
+                .get(&super::provider_key_account(ProviderId::Gemini))
+                .map(String::as_str),
             Some("gemini-secret-token")
         );
         assert!(service
-            .has_gemini_api_key()
+            .has_provider_api_key(ProviderId::Gemini)
             .expect("checking Gemini API key presence should succeed"));
         assert!(service
-            .clear_gemini_api_key()
+            .clear_provider_api_key(ProviderId::Gemini)
             .expect("clearing Gemini API key should succeed"));
         assert!(!service
-            .has_gemini_api_key()
+            .has_provider_api_key(ProviderId::Gemini)
             .expect("checking empty Gemini API key presence should succeed"));
+    }
+
+    #[test]
+    fn provider_credentials_are_isolated() {
+        let (service, _) = secret_store_service_for_tests();
+        service
+            .save_provider_api_key(ProviderId::Gemini, "gemini-test")
+            .unwrap();
+        service
+            .save_provider_api_key(ProviderId::OpenAi, "openai-test")
+            .unwrap();
+        assert_eq!(
+            service.read_provider_api_key(ProviderId::Gemini).unwrap(),
+            "gemini-test"
+        );
+        assert_eq!(
+            service.read_provider_api_key(ProviderId::OpenAi).unwrap(),
+            "openai-test"
+        );
+        assert!(service.clear_provider_api_key(ProviderId::Gemini).unwrap());
+        assert!(!service.has_provider_api_key(ProviderId::Gemini).unwrap());
+        assert!(service.has_provider_api_key(ProviderId::OpenAi).unwrap());
     }
 
     #[test]
@@ -323,7 +363,7 @@ mod tests {
         let (service, backend) = secret_store_service_for_tests();
 
         let error = service
-            .save_gemini_api_key("   ")
+            .save_provider_api_key(ProviderId::Gemini, "   ")
             .expect_err("empty Gemini API key should be rejected");
 
         assert_eq!(error, "Gemini API key cannot be empty");
@@ -335,7 +375,7 @@ mod tests {
         let (service, _backend) = secret_store_service_for_tests();
 
         assert!(!service
-            .clear_gemini_api_key()
+            .clear_provider_api_key(ProviderId::Gemini)
             .expect("clearing a missing Gemini API key should succeed"));
     }
 
@@ -344,12 +384,12 @@ mod tests {
         let (service, _backend) = secret_store_service_for_tests();
 
         service
-            .save_gemini_api_key("  gemini-secret-token  ")
+            .save_provider_api_key(ProviderId::Gemini, "  gemini-secret-token  ")
             .expect("saving Gemini API key should succeed");
 
         assert_eq!(
             service
-                .read_gemini_api_key()
+                .read_provider_api_key(ProviderId::Gemini)
                 .expect("reading Gemini API key should succeed"),
             "gemini-secret-token"
         );
@@ -360,7 +400,7 @@ mod tests {
         let (service, _backend) = secret_store_service_for_tests();
 
         let error = service
-            .read_gemini_api_key()
+            .read_provider_api_key(ProviderId::Gemini)
             .expect_err("missing Gemini API key should be reported");
 
         assert_eq!(error, "Gemini API key is not configured");
@@ -376,7 +416,7 @@ mod tests {
             Some(SecretStorageBackendError::NoStorageAccess);
 
         let error = service
-            .has_gemini_api_key()
+            .has_provider_api_key(ProviderId::Gemini)
             .expect_err("storage access failures should be returned");
 
         assert_eq!(error, "secure storage is unavailable");

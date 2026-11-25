@@ -20,7 +20,9 @@
   export let hasTranscribableRecordedAudio = false;
   export let canRunManualTranscription = false;
   export let manualTranscriptionActionLabel = "Run transcription";
-  export let geminiApiKeyPresence = false;
+  export let providerMessage = "";
+  export let providerError = "";
+  export let stopRecordingLabel = "Stop recording";
   export let recordingShortcut: string | null = null;
   export let onBeginRecording: () => void;
   export let onDiscardRecording: () => void;
@@ -120,8 +122,8 @@
                 </button>
                 <button
                   class="icon-btn confirm-btn"
-                  title="Confirm recording and transcribe"
-                  aria-label="Confirm recording and transcribe"
+                  title={stopRecordingLabel}
+                  aria-label={stopRecordingLabel}
                   type="button"
                   on:click={onConfirmRecordingAndTranscribe}
                   disabled={!canConfirmRecordingAndTranscribe}
@@ -263,9 +265,11 @@
       </div>
     {/if}
 
-    {#if !geminiApiKeyPresence}
+    {#if providerError}
+      <p class="warning-note">{providerError}</p>
+    {:else if providerMessage}
       <p class="warning-note">
-        Gemini API key is missing. Please set it in
+        {providerMessage}
         <button class="link-button" type="button" on:click={onOpenSettings}>Settings</button>.
       </p>
     {/if}

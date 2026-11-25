@@ -27,7 +27,7 @@ const recordingMocks = vi.hoisted(() => ({
   stopRecording: vi.fn()
 }));
 const transcriptionMocks = vi.hoisted(() => ({
-  hasCompletedRecordingAudio: vi.fn(),
+  getCompletedTranscriptionStatus: vi.fn(),
   runCompletedRecordingTranscription: vi.fn()
 }));
 const shortcutMocks = vi.hoisted(() => ({
@@ -36,12 +36,13 @@ const shortcutMocks = vi.hoisted(() => ({
 }));
 const settingsMocks = vi.hoisted(() => ({
   loadAppSettings: vi.fn(),
+  listTranscriptionProviders: vi.fn(),
   saveAppSettings: vi.fn()
 }));
 const secretStoreMocks = vi.hoisted(() => ({
-  clearGeminiApiKey: vi.fn(),
-  hasGeminiApiKey: vi.fn(),
-  saveGeminiApiKey: vi.fn()
+  clearProviderApiKey: vi.fn(),
+  hasProviderApiKey: vi.fn(),
+  saveProviderApiKey: vi.fn()
 }));
 
 vi.mock("$lib/native/history", () => ({
@@ -60,7 +61,7 @@ vi.mock("$lib/native/recording", () => ({
 }));
 
 vi.mock("$lib/native/transcription", () => ({
-  hasCompletedRecordingAudio: transcriptionMocks.hasCompletedRecordingAudio,
+  getCompletedTranscriptionStatus: transcriptionMocks.getCompletedTranscriptionStatus,
   runCompletedRecordingTranscription: transcriptionMocks.runCompletedRecordingTranscription
 }));
 
@@ -71,13 +72,14 @@ vi.mock("$lib/native/shortcut", () => ({
 
 vi.mock("$lib/native/settings", () => ({
   loadAppSettings: settingsMocks.loadAppSettings,
+  listTranscriptionProviders: settingsMocks.listTranscriptionProviders,
   saveAppSettings: settingsMocks.saveAppSettings
 }));
 
 vi.mock("$lib/native/secret-store", () => ({
-  clearGeminiApiKey: secretStoreMocks.clearGeminiApiKey,
-  hasGeminiApiKey: secretStoreMocks.hasGeminiApiKey,
-  saveGeminiApiKey: secretStoreMocks.saveGeminiApiKey
+  clearProviderApiKey: secretStoreMocks.clearProviderApiKey,
+  hasProviderApiKey: secretStoreMocks.hasProviderApiKey,
+  saveProviderApiKey: secretStoreMocks.saveProviderApiKey
 }));
 
 function resetAppStores() {
@@ -140,10 +142,14 @@ describe("+page integration", () => {
     resetAppStores();
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
+    settingsMocks.listTranscriptionProviders.mockResolvedValue([
+      { id: "gemini", label: "Gemini", defaultModel: "gemini-3.5-flash-lite" },
+      { id: "openai", label: "OpenAI", defaultModel: "gpt-transcribe" }
+    ]);
     settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
-    secretStoreMocks.clearGeminiApiKey.mockResolvedValue(true);
-    secretStoreMocks.hasGeminiApiKey.mockResolvedValue(false);
-    secretStoreMocks.saveGeminiApiKey.mockResolvedValue(undefined);
+    secretStoreMocks.clearProviderApiKey.mockResolvedValue(true);
+    secretStoreMocks.hasProviderApiKey.mockResolvedValue(false);
+    secretStoreMocks.saveProviderApiKey.mockResolvedValue(undefined);
     shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
       state: "unconfigured",
       source: "none",
@@ -201,7 +207,9 @@ describe("+page integration", () => {
     );
     historyMocks.clearHistory.mockResolvedValue({ deletedCount: 2 });
     historyMocks.deleteTranscription.mockResolvedValue({ deleted: true });
-    transcriptionMocks.hasCompletedRecordingAudio.mockResolvedValue(true);
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
+      attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
+    });
     transcriptionMocks.runCompletedRecordingTranscription.mockResolvedValue({
       transcript: {
         text: "Transcript ready",
@@ -233,7 +241,7 @@ describe("+page integration", () => {
     expect(screen.queryByText("Status:")).toBeNull();
     expect(screen.queryByText("No recorded audio yet.")).toBeNull();
     expect(screen.queryByDisplayValue("pong from Rust")).toBeNull();
-    expect(screen.getByText(/Gemini API key is missing/i)).toBeTruthy();
+    expect(await screen.findByText(/Choose a transcription provider in/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start your transcription..." })).toBeDisabled();
 
@@ -303,9 +311,67 @@ describe("+page integration", () => {
     await waitFor(() => expect(recordingMocks.startRecording).toHaveBeenCalledTimes(1));
   });
 
+  it("stops a recording locally when no provider is selected", async () => {
+    const user = userEvent.setup();
+    render(Page);
+
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await user.click(await screen.findByRole("button", { name: "Stop recording" }));
+
+    expect(await screen.findByText("Recorded audio")).toBeTruthy();
+    expect(transcriptionMocks.runCompletedRecordingTranscription).not.toHaveBeenCalled();
+    expect(secretStoreMocks.hasProviderApiKey).not.toHaveBeenCalled();
+  });
+
+  it("shows a recording completed through a native shortcut without uploading it", async () => {
+    recordingMocks.getRecordingStatus.mockResolvedValue({
+      phase: "idle",
+      activeSessionId: null,
+      inputDeviceName: null,
+      elapsedMs: null,
+      remainingMs: null,
+      maxDurationMs: 900_000,
+      limitReached: false,
+      lastCompletedSessionId: "shortcut-session"
+    });
+    recordingMocks.stopRecording.mockResolvedValue(createStoppedRecording("shortcut-session"));
+    render(Page);
+
+    expect(await screen.findByText("Recorded audio")).toBeTruthy();
+    expect(transcriptionMocks.getCompletedTranscriptionStatus).toHaveBeenCalledWith("shortcut-session");
+    expect(transcriptionMocks.runCompletedRecordingTranscription).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit upload action after switching providers on an existing transcription", async () => {
+    const user = userEvent.setup();
+    settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
+    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
+    render(Page);
+
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await user.click(await screen.findByRole("button", { name: "Stop and transcribe with Gemini" }));
+    expect(await screen.findByText("Transcript ready")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.selectOptions(screen.getByLabelText("Provider"), "openai");
+    expect(await screen.findByLabelText("OpenAI API key saved")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Recording" }));
+
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledTimes(1);
+    await user.click(await screen.findByRole("button", { name: "Transcribe with OpenAI instead" }));
+    await waitFor(() => expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenNthCalledWith(
+      2, "session-1", { kind: "switchProvider", provider: "openai" }
+    ));
+  });
+
   it("shows remote cleanup warnings and offers a local retry alongside the transcript", async () => {
     const user = userEvent.setup();
-    secretStoreMocks.hasGeminiApiKey.mockResolvedValue(true);
+    settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
+    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
     transcriptionMocks.runCompletedRecordingTranscription.mockResolvedValueOnce({
       transcript: { text: "Recovered text", provider: "gemini", model: null, language: null, durationMs: 42_000 },
       remoteCleanupError: "Gemini file deletion could not be confirmed.",
@@ -323,20 +389,24 @@ describe("+page integration", () => {
 
     render(Page);
     await user.click(await screen.findByRole("button", { name: "Start recording" }));
-    await user.click(await screen.findByRole("button", { name: "Confirm recording and transcribe" }));
+    await user.click(await screen.findByRole("button", { name: "Stop and transcribe with Gemini" }));
 
     expect(await screen.findByText("Recovered text")).toBeTruthy();
     expect(screen.getByRole("status")).toHaveTextContent("Gemini file deletion could not be confirmed.");
     const retry = screen.getByRole("button", { name: "Retry local save" });
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValueOnce({
+      attemptedProvider: "gemini", hasAudio: true, hasResult: true, canRetryLocalSteps: true
+    });
     await user.click(retry);
 
     expect(await screen.findByText("Transcript ready")).toBeTruthy();
-    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenNthCalledWith(2, "session-1");
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenNthCalledWith(2, "session-1", { kind: "retryLocal" });
   });
 
   it("shows the detected language inside the auto-detect option label", async () => {
     const user = userEvent.setup();
-    secretStoreMocks.hasGeminiApiKey.mockResolvedValue(true);
+    settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
+    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
 
     render(Page);
 
@@ -347,7 +417,7 @@ describe("+page integration", () => {
       expect(recordingMocks.startRecording).toHaveBeenCalledWith(null);
     });
 
-    await user.click(screen.getByRole("button", { name: "Confirm recording and transcribe" }));
+    await user.click(screen.getByRole("button", { name: "Stop and transcribe with Gemini" }));
 
     await waitFor(() => {
       expect(recordingMocks.stopRecording).toHaveBeenCalledTimes(1);
@@ -364,11 +434,12 @@ describe("+page integration", () => {
     const user = userEvent.setup();
     const persistedSettings = {
       ...createDefaultAppSettings(),
+      provider: "gemini",
       shortcut: "CommandOrControl+Alt+A"
     };
 
     settingsMocks.loadAppSettings.mockResolvedValue(persistedSettings);
-    secretStoreMocks.hasGeminiApiKey.mockResolvedValue(true);
+    secretStoreMocks.hasProviderApiKey.mockResolvedValue(true);
     shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
       state: "active",
       source: "saved",
@@ -401,7 +472,7 @@ describe("+page integration", () => {
     await user.click(screen.getByRole("button", { name: "Replace saved key" }));
 
     await waitFor(() => {
-      expect(secretStoreMocks.saveGeminiApiKey).toHaveBeenCalledWith("api-key-123");
+      expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("gemini", "api-key-123");
     });
 
     const shortcutCapture = screen.getByRole("button", { name: "Recording shortcut" });
@@ -464,7 +535,7 @@ describe("+page integration", () => {
     await user.click(screen.getByRole("button", { name: "Remove saved key" }));
 
     await waitFor(() => {
-      expect(secretStoreMocks.clearGeminiApiKey).toHaveBeenCalledTimes(1);
+      expect(secretStoreMocks.clearProviderApiKey).toHaveBeenCalledTimes(1);
     });
   });
 });

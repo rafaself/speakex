@@ -5,6 +5,7 @@ pub mod history_database;
 pub mod history_repository;
 pub mod manual_flow;
 mod notifications;
+mod openai;
 pub mod recorder;
 mod recording_files;
 pub mod secret_store;
@@ -16,8 +17,9 @@ pub mod tray;
 use recorder::RecorderService;
 use secret_store::SecretStoreService;
 use shortcut::ShortcutService;
-use std::io;
+use std::{io, sync::Arc};
 use tauri::{Manager, WindowEvent};
+use transcription::{ProviderId, TranscriptionProvider, TranscriptionService};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -49,9 +51,17 @@ pub fn run() {
                 history_database,
             );
             provider.schedule_cleanup_recovery();
-            app.manage(transcription::TranscriptionService::new(
-                std::sync::Arc::new(provider),
-            ));
+            app.manage(TranscriptionService::new([
+                (
+                    ProviderId::Gemini,
+                    Arc::new(provider) as Arc<dyn TranscriptionProvider>,
+                ),
+                (
+                    ProviderId::OpenAi,
+                    Arc::new(openai::OpenAiProvider::new(secret_store.clone()))
+                        as Arc<dyn TranscriptionProvider>,
+                ),
+            ]));
             app.manage(secret_store);
             app.manage(tray::AppExitState::default());
             app.manage(ShortcutService::default());
@@ -82,11 +92,12 @@ pub fn run() {
             commands::settings::save_app_settings,
             commands::settings::get_recording_shortcut_status,
             commands::settings::apply_recording_shortcut,
-            commands::settings::save_gemini_api_key,
-            commands::settings::has_gemini_api_key,
-            commands::settings::clear_gemini_api_key,
+            commands::settings::list_transcription_providers,
+            commands::settings::save_provider_api_key,
+            commands::settings::has_provider_api_key,
+            commands::settings::clear_provider_api_key,
             commands::transcription::run_completed_recording_transcription,
-            commands::transcription::has_completed_recording_audio
+            commands::transcription::get_completed_transcription_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

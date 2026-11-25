@@ -30,15 +30,15 @@ pub fn notify_shortcut_transcription_failed<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn notify_remote_cleanup_warning<R: Runtime>(app: &AppHandle<R>, shortcut: bool) {
-    let title = "Gemini audio cleanup failed";
-    let body = "Gemini may keep the uploaded recording until it expires.";
+    let title = "Remote audio cleanup failed";
+    let body = "The transcription provider may still have the uploaded recording.";
     let result = if shortcut {
         show_if_main_window_inactive(app, title, body)
     } else {
         show_if_main_window_hidden(app, title, body)
     };
     if result.is_err() {
-        eprintln!("failed to send Gemini audio cleanup notification");
+        eprintln!("failed to send remote audio cleanup notification");
     }
 }
 

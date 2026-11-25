@@ -71,4 +71,4 @@ Rust validation can fail in this environment when desktop system libraries requi
 
 ## CI Surface
 
-The matrix runs npm unit and integration tests, frontend type-checks and builds, Rust checks and tests, and Tauri no-bundle builds on Linux, macOS, and Windows. The Linux job also checks Rust formatting and Clippy. Provider tests use doubles and run without Gemini credentials. A successful build establishes build compatibility. Native audio, keychain, clipboard, notifications, and shortcuts need platform runtime checks.
+The matrix runs npm unit and integration tests, frontend type-checks and builds, Rust checks and tests, and Tauri no-bundle builds on Linux, macOS, and Windows. The Linux job also checks Rust formatting and Clippy. Provider tests use doubles and in-memory request and response fixtures and run without Gemini or OpenAI credentials. A successful build establishes build compatibility. Native audio, keychain, clipboard, notifications, and shortcuts need platform runtime checks.

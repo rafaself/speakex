@@ -57,7 +57,7 @@ describe("recording status helpers", () => {
     expect(status).toMatchObject({
       phase: "completed",
       headline: "Recorded audio is ready.",
-      transcriptPreview: "session-1.wav is available locally and ready for Gemini transcription.",
+      transcriptPreview: "session-1.wav is available locally and ready for transcription.",
       inputLabel: "USB Mic"
     });
     expect(status.recordedAudio).toMatchObject({

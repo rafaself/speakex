@@ -13,7 +13,7 @@ const recordingMocks = vi.hoisted(() => ({
 }));
 
 const transcriptionMocks = vi.hoisted(() => ({
-  hasCompletedRecordingAudio: vi.fn(),
+  getCompletedTranscriptionStatus: vi.fn(),
   runCompletedRecordingTranscription: vi.fn()
 }));
 
@@ -26,7 +26,7 @@ vi.mock("$lib/native/recording", () => ({
 }));
 
 vi.mock("$lib/native/transcription", () => ({
-  hasCompletedRecordingAudio: transcriptionMocks.hasCompletedRecordingAudio,
+  getCompletedTranscriptionStatus: transcriptionMocks.getCompletedTranscriptionStatus,
   runCompletedRecordingTranscription: transcriptionMocks.runCompletedRecordingTranscription
 }));
 
@@ -108,6 +108,9 @@ function createControllerHarness() {
     getCanDiscardRecording: () => state.canDiscardRecording,
     getCanConfirmRecordingAndTranscribe: () => state.canConfirmRecordingAndTranscribe,
     getCanRunManualTranscription: () => state.transcribableRecordedAudio !== null,
+    getManualSubmission: () => ({ kind: "transcribe", expectedProvider: "gemini" }),
+    getReadyProvider: () => ({ id: "gemini", label: "Gemini", defaultModel: "test-model" }),
+    setCompletedTranscriptionStatus: () => undefined,
     resolveSelectedDeviceName: () => null,
     resolveRecordingLimitMs: () => 900_000,
     setLatestRecordingStatus: (value) => {
@@ -230,6 +233,9 @@ describe("createRecordingController", () => {
       getCanDiscardRecording: () => false,
       getCanConfirmRecordingAndTranscribe: () => false,
       getCanRunManualTranscription: () => false,
+      getManualSubmission: () => null,
+      getReadyProvider: () => null,
+      setCompletedTranscriptionStatus: () => undefined,
       resolveSelectedDeviceName: () => null,
       resolveRecordingLimitMs: () => 900_000,
       setLatestRecordingStatus: () => undefined,
@@ -292,7 +298,9 @@ describe("createRecordingController", () => {
       fileSizeBytes: 128_000,
       limitReached: false
     });
-    transcriptionMocks.hasCompletedRecordingAudio.mockResolvedValue(true);
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
+      attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
+    });
     transcriptionMocks.runCompletedRecordingTranscription.mockResolvedValue({
       transcript: {
         text: "Transcript ready",
@@ -323,8 +331,8 @@ describe("createRecordingController", () => {
     await controller.confirmRecordingAndTranscribe();
 
     expect(recordingMocks.stopRecording).toHaveBeenCalledTimes(1);
-    expect(transcriptionMocks.hasCompletedRecordingAudio).toHaveBeenCalledWith("session-1");
-    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith("session-1");
+    expect(transcriptionMocks.getCompletedTranscriptionStatus).toHaveBeenCalledWith("session-1");
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith("session-1", { kind: "transcribe", expectedProvider: "gemini" });
     expect(state.activeRecordingSession).toBeNull();
     expect(state.latestTranscript?.text).toBe("Transcript ready");
     expect(state.latestCompletedRecordingMetadata?.path).toBe("/tmp/session-1.wav");
@@ -335,7 +343,7 @@ describe("createRecordingController", () => {
   });
 
   it("stops manual transcription early when the completed audio file is gone", async () => {
-    transcriptionMocks.hasCompletedRecordingAudio.mockResolvedValue(false);
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue(null);
 
     const { controller, state } = createControllerHarness();
     state.transcribableRecordedAudio = {
@@ -353,7 +361,7 @@ describe("createRecordingController", () => {
 
     await controller.startManualTranscription();
 
-    expect(state.resetTranscriptionRunCalls).toEqual([undefined]);
+    expect(state.resetTranscriptionRunCalls).toEqual([]);
     expect(state.appStatus?.detail).toBe(
       "The completed recording is no longer available at /tmp/session-1.wav."
     );
@@ -364,10 +372,12 @@ describe("createRecordingController", () => {
   });
 
   it("surfaces a readable summary when manual transcription fails but retry remains available", async () => {
-    transcriptionMocks.hasCompletedRecordingAudio.mockResolvedValue(true);
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
+      attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
+    });
     transcriptionMocks.runCompletedRecordingTranscription.mockRejectedValue(
       new Error(
-        'Gemini transcription failed: Gemini transcription request failed: Gemini API returned 400 Bad Request ({"error":{"message":"Bad request"}})'
+        'Transcription failed: Gemini transcription request failed: Gemini API returned 400 Bad Request ({"error":{"message":"Bad request"}})'
       )
     );
 
@@ -390,17 +400,19 @@ describe("createRecordingController", () => {
     expect(state.appStatus).toMatchObject({
       phase: "error",
       detail:
-        'Gemini transcription failed: Gemini transcription request failed: Gemini API returned 400 Bad Request ({"error":{"message":"Bad request"}})',
+        'Transcription failed: Gemini transcription request failed: Gemini API returned 400 Bad Request ({"error":{"message":"Bad request"}})',
       transcriptPreview:
-        "Transcription did not finish: Gemini transcription request failed: Gemini API returned 400 Bad Request. The recorded audio file remains local, so you can use Retry transcription to try the same recording again. Failed notification."
+        "Transcription did not finish. Gemini transcription request failed: Gemini API returned 400 Bad Request. You can retry from SpeakEx. Failed notification."
     });
   });
 
   it("keeps request failure details when transcription rejects with a string and logs a specific summary", async () => {
     const requestFailure =
-      'Gemini transcription failed: Gemini transcription request failed: Gemini API returned 429 Too Many Requests ({"error":{"message":"Quota exceeded"}})';
+      'Transcription failed: Gemini transcription request failed: Gemini API returned 429 Too Many Requests ({"error":{"message":"Quota exceeded"}})';
 
-    transcriptionMocks.hasCompletedRecordingAudio.mockResolvedValue(true);
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
+      attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
+    });
     transcriptionMocks.runCompletedRecordingTranscription.mockRejectedValue(requestFailure);
 
     const { controller, state, reportErrorLog } = createControllerHarness();
@@ -424,7 +436,7 @@ describe("createRecordingController", () => {
       phase: "error",
       detail: requestFailure,
       transcriptPreview:
-        "Transcription did not finish: Gemini transcription request failed: Gemini API returned 429 Too Many Requests. The recorded audio file remains local, so you can use Retry transcription to try the same recording again. Failed notification."
+        "Transcription did not finish. Gemini transcription request failed: Gemini API returned 429 Too Many Requests. You can retry from SpeakEx. Failed notification."
     });
     expect(reportErrorLog).toHaveBeenCalledWith({
       scope: "transcription",
@@ -434,7 +446,9 @@ describe("createRecordingController", () => {
   });
 
   it("stores the manual transcription result and refreshes history on success", async () => {
-    transcriptionMocks.hasCompletedRecordingAudio.mockResolvedValue(true);
+    transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
+      attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
+    });
     transcriptionMocks.runCompletedRecordingTranscription.mockResolvedValue({
       transcript: {
         text: "Transcript ready",

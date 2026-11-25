@@ -1,10 +1,10 @@
 use std::fs::{self, File};
-use std::io::{self, Read, Seek};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 pub(crate) const MAX_AUDIO_BYTES: u64 = 256 * 1024 * 1024;
-const WAV_HEADER_BYTES: u64 = 44;
+pub(crate) const WAV_HEADER_BYTES: u64 = 44;
 const MAX_PENDING_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_PENDING_RECORDINGS: usize = 64;
 const RECOVERY_PERIOD: Duration = Duration::from_secs(24 * 60 * 60);
@@ -180,6 +180,40 @@ pub(crate) fn open_recording(path: &Path) -> io::Result<(File, u64)> {
     }
     file.rewind()?;
     Ok((file, size))
+}
+
+pub(crate) fn write_wav_header(
+    file: &mut impl Write,
+    sample_rate_hz: u32,
+    channels: u16,
+    data_bytes_written: u32,
+) -> io::Result<()> {
+    let byte_rate = sample_rate_hz
+        .checked_mul(u32::from(channels))
+        .and_then(|value| value.checked_mul(u32::from(2u16)))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid WAV byte rate"))?;
+    let block_align = channels.checked_mul(2u16).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "invalid WAV block alignment")
+    })?;
+    let chunk_size = 36u32
+        .checked_add(data_bytes_written)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid WAV chunk size"))?;
+
+    file.write_all(b"RIFF")?;
+    file.write_all(&chunk_size.to_le_bytes())?;
+    file.write_all(b"WAVE")?;
+    file.write_all(b"fmt ")?;
+    file.write_all(&16u32.to_le_bytes())?;
+    file.write_all(&1u16.to_le_bytes())?;
+    file.write_all(&channels.to_le_bytes())?;
+    file.write_all(&sample_rate_hz.to_le_bytes())?;
+    file.write_all(&byte_rate.to_le_bytes())?;
+    file.write_all(&block_align.to_le_bytes())?;
+    file.write_all(&16u16.to_le_bytes())?;
+    file.write_all(b"data")?;
+    file.write_all(&data_bytes_written.to_le_bytes())?;
+
+    Ok(())
 }
 
 #[cfg(test)]

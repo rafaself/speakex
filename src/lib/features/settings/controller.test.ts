@@ -9,9 +9,9 @@ const shortcutMocks = vi.hoisted(() => ({
 }));
 
 const secretStoreMocks = vi.hoisted(() => ({
-  clearGeminiApiKey: vi.fn(),
-  hasGeminiApiKey: vi.fn(),
-  saveGeminiApiKey: vi.fn()
+  clearProviderApiKey: vi.fn(),
+  hasProviderApiKey: vi.fn(),
+  saveProviderApiKey: vi.fn()
 }));
 
 const settingsMocks = vi.hoisted(() => ({
@@ -25,9 +25,9 @@ vi.mock("$lib/native/shortcut", () => ({
 }));
 
 vi.mock("$lib/native/secret-store", () => ({
-  clearGeminiApiKey: secretStoreMocks.clearGeminiApiKey,
-  hasGeminiApiKey: secretStoreMocks.hasGeminiApiKey,
-  saveGeminiApiKey: secretStoreMocks.saveGeminiApiKey
+  clearProviderApiKey: secretStoreMocks.clearProviderApiKey,
+  hasProviderApiKey: secretStoreMocks.hasProviderApiKey,
+  saveProviderApiKey: secretStoreMocks.saveProviderApiKey
 }));
 
 vi.mock("$lib/native/settings", () => ({
@@ -47,11 +47,11 @@ function createControllerHarness() {
       devices: Array<{ name: string; label: string; isDefault: boolean }>;
       selectedMicrophone: string;
     } | null,
-    geminiApiKeyDraft: "",
-    geminiApiKeyPresence: false,
-    geminiApiKeyPresenceState: "missing" as "loading" | "present" | "missing" | "error",
-    geminiApiKeyActionState: "idle" as "idle" | "checking" | "saving" | "clearing" | "error",
-    geminiApiKeyStatusDetail: "",
+    providerApiKeyDraft: "",
+    providerApiKeyPresence: false,
+    providerApiKeyPresenceState: "missing" as "loading" | "present" | "missing" | "error",
+    providerApiKeyActionState: "idle" as "idle" | "checking" | "saving" | "clearing" | "error",
+    providerApiKeyStatusDetail: "",
     recordingShortcutDraft: "",
     recordingShortcutStatus: null as RecordingShortcutStatus | null,
     recordingShortcutActionState: "idle" as
@@ -86,24 +86,23 @@ function createControllerHarness() {
     syncIdleStatus: () => {
       state.idleStatusSyncs += 1;
     },
-    getGeminiApiKeyDraft: () => state.geminiApiKeyDraft,
-    setGeminiApiKeyDraft: (value) => {
-      state.geminiApiKeyDraft = value;
+    getProviderApiKeyDraft: () => state.providerApiKeyDraft,
+    setProviderApiKeyDraft: (value) => {
+      state.providerApiKeyDraft = value;
     },
-    getGeminiApiKeyPresence: () => state.geminiApiKeyPresence,
-    setGeminiApiKeyPresence: (value) => {
-      state.geminiApiKeyPresence = value;
+    getProviderApiKeyPresence: () => state.providerApiKeyPresence,
+    setProviderApiKeyPresence: (value) => {
+      state.providerApiKeyPresence = value;
     },
-    setGeminiApiKeyPresenceState: (value) => {
-      state.geminiApiKeyPresenceState = value;
+    setProviderApiKeyPresenceState: (value) => {
+      state.providerApiKeyPresenceState = value;
     },
-    getGeminiApiKeyPresenceState: () => state.geminiApiKeyPresenceState,
-    setGeminiApiKeyActionState: (value) => {
-      state.geminiApiKeyActionState = value;
+    setProviderApiKeyActionState: (value) => {
+      state.providerApiKeyActionState = value;
     },
-    getGeminiApiKeyActionState: () => state.geminiApiKeyActionState,
-    setGeminiApiKeyStatusDetail: (value) => {
-      state.geminiApiKeyStatusDetail = value;
+    getProviderApiKeyActionState: () => state.providerApiKeyActionState,
+    setProviderApiKeyStatusDetail: (value) => {
+      state.providerApiKeyStatusDetail = value;
     },
     getRecordingShortcutDraft: () => state.recordingShortcutDraft,
     setRecordingShortcutDraft: (value) => {
@@ -198,32 +197,59 @@ describe("createSettingsController", () => {
   });
 
   it("saves a Gemini API key and updates the local status", async () => {
-    secretStoreMocks.saveGeminiApiKey.mockResolvedValue(undefined);
+    secretStoreMocks.saveProviderApiKey.mockResolvedValue(undefined);
 
     const { controller, state } = createControllerHarness();
-    state.geminiApiKeyDraft = "api-key-123";
+    state.settingsDraft.provider = "gemini";
+    state.providerApiKeyDraft = "api-key-123";
 
-    await controller.submitGeminiApiKey();
+    await controller.submitProviderApiKey();
 
-    expect(secretStoreMocks.saveGeminiApiKey).toHaveBeenCalledWith("api-key-123");
-    expect(state.geminiApiKeyDraft).toBe("");
-    expect(state.geminiApiKeyPresence).toBe(true);
-    expect(state.geminiApiKeyPresenceState).toBe("present");
-    expect(state.geminiApiKeyStatusDetail).toBe("");
+    expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("gemini", "api-key-123");
+    expect(state.providerApiKeyDraft).toBe("");
+    expect(state.providerApiKeyPresence).toBe(true);
+    expect(state.providerApiKeyPresenceState).toBe("present");
+    expect(state.providerApiKeyStatusDetail).toBe("");
   });
 
   it("summarizes secure storage failures when saving the Gemini API key", async () => {
-    secretStoreMocks.saveGeminiApiKey.mockRejectedValue(new Error("secure storage is unavailable"));
+    secretStoreMocks.saveProviderApiKey.mockRejectedValue(new Error("secure storage is unavailable"));
 
     const { controller, state } = createControllerHarness();
-    state.geminiApiKeyDraft = "api-key-123";
+    state.settingsDraft.provider = "gemini";
+    state.providerApiKeyDraft = "api-key-123";
 
-    await controller.submitGeminiApiKey();
+    await controller.submitProviderApiKey();
 
-    expect(state.geminiApiKeyActionState).toBe("error");
-    expect(state.geminiApiKeyStatusDetail).toBe(
-      "Secure storage is unavailable, so SpeakEx could not save the Gemini API key."
+    expect(state.providerApiKeyActionState).toBe("error");
+    expect(state.providerApiKeyStatusDetail).toBe(
+      "Secure storage is unavailable, so SpeakEx could not save the API key."
     );
+  });
+
+  it("clears the draft and ignores an older keychain result after selecting another provider", async () => {
+    let resolveFirstCheck: (present: boolean) => void = () => undefined;
+    const pending = new Promise<boolean>((resolve) => {
+      resolveFirstCheck = resolve;
+    });
+    secretStoreMocks.hasProviderApiKey
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(false);
+    settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
+    const { controller, state } = createControllerHarness();
+    state.settingsDraft.provider = "gemini";
+
+    const firstCheck = controller.refreshProviderApiKeyPresence();
+    state.providerApiKeyDraft = "unsaved-gemini-key";
+    controller.updateProvider("openai");
+    resolveFirstCheck(true);
+    await firstCheck;
+
+    expect(state.settingsDraft.provider).toBe("openai");
+    expect(state.providerApiKeyDraft).toBe("");
+    expect(state.providerApiKeyPresence).toBe(false);
+    expect(state.providerApiKeyPresenceState).toBe("missing");
+    expect(secretStoreMocks.hasProviderApiKey.mock.calls).toEqual([["gemini"], ["openai"]]);
   });
 
   it("saves and applies the recording shortcut", async () => {
