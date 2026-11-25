@@ -51,9 +51,10 @@ fn prepare_mono_wav(mut recording: impl Read, size: u64) -> io::Result<Vec<u8>> 
         let batch = &mut frames[..batch_size * frame_bytes];
         recording.read_exact(batch)?;
         for frame in batch.chunks_exact(frame_bytes) {
-            let mono = frame
-                .chunks_exact(2)
-                .map(|sample| i64::from(i16::from_le_bytes([sample[0], sample[1]])))
+            let (samples, _) = frame.as_chunks::<2>();
+            let mono = samples
+                .iter()
+                .map(|&sample| i64::from(i16::from_le_bytes(sample)))
                 .sum::<i64>()
                 / i64::from(channels);
 
@@ -135,10 +136,9 @@ mod tests {
         }
 
         let prepared = prepare_mono_wav(audio.as_slice(), audio.len() as u64).unwrap();
-        let samples: Vec<i16> = prepared[44..]
-            .chunks_exact(2)
-            .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
-            .collect();
+        let (samples, remainder) = prepared[44..].as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let samples: Vec<i16> = samples.iter().copied().map(i16::from_le_bytes).collect();
         assert_eq!(samples, [154, 428, 600]);
     }
 }
