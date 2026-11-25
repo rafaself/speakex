@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import process from "node:process";
 
 const TOOLBOX_NAME = "speakex-dev";
@@ -67,8 +68,11 @@ if (shouldUseToolbox) {
   process.exit(run("toolbox", ["run", "-c", TOOLBOX_NAME, "bash", "-lc", command]));
 }
 
+const require = createRequire(import.meta.url);
+const tauriCli = require.resolve("@tauri-apps/cli/tauri.js");
+
 process.exit(
-  run("tauri", tauriArgs, {
+  run(process.execPath, [tauriCli, ...tauriArgs], {
     env: {
       ...process.env,
       ...(shouldDisableStrip ? { NO_STRIP: "1" } : {}),
