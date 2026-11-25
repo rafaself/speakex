@@ -4,10 +4,12 @@ export interface TranscriptionProvider {
   id: ProviderId;
   label: string;
   defaultModel: string;
+  models: { id: string; label: string }[];
 }
 
 export interface AppSettings {
   provider: ProviderId | null;
+  openRouterModel: string | null;
   defaultLanguage: string;
   shortcut: string | null;
   pasteAfterShortcutRecording: boolean;
@@ -19,6 +21,7 @@ export interface AppSettings {
 
 export interface StoredAppSettings {
   transcription_provider: ProviderId | null;
+  openrouter_model: string | null;
   default_language: string;
   shortcut: string | null;
   paste_after_shortcut_recording: boolean;
@@ -32,6 +35,7 @@ export const appSettingsStorePath = "settings.json";
 
 export const appSettingsStoreKeys = {
   provider: "transcription_provider",
+  openRouterModel: "openrouter_model",
   defaultLanguage: "default_language",
   shortcut: "shortcut",
   pasteAfterShortcutRecording: "paste_after_shortcut_recording",
@@ -47,6 +51,7 @@ export const appSettingsStoreKeyList = Object.values(appSettingsStoreKeys);
 
 export const defaultAppSettings: AppSettings = Object.freeze({
   provider: null,
+  openRouterModel: null,
   defaultLanguage: "auto",
   shortcut: null,
   pasteAfterShortcutRecording: false,
@@ -65,6 +70,7 @@ export function normalizeAppSettings(settings: Partial<AppSettings> | null | und
 
   return {
     provider: normalizeOptionalStringSetting(value.provider),
+    openRouterModel: normalizeOptionalStringSetting(value.openRouterModel),
     defaultLanguage: normalizeStringSetting(value.defaultLanguage, defaultAppSettings.defaultLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
     pasteAfterShortcutRecording: normalizeBooleanSetting(
@@ -91,6 +97,7 @@ export function normalizeStoredAppSettings(
 
   return {
     provider: normalizeOptionalStringSetting(value.transcription_provider),
+    openRouterModel: normalizeOptionalStringSetting(value.openrouter_model),
     defaultLanguage: normalizeStringSetting(value.default_language, defaultAppSettings.defaultLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
     pasteAfterShortcutRecording: normalizeBooleanSetting(
@@ -115,6 +122,7 @@ export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
 
   return {
     transcription_provider: normalized.provider,
+    openrouter_model: normalized.openRouterModel,
     default_language: normalized.defaultLanguage,
     shortcut: normalized.shortcut,
     paste_after_shortcut_recording: normalized.pasteAfterShortcutRecording,

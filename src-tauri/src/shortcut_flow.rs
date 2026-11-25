@@ -136,6 +136,7 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
             completed,
             ManualTranscriptionSettings {
                 provider: settings.provider,
+                model: settings.model,
                 default_language: settings.default_language,
                 auto_copy: settings.auto_copy,
                 save_audio_files: settings.save_audio_files,

@@ -33,6 +33,7 @@ pub async fn run_completed_recording_transcription(
         let settings = load_transcription_settings(&app)?;
         ManualTranscriptionSettings {
             provider: settings.provider,
+            model: settings.model,
             default_language: settings.default_language,
             auto_copy: settings.auto_copy,
             save_audio_files: settings.save_audio_files,

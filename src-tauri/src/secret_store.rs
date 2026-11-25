@@ -345,6 +345,9 @@ mod tests {
         service
             .save_provider_api_key(ProviderId::OpenAi, "openai-test")
             .unwrap();
+        service
+            .save_provider_api_key(ProviderId::OpenRouter, "openrouter-test")
+            .unwrap();
         assert_eq!(
             service.read_provider_api_key(ProviderId::Gemini).unwrap(),
             "gemini-test"
@@ -356,6 +359,12 @@ mod tests {
         assert!(service.clear_provider_api_key(ProviderId::Gemini).unwrap());
         assert!(!service.has_provider_api_key(ProviderId::Gemini).unwrap());
         assert!(service.has_provider_api_key(ProviderId::OpenAi).unwrap());
+        assert_eq!(
+            service
+                .read_provider_api_key(ProviderId::OpenRouter)
+                .unwrap(),
+            "openrouter-test"
+        );
     }
 
     #[test]

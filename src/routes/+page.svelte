@@ -674,6 +674,7 @@
         selectedProvider={selectedProvider}
         disableProviderSelection={settingsState === "loading" || isProviderKeyChanging}
         onUpdateProvider={settingsController.updateProvider}
+        onUpdateOpenRouterModel={settingsController.updateOpenRouterModel}
         bind:providerApiKeyDraft
         bind:recordingShortcutDraft
         settingsDraft={$settingsDraft}

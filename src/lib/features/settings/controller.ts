@@ -238,6 +238,13 @@ export function createSettingsController(context: SettingsControllerContext) {
     void refreshProviderApiKeyPresence();
   }
 
+  function updateOpenRouterModel(model: string) {
+    void persistSettings({
+      ...context.getSettingsDraft(),
+      openRouterModel: model
+    });
+  }
+
   function updateLanguage(defaultLanguage: string) {
     void persistSettings({
       ...context.getSettingsDraft(),
@@ -455,6 +462,7 @@ export function createSettingsController(context: SettingsControllerContext) {
     toggleSetting,
     updateLanguage,
     updateMicrophone,
+    updateOpenRouterModel,
     updateProvider
   };
 }

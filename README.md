@@ -2,19 +2,19 @@
 
 SpeakEx is a local-first desktop transcription app built with Tauri v2, SvelteKit, TypeScript, and Rust.
 
-The current MVP lets you record audio from the main window, tray, or global shortcut, transcribe completed recordings with Gemini or OpenAI, automatically copy results to the clipboard, and keep a local transcription history on your machine.
+The current MVP lets you record audio from the main window, tray, or global shortcut, transcribe completed recordings with Gemini, OpenAI, or OpenRouter, automatically copy results to the clipboard, and keep a local transcription history on your machine.
 
 ## MVP highlights
 
 - Local-first desktop workflow with no separate backend service
 - Manual recording controls in the app, tray, and through a global shortcut
-- Gemini and OpenAI transcription with separate OS-keychain credentials
+- Gemini, OpenAI, and OpenRouter transcription with separate OS-keychain credentials
 - Local history, clipboard copy, and settings for retention behavior
 - Privacy-aware hidden-window notifications for transcription outcomes
 
 ## Choose a transcription provider
 
-In Settings, select Gemini or OpenAI and save the API key for that provider. You can also select **Local recording only** and record without a key. Manual transcription actions name the upload destination. To send an existing recording to a different provider, select it in Settings, return to Recording, and use the separate transcription action while the audio is available.
+In Settings, select Gemini, OpenAI, or OpenRouter and save the API key for that provider. OpenRouter also lets you choose a transcription model. OpenRouter receives the uploaded audio and routes it to the selected model. You can also select **Local recording only** and record without a key. Manual transcription actions name the upload destination. To send an existing recording to a different provider, select it in Settings, return to Recording, and use the separate transcription action while the audio is available.
 
 ## Repository docs
 

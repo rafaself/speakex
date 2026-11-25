@@ -13,6 +13,7 @@
   export let providerCatalogError = "";
   export let disableProviderSelection = false;
   export let onUpdateProvider: (provider: ProviderId | null) => void;
+  export let onUpdateOpenRouterModel: (model: string) => void;
   export let providerApiKeyDraft = "";
   export let recordingShortcutDraft = "";
   export let settingsDraft: SettingsDraft;
@@ -122,7 +123,21 @@
           <p class="status-copy">{providerCatalogError}</p>
         {/if}
         {#if selectedProvider}
-          <p class="status-copy muted-copy">Model {selectedProvider.defaultModel}</p>
+          {#if selectedProvider.id === "openrouter" && selectedProvider.models.length > 0}
+            <label for="transcription-model">Model</label>
+            <select
+              id="transcription-model"
+              class="provider-select"
+              value={settingsDraft.openRouterModel ?? selectedProvider.defaultModel}
+              on:change={(event) => onUpdateOpenRouterModel(event.currentTarget.value)}
+            >
+              {#each selectedProvider.models as model (model.id)}
+                <option value={model.id}>{model.label}</option>
+              {/each}
+            </select>
+          {:else}
+            <p class="status-copy muted-copy">Model {selectedProvider.defaultModel}</p>
+          {/if}
           <label for="provider-api-key">{selectedProvider.label} API key</label>
           <div class="chat-input-wrapper compact-field">
             <input

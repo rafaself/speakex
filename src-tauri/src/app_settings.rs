@@ -1,3 +1,4 @@
+use crate::multipart_transcription::OPENROUTER_MODELS;
 use crate::transcription::ProviderId;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -8,6 +9,7 @@ pub const SETTINGS_STORE_PATH: &str = "settings.json";
 
 const AUTO_COPY_KEY: &str = "auto_copy";
 const PROVIDER_KEY: &str = "transcription_provider";
+const OPENROUTER_MODEL_KEY: &str = "openrouter_model";
 const DEFAULT_LANGUAGE_KEY: &str = "default_language";
 const PASTE_AFTER_SHORTCUT_RECORDING_KEY: &str = "paste_after_shortcut_recording";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
@@ -15,8 +17,9 @@ const SAVE_TRANSCRIPTION_HISTORY_KEY: &str = "save_transcription_history";
 const SELECTED_MICROPHONE_KEY: &str = "selected_microphone";
 const SHORTCUT_KEY: &str = "shortcut";
 
-const SETTINGS_KEYS: [&str; 8] = [
+const SETTINGS_KEYS: [&str; 9] = [
     PROVIDER_KEY,
+    OPENROUTER_MODEL_KEY,
     DEFAULT_LANGUAGE_KEY,
     SHORTCUT_KEY,
     PASTE_AFTER_SHORTCUT_RECORDING_KEY,
@@ -36,7 +39,9 @@ pub(crate) fn read_settings<R: Runtime>(
         .into_iter()
         .filter_map(|key| {
             store.get(key).map(|value| {
-                if key == PROVIDER_KEY && !valid_provider_preference(&value) {
+                if (key == PROVIDER_KEY && !valid_provider_preference(&value))
+                    || (key == OPENROUTER_MODEL_KEY && !valid_openrouter_model_preference(&value))
+                {
                     (key, JsonValue::Null)
                 } else {
                     (key, value)
@@ -71,6 +76,7 @@ fn validate_settings(settings: &BTreeMap<String, JsonValue>) -> Result<(), Strin
             | SAVE_TRANSCRIPTION_HISTORY_KEY
             | PASTE_AFTER_SHORTCUT_RECORDING_KEY => value.is_boolean(),
             PROVIDER_KEY => valid_provider_preference(value),
+            OPENROUTER_MODEL_KEY => valid_openrouter_model_preference(value),
             DEFAULT_LANGUAGE_KEY => value.as_str().is_some_and(|text| text.len() <= 64),
             SELECTED_MICROPHONE_KEY => value.as_str().is_some_and(|text| text.len() <= 512),
             SHORTCUT_KEY => value.is_null() || value.as_str().is_some_and(|text| text.len() <= 128),
@@ -87,9 +93,22 @@ fn valid_provider_preference(value: &JsonValue) -> bool {
     value.is_null() || ProviderId::deserialize(value).is_ok()
 }
 
+fn valid_openrouter_model_preference(value: &JsonValue) -> bool {
+    value.is_null() || resolve_openrouter_model(value).is_some()
+}
+
+fn resolve_openrouter_model(value: &JsonValue) -> Option<&'static str> {
+    let model = value.as_str()?;
+    OPENROUTER_MODELS
+        .iter()
+        .find(|entry| entry.id == model)
+        .map(|entry| entry.id)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptionSettings {
     pub provider: Option<ProviderId>,
+    pub model: Option<&'static str>,
     pub auto_copy: bool,
     pub save_transcription_history: bool,
     pub save_audio_files: bool,
@@ -128,10 +147,21 @@ pub fn load_transcription_settings<R: Runtime>(
     )
     .filter(|value| value != "auto");
 
+    let provider = store
+        .get(PROVIDER_KEY)
+        .and_then(|value| ProviderId::deserialize(value).ok());
+    let model = if provider == Some(ProviderId::OpenRouter) {
+        store
+            .get(OPENROUTER_MODEL_KEY)
+            .as_ref()
+            .and_then(resolve_openrouter_model)
+    } else {
+        None
+    };
+
     Ok(TranscriptionSettings {
-        provider: store
-            .get(PROVIDER_KEY)
-            .and_then(|value| ProviderId::deserialize(value).ok()),
+        provider,
+        model,
         auto_copy,
         save_transcription_history,
         save_audio_files,
@@ -170,4 +200,22 @@ fn normalize_optional_string(value: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openrouter_model_preference_only_accepts_catalog_models() {
+        assert!(valid_openrouter_model_preference(&JsonValue::Null));
+        assert_eq!(
+            resolve_openrouter_model(&JsonValue::from("google/gemini-3.5-transcribe")),
+            Some("google/gemini-3.5-transcribe")
+        );
+        assert!(!valid_openrouter_model_preference(&JsonValue::from(
+            "gpt-transcribe"
+        )));
+        assert!(!valid_openrouter_model_preference(&JsonValue::from(123)));
+    }
 }

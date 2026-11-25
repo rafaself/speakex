@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 pub enum ProviderId {
     Gemini,
     OpenAi,
+    OpenRouter,
 }
 
 impl ProviderId {
@@ -13,6 +14,7 @@ impl ProviderId {
         match self {
             Self::Gemini => "gemini",
             Self::OpenAi => "openai",
+            Self::OpenRouter => "openrouter",
         }
     }
 
@@ -20,6 +22,7 @@ impl ProviderId {
         match self {
             Self::Gemini => "Gemini",
             Self::OpenAi => "OpenAI",
+            Self::OpenRouter => "OpenRouter",
         }
     }
 }
@@ -30,12 +33,19 @@ pub(crate) struct ProviderDescriptor {
     id: ProviderId,
     label: &'static str,
     default_model: &'static str,
+    models: &'static [TranscriptionModel],
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct TranscriptionModel {
+    pub id: &'static str,
+    pub label: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TranscriptionTarget {
     pub(crate) provider: ProviderId,
-    model: &'static str,
+    pub(crate) model: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -146,6 +156,9 @@ pub trait TranscriptionProvider: Send + Sync {
 
     fn name(&self) -> &'static str;
     fn default_model(&self) -> &'static str;
+    fn models(&self) -> &'static [TranscriptionModel] {
+        &[]
+    }
     fn capabilities(&self) -> ProviderCapabilities;
 }
 
@@ -170,6 +183,7 @@ impl TranscriptionService {
                 id,
                 label: id.label(),
                 default_model: provider.default_model(),
+                models: provider.models(),
             })
             .collect()
     }
@@ -177,11 +191,21 @@ impl TranscriptionService {
     pub(crate) fn target(
         &self,
         id: ProviderId,
+        preferred_model: Option<&str>,
     ) -> Result<TranscriptionTarget, TranscriptionProviderError> {
         let provider = self.provider(id)?;
+        let model = match preferred_model {
+            Some(model) if model != provider.default_model() => provider
+                .models()
+                .iter()
+                .find(|entry| entry.id == model)
+                .map(|entry| entry.id)
+                .ok_or_else(|| format!("Unsupported {} transcription model.", id.label()))?,
+            _ => provider.default_model(),
+        };
         Ok(TranscriptionTarget {
             provider: id,
-            model: provider.default_model(),
+            model,
         })
     }
 

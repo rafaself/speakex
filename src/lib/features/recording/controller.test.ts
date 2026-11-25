@@ -109,7 +109,7 @@ function createControllerHarness() {
     getCanConfirmRecordingAndTranscribe: () => state.canConfirmRecordingAndTranscribe,
     getCanRunManualTranscription: () => state.transcribableRecordedAudio !== null,
     getManualSubmission: () => ({ kind: "transcribe", expectedProvider: "gemini" }),
-    getReadyProvider: () => ({ id: "gemini", label: "Gemini", defaultModel: "test-model" }),
+    getReadyProvider: () => ({ id: "gemini", label: "Gemini", defaultModel: "test-model", models: [] }),
     setCompletedTranscriptionStatus: () => undefined,
     resolveSelectedDeviceName: () => null,
     resolveRecordingLimitMs: () => 900_000,

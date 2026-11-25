@@ -751,7 +751,7 @@ mod tests {
         };
 
         let transcript = tauri::async_runtime::block_on(service.transcribe(
-            service.target(super::ProviderId::Gemini).unwrap(),
+            service.target(super::ProviderId::Gemini, None).unwrap(),
             input,
             options,
         ))

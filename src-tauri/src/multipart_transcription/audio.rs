@@ -79,6 +79,39 @@ fn prepare_mono_wav(mut recording: impl Read, size: u64) -> io::Result<Vec<u8>> 
     Ok(output)
 }
 
+/// Split a prepared PCM recording on whole sample frames and give each segment a WAV header.
+pub(super) fn wav_segments(
+    recording: &[u8],
+    seconds: u32,
+) -> io::Result<impl Iterator<Item = io::Result<Vec<u8>>> + '_> {
+    let header_len = WAV_HEADER_BYTES as usize;
+    let (header, samples) = recording
+        .split_at_checked(header_len)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let channels = u16::from_le_bytes([header[22], header[23]]);
+    let sample_rate = u32::from_le_bytes(header[24..28].try_into().unwrap());
+    let frame_bytes = usize::from(channels) * 2;
+    let segment_bytes = (sample_rate as usize)
+        .checked_mul(seconds as usize)
+        .and_then(|frames| frames.checked_mul(frame_bytes))
+        .filter(|&bytes| bytes > 0)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    // A 15-minute capture may contain a short final partial segment.
+    let max_segments = (15 * 60u32).div_ceil(seconds) as usize + 1;
+    if samples.is_empty()
+        || !samples.len().is_multiple_of(frame_bytes)
+        || samples.len().div_ceil(segment_bytes) > max_segments
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(samples.chunks(segment_bytes).map(move |segment| {
+        let mut wav = Vec::with_capacity(header_len + segment.len());
+        write_wav_header(&mut wav, sample_rate, channels, segment.len() as u32)?;
+        wav.extend_from_slice(segment);
+        Ok(wav)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +139,13 @@ mod tests {
         assert_eq!(&prepared[24..28], &12_000u32.to_le_bytes());
         assert_eq!(&prepared[40..44], &21_600_000u32.to_le_bytes());
         assert!(prepared[44..].iter().all(|&sample| sample == 0));
+        let mut segments = wav_segments(&prepared, 180).unwrap();
+        for _ in 0..5 {
+            let segment = segments.next().unwrap().unwrap();
+            assert_eq!(segment.len(), 4_320_044);
+            assert_eq!(&segment[40..44], &4_320_000u32.to_le_bytes());
+        }
+        assert!(segments.next().is_none());
         assert_eq!(fs::metadata(&path).unwrap().len(), 172_800_044);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         fs::remove_dir_all(directory).unwrap();

@@ -21,6 +21,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ManualTranscriptionSettings {
     pub provider: Option<ProviderId>,
+    pub model: Option<&'static str>,
     pub default_language: Option<String>,
     pub auto_copy: bool,
     pub save_audio_files: bool,
@@ -59,6 +60,7 @@ pub(crate) enum RecordingSubmission {
 }
 
 struct CachedTranscription {
+    target: TranscriptionTarget,
     result: RunCompletedRecordingTranscriptionResult,
     settings: ManualTranscriptionSettings,
     source_path: PathBuf,
@@ -193,7 +195,7 @@ impl ManualTranscriptionFlow {
                     Some(target) => target,
                     None => self
                         .transcription_service
-                        .target(provider)
+                        .target(provider, settings.model)
                         .map_err(|error| error.to_string())?,
                 }
             }
@@ -212,14 +214,14 @@ impl ManualTranscriptionFlow {
                     );
                 }
                 self.transcription_service
-                    .target(provider)
+                    .target(provider, settings.model)
                     .map_err(|error| error.to_string())?
             }
         };
 
         if let Some(cached) = state.completed.get(&target.provider) {
             let result = cached.result.clone();
-            state.attempted = Some(target);
+            state.attempted = Some(cached.target);
             return Ok(result);
         }
 
@@ -245,6 +247,7 @@ impl ManualTranscriptionFlow {
         state.completed.insert(
             target.provider,
             CachedTranscription {
+                target,
                 result: result.clone(),
                 settings,
                 source_path,
@@ -551,7 +554,9 @@ mod tests {
         ManualTranscriptionSettings, RecordingSubmission,
     };
     use crate::history_repository::NewHistoryTranscription;
+    use crate::multipart_transcription::OPENROUTER_MODELS;
     use crate::recorder::{CompletedRecording, StoppedRecording};
+    use crate::transcription::TranscriptionModel;
     use crate::transcription::{
         AudioInput, ProviderId, Transcript, TranscriptionOptions, TranscriptionOutcome,
         TranscriptionProvider, TranscriptionProviderError, TranscriptionService,
@@ -579,11 +584,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 audio_input.clone(),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: Some("en-US".to_string()),
                     auto_copy: true,
                     save_audio_files: false,
@@ -651,11 +657,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 audio_input.clone(),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: None,
                     auto_copy: false,
                     save_audio_files: true,
@@ -718,11 +725,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 audio_input.clone(),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: None,
                     auto_copy: true,
                     save_audio_files: false,
@@ -783,11 +791,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: None,
                     auto_copy: false,
                     save_audio_files: false,
@@ -848,6 +857,7 @@ mod tests {
         };
         let settings = ManualTranscriptionSettings {
             provider: Some(ProviderId::Gemini),
+            model: None,
             default_language: None,
             auto_copy: true,
             save_audio_files: false,
@@ -905,11 +915,13 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_keeps_its_provider_until_an_explicit_switch() {
+    fn a_recording_pins_the_selected_model_through_retries_and_provider_switches() {
         let gemini = Arc::new(FakeTranscriptionProvider::succeed_with("Gemini result"));
-        let openai = Arc::new(FakeTranscriptionProvider {
-            model: "openai-test-model",
-            ..FakeTranscriptionProvider::succeed_with("OpenAI result")
+        let openrouter = Arc::new(FakeTranscriptionProvider {
+            model: OPENROUTER_MODELS[0].id,
+            models: OPENROUTER_MODELS,
+            next_error: Mutex::new(Some("simulated upstream error".into())),
+            ..FakeTranscriptionProvider::succeed_with("OpenRouter result")
         });
         let history = Arc::new(FakeHistoryRepository::default());
         let flow = ManualTranscriptionFlow::with_dependencies(
@@ -919,8 +931,8 @@ mod tests {
                     gemini.clone() as Arc<dyn TranscriptionProvider>,
                 ),
                 (
-                    ProviderId::OpenAi,
-                    openai.clone() as Arc<dyn TranscriptionProvider>,
+                    ProviderId::OpenRouter,
+                    openrouter.clone() as Arc<dyn TranscriptionProvider>,
                 ),
             ]),
             history.clone(),
@@ -938,7 +950,7 @@ mod tests {
             limit_reached: false,
         };
         let transcription = Arc::new(tauri::async_runtime::Mutex::default());
-        let run = |provider, submission| {
+        let run = |provider, model, submission| {
             tauri::async_runtime::block_on(flow.run_recording(
                 CompletedRecording {
                     recording: recording.clone(),
@@ -946,6 +958,7 @@ mod tests {
                 },
                 ManualTranscriptionSettings {
                     provider,
+                    model,
                     save_audio_files: true,
                     save_transcription_history: true,
                     ..Default::default()
@@ -956,6 +969,7 @@ mod tests {
 
         let first = run(
             Some(ProviderId::Gemini),
+            None,
             RecordingSubmission::Transcribe {
                 expected_provider: ProviderId::Gemini,
             },
@@ -968,31 +982,46 @@ mod tests {
         );
 
         let changed = run(
-            Some(ProviderId::OpenAi),
+            Some(ProviderId::OpenRouter),
+            Some(OPENROUTER_MODELS[1].id),
             RecordingSubmission::Transcribe {
-                expected_provider: ProviderId::OpenAi,
+                expected_provider: ProviderId::OpenRouter,
             },
         );
         assert!(changed.unwrap_err().contains("set to use Gemini"));
-        assert_eq!(openai.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(
+            openrouter.calls.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+
+        let failed = run(
+            Some(ProviderId::OpenRouter),
+            Some(OPENROUTER_MODELS[1].id),
+            RecordingSubmission::SwitchProvider {
+                provider: ProviderId::OpenRouter,
+            },
+        );
+        assert!(failed.unwrap_err().contains("simulated upstream error"));
 
         let switched = run(
-            Some(ProviderId::OpenAi),
-            RecordingSubmission::SwitchProvider {
-                provider: ProviderId::OpenAi,
+            Some(ProviderId::OpenRouter),
+            Some(OPENROUTER_MODELS[2].id),
+            RecordingSubmission::Transcribe {
+                expected_provider: ProviderId::OpenRouter,
             },
         )
         .unwrap();
-        assert_eq!(switched.transcript.provider, "openai");
+        assert_eq!(switched.transcript.provider, "openrouter");
         assert_eq!(
             switched.transcript.model.as_deref(),
-            Some("openai-test-model")
+            Some(OPENROUTER_MODELS[1].id)
         );
         assert_ne!(switched.history_id, first.history_id);
         assert_eq!(history.saved_entries.lock().unwrap().len(), 2);
 
         let cached = run(
             Some(ProviderId::Gemini),
+            None,
             RecordingSubmission::SwitchProvider {
                 provider: ProviderId::Gemini,
             },
@@ -1000,7 +1029,23 @@ mod tests {
         .unwrap();
         assert_eq!(cached, first);
         assert_eq!(gemini.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(openai.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let cached_openrouter = run(
+            Some(ProviderId::OpenRouter),
+            Some(OPENROUTER_MODELS[2].id),
+            RecordingSubmission::SwitchProvider {
+                provider: ProviderId::OpenRouter,
+            },
+        )
+        .unwrap();
+        assert_eq!(cached_openrouter, switched);
+        assert_eq!(
+            transcription.try_lock().unwrap().attempted.unwrap().model,
+            OPENROUTER_MODELS[1].id
+        );
+        assert_eq!(
+            openrouter.calls.load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
     }
 
     #[test]
@@ -1023,11 +1068,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 AudioInput::new(PathBuf::from("missing.wav"), "audio/wav", Some(3210)),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: None,
                     auto_copy: true,
                     save_audio_files: false,
@@ -1075,11 +1121,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: None,
                     auto_copy: false,
                     save_audio_files: false,
@@ -1129,11 +1176,12 @@ mod tests {
             flow.run(
                 "recording-test",
                 flow.transcription_service
-                    .target(ProviderId::Gemini)
+                    .target(ProviderId::Gemini, None)
                     .unwrap(),
                 AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
                 &ManualTranscriptionSettings {
                     provider: Some(ProviderId::Gemini),
+                    model: None,
                     default_language: None,
                     auto_copy: false,
                     save_audio_files: false,
@@ -1171,6 +1219,8 @@ mod tests {
     struct FakeTranscriptionProvider {
         transcript_text: String,
         model: &'static str,
+        models: &'static [TranscriptionModel],
+        next_error: Mutex<Option<String>>,
         calls: std::sync::atomic::AtomicUsize,
     }
 
@@ -1179,6 +1229,8 @@ mod tests {
             Self {
                 transcript_text: text.to_string(),
                 model: "fake-transcription-model",
+                models: &[],
+                next_error: Default::default(),
                 calls: Default::default(),
             }
         }
@@ -1193,6 +1245,9 @@ mod tests {
         ) -> Result<TranscriptionOutcome, TranscriptionProviderError> {
             self.calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(error) = self.next_error.lock().unwrap().take() {
+                return Err(error.into());
+            }
             Ok(TranscriptionOutcome {
                 transcript: Transcript {
                     text: self.transcript_text.clone(),
@@ -1207,6 +1262,10 @@ mod tests {
 
         fn default_model(&self) -> &'static str {
             self.model
+        }
+
+        fn models(&self) -> &'static [TranscriptionModel] {
+            self.models
         }
 
         fn name(&self) -> &'static str {

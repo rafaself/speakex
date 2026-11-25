@@ -4,8 +4,8 @@ mod gemini;
 pub mod history_database;
 pub mod history_repository;
 pub mod manual_flow;
+mod multipart_transcription;
 mod notifications;
-mod openai;
 pub mod recorder;
 mod recording_files;
 pub mod secret_store;
@@ -14,6 +14,7 @@ mod shortcut_flow;
 pub mod transcription;
 pub mod tray;
 
+use multipart_transcription::{MultipartEndpoint, MultipartTranscriptionProvider};
 use recorder::RecorderService;
 use secret_store::SecretStoreService;
 use shortcut::ShortcutService;
@@ -58,8 +59,17 @@ pub fn run() {
                 ),
                 (
                     ProviderId::OpenAi,
-                    Arc::new(openai::OpenAiProvider::new(secret_store.clone()))
-                        as Arc<dyn TranscriptionProvider>,
+                    Arc::new(MultipartTranscriptionProvider::new(
+                        MultipartEndpoint::OpenAi,
+                        secret_store.clone(),
+                    )) as Arc<dyn TranscriptionProvider>,
+                ),
+                (
+                    ProviderId::OpenRouter,
+                    Arc::new(MultipartTranscriptionProvider::new(
+                        MultipartEndpoint::OpenRouter,
+                        secret_store.clone(),
+                    )) as Arc<dyn TranscriptionProvider>,
                 ),
             ]));
             app.manage(secret_store);

@@ -143,8 +143,17 @@ describe("+page integration", () => {
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
     settingsMocks.listTranscriptionProviders.mockResolvedValue([
-      { id: "gemini", label: "Gemini", defaultModel: "gemini-3.5-flash-lite" },
-      { id: "openai", label: "OpenAI", defaultModel: "gpt-transcribe" }
+      { id: "gemini", label: "Gemini", defaultModel: "gemini-3.5-flash-lite", models: [] },
+      { id: "openai", label: "OpenAI", defaultModel: "gpt-transcribe", models: [] },
+      {
+        id: "openrouter",
+        label: "OpenRouter",
+        defaultModel: "openai/gpt-transcribe",
+        models: [
+          { id: "openai/gpt-transcribe", label: "GPT Transcribe" },
+          { id: "google/gemini-3.5-transcribe", label: "Gemini 3.5 Transcribe" }
+        ]
+      }
     ]);
     settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
     secretStoreMocks.clearProviderApiKey.mockResolvedValue(true);
@@ -366,6 +375,56 @@ describe("+page integration", () => {
     await waitFor(() => expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenNthCalledWith(
       2, "session-1", { kind: "switchProvider", provider: "openai" }
     ));
+  });
+
+  it("configures an OpenRouter model and key, then submits through the shared recording workflow", async () => {
+    const user = userEvent.setup();
+    transcriptionMocks.runCompletedRecordingTranscription.mockImplementation(async (_sessionId, submission) => ({
+      transcript: {
+        text: "OpenRouter transcription",
+        provider: submission.expectedProvider,
+        model: "google/gemini-3.5-transcribe",
+        language: "pt",
+        durationMs: 42_000
+      },
+      remoteCleanupError: null,
+      historyId: null,
+      historySaved: false,
+      historyError: null,
+      copiedToClipboard: false,
+      clipboardError: null,
+      pastedToActiveInput: false,
+      pasteError: null,
+      audioDeleted: false,
+      audioDeleteError: null,
+      retainedAudioPath: "/tmp/session-1.wav"
+    }));
+    render(Page);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.selectOptions(screen.getByLabelText("Provider"), "openrouter");
+    const model = await screen.findByLabelText("Model");
+    expect(model).toHaveValue("openai/gpt-transcribe");
+    await user.selectOptions(model, "google/gemini-3.5-transcribe");
+    await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: "openrouter", openRouterModel: "google/gemini-3.5-transcribe" })
+    ));
+    expect(secretStoreMocks.hasProviderApiKey).toHaveBeenCalledWith("openrouter");
+
+    await user.type(screen.getByLabelText("OpenRouter API key"), "openrouter-example-key");
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    expect(await screen.findByLabelText("OpenRouter API key saved")).toBeTruthy();
+    expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("openrouter", "openrouter-example-key");
+
+    await user.click(screen.getByRole("button", { name: "Recording" }));
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await user.click(await screen.findByRole("button", { name: "Stop and transcribe with OpenRouter" }));
+    expect(await screen.findByText("OpenRouter transcription")).toBeTruthy();
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith(
+      "session-1", { kind: "transcribe", expectedProvider: "openrouter" }
+    );
   });
 
   it("shows remote cleanup warnings and offers a local retry alongside the transcript", async () => {
