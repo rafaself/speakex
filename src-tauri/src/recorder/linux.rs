@@ -1,7 +1,8 @@
 use super::{
-    start_threaded_capture, CancelledRecordingArtifact, CaptureThreadCommand, CaptureThreadResult,
-    FinishedRecordingArtifact, RecorderError, RecordingInputDevice, StartRecordingRequest,
-    StartedRecordingCapture, ThreadChannels, WavFileWriter,
+    cleanup_unstarted_recording, start_threaded_capture, CancelledRecordingArtifact,
+    CaptureThreadCommand, CaptureThreadResult, FinishedRecordingArtifact, RecorderError,
+    RecordingInputDevice, StartRecordingRequest, StartedRecordingCapture, ThreadChannels,
+    WavFileWriter,
 };
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -28,8 +29,7 @@ pub(super) struct LinuxAudioSource {
 
 pub(super) fn input_devices() -> Option<Vec<RecordingInputDevice>> {
     parec_command()?;
-    let sources = list_linux_audio_sources().ok()?;
-    (!sources.is_empty()).then(|| {
+    list_linux_audio_sources().ok().map(|sources| {
         sources
             .into_iter()
             .map(|source| RecordingInputDevice {
@@ -41,25 +41,17 @@ pub(super) fn input_devices() -> Option<Vec<RecordingInputDevice>> {
     })
 }
 
-pub(super) fn select_source(
-    selection: Option<&str>,
-) -> Result<Option<LinuxAudioSource>, RecorderError> {
-    match selection {
-        Some(name) if name.starts_with(SOURCE_PREFIX) => {
-            let name = &name[SOURCE_PREFIX.len()..];
-            list_linux_audio_sources()?
-                .into_iter()
-                .find(|source| source.name == name)
-                .map(Some)
-                .ok_or_else(|| RecorderError::InputDeviceNotFound {
-                    name: name.to_owned(),
-                })
-        }
-        None if parec_command().is_some() => Ok(list_linux_audio_sources()
-            .ok()
-            .and_then(|sources| sources.into_iter().find(|source| source.is_default))),
-        _ => Ok(None),
-    }
+pub(super) fn select_source(selection: &str) -> Result<Option<LinuxAudioSource>, RecorderError> {
+    let Some(name) = selection.strip_prefix(SOURCE_PREFIX) else {
+        return Ok(None);
+    };
+    list_linux_audio_sources()?
+        .into_iter()
+        .find(|source| source.name == name)
+        .map(Some)
+        .ok_or_else(|| RecorderError::InputDeviceNotFound {
+            name: name.to_owned(),
+        })
 }
 
 fn parec_command() -> Option<PathBuf> {
@@ -140,10 +132,9 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
         Ok(child) => child,
         Err(error) => {
             drop(writer);
-            if let Err(cleanup_error) = crate::recording_files::remove_recording(&path) {
-                eprintln!("failed to clean up unstarted recording: {cleanup_error}");
-            }
-            let _ = channels.startup.send(Err(error));
+            let _ = channels
+                .startup
+                .send(Err(cleanup_unstarted_recording(&path, error)));
             return;
         }
     };
@@ -192,15 +183,13 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
 
     let Some(outcome) = outcome else {
         drop(writer);
-        if let Err(error) = crate::recording_files::remove_recording(&path) {
-            eprintln!("failed to clean up unstarted recording: {error}");
-        }
+        let error = RecorderError::AudioStreamStartFailed {
+            device_name: source,
+            message: "the selected source did not deliver verified audio".into(),
+        };
         let _ = channels
             .startup
-            .send(Err(RecorderError::AudioStreamStartFailed {
-                device_name: source,
-                message: "the selected source did not deliver verified audio".into(),
-            }));
+            .send(Err(cleanup_unstarted_recording(&path, error)));
         return;
     };
 
@@ -358,8 +347,9 @@ fn copy_pcm(
 }
 
 fn list_linux_audio_sources() -> Result<Vec<LinuxAudioSource>, RecorderError> {
-    let default_source_name = pactl_output(&["get-default-source"])?;
-    let mut sources = pactl_output(&["list", "sources"])?
+    let listing = pactl_output(&["list", "sources"])?;
+    let default_source_name = pactl_output(&["get-default-source"]).unwrap_or_default();
+    let mut sources = listing
         .split("Source #")
         .skip(1)
         .filter_map(|block| parse_linux_audio_source(block, default_source_name.trim()))
@@ -533,7 +523,7 @@ mod tests {
     fn captures_selected_linux_source_without_changing_default() {
         let initial_default = pactl_output(&["get-default-source"]).unwrap();
         assert_ne!(initial_default.trim(), "speakex_test_selected");
-        let source = select_source(Some("source::speakex_test_selected"))
+        let source = select_source("source::speakex_test_selected")
             .unwrap()
             .unwrap();
         let root =
@@ -544,7 +534,7 @@ mod tests {
                 StartRecordingRequest {
                     session_id: format!("recording-test-{number}"),
                     recordings_dir: recordings_dir.clone(),
-                    selected_device_name: None,
+                    selected_device_name: "source::speakex_test_selected".into(),
                     max_duration: Duration::from_secs(2),
                 },
                 source,
@@ -574,7 +564,7 @@ mod tests {
         cancelled.runtime.cancel().unwrap();
         assert!(!cancelled.audio_path.exists());
 
-        let source = select_source(Some("source::speakex_test_selected"))
+        let source = select_source("source::speakex_test_selected")
             .unwrap()
             .unwrap();
         let stopped = start(source, 2);
@@ -591,7 +581,7 @@ mod tests {
             initial_default
         );
         if let Ok(module) = std::env::var("SPEAKEX_TEST_SELECTED_MODULE") {
-            let source = select_source(Some("source::speakex_test_selected"))
+            let source = select_source("source::speakex_test_selected")
                 .unwrap()
                 .unwrap();
             let interrupted = start(source, 3);

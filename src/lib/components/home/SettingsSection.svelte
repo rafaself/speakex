@@ -55,12 +55,6 @@
     ? Math.floor(100 * whisperModelDownload.downloadedBytes / whisperModelDownload.totalBytes)
     : 0;
 
-  $: microphoneMenuOptions = recordingInputOptions.map((option) => ({
-    value: option.value,
-    label: option.label,
-    disabled: option.unavailable ?? false
-  }));
-
   $: recordingShortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcutDraft);
   $: recordingShortcutHelperMessage =
     recordingShortcutCaptureFeedback !== ""
@@ -226,12 +220,14 @@
 
       <section class="settings-section">
         <h3>Microphone</h3>
-        <MenuList
-          label="Microphone"
-          value={selectedMicrophoneValue}
-          options={microphoneMenuOptions}
-          onSelect={onUpdateMicrophone}
-        />
+        {#if recordingInputOptions.length > 0}
+          <MenuList
+            label="Microphone"
+            value={selectedMicrophoneValue}
+            options={recordingInputOptions}
+            onSelect={onUpdateMicrophone}
+          />
+        {/if}
         <p class="status-copy muted-copy">{recordingDevicesStatusMessage}</p>
       </section>
 

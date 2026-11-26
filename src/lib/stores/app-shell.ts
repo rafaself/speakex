@@ -120,29 +120,15 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
 
 const initialAppStatus = appStatusByPhase.idle;
 
-export const defaultRecordingInputOption: RecordingInputOption = {
-  value: "default",
-  label: "System default microphone",
-  isDefault: true
-};
-
-export function createRecordingInputOptions(
+export function resolveRecordingInput(
   devices: RecordingInputDeviceLike[],
-  selectedMicrophone: string
-): RecordingInputOption[] {
-  if (devices.length === 0) {
-    return selectedMicrophone === "default"
-      ? [defaultRecordingInputOption]
-      : [
-          {
-            value: selectedMicrophone,
-            label: "Saved microphone (unavailable)",
-            isDefault: false,
-            unavailable: true
-          }
-        ];
-  }
+  preferred: string
+): RecordingInputDeviceLike | undefined {
+  const savedDevice = preferred === "default" ? undefined : devices.find((device) => device.name === preferred);
+  return savedDevice ?? devices.find((device) => device.isDefault) ?? devices[0];
+}
 
+export function createRecordingInputOptions(devices: RecordingInputDeviceLike[]): RecordingInputOption[] {
   const options: RecordingInputOption[] = [];
   const knownValues = new Set<string>();
 
@@ -153,19 +139,9 @@ export function createRecordingInputOptions(
 
     options.push({
       value: device.name,
-      label: device.label,
-      isDefault: device.isDefault
+      label: device.label
     });
     knownValues.add(device.name);
-  }
-
-  if (selectedMicrophone !== "default" && !knownValues.has(selectedMicrophone)) {
-    options.push({
-      value: selectedMicrophone,
-      label: "Saved microphone (unavailable)",
-      isDefault: false,
-      unavailable: true
-    });
   }
 
   return options;
@@ -234,5 +210,4 @@ export const cloudLanguageOptions = [
 
 export const activeSection = writable<AppSection>("recording");
 export const appStatus = createAppStatusStore();
-export const recordingInputOptions = writable<RecordingInputOption[]>([defaultRecordingInputOption]);
 export const settingsDraft = createSettingsDraftStore();

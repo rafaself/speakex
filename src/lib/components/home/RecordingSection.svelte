@@ -9,6 +9,8 @@
 
   export let transcriptTitle = "";
   export let transcriptPreview = "";
+  export let showRecordingError = false;
+  export let microphoneMessage = "";
   export let outcomeWarnings: string[] = [];
   export let isRecordingActive = false;
   export let isRunningTranscription = false;
@@ -222,6 +224,8 @@
           <p class="card-copy">{transcriptPreview}</p>
         {/if}
       </div>
+    {:else if showRecordingError}
+      <p class="warning-note" role="alert">{transcriptPreview}</p>
     {/if}
 
     {#if outcomeWarnings.length > 0}
@@ -263,6 +267,10 @@
         </dl>
         <p class="path-copy">{recordedAudio.path}</p>
       </div>
+    {/if}
+
+    {#if microphoneMessage && !isRecordingActive}
+      <p class="warning-note" role="status">{microphoneMessage}</p>
     {/if}
 
     {#if providerError}

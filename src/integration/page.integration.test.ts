@@ -7,8 +7,6 @@ import { createDefaultAppSettings, normalizeStoredAppSettings, toStoredAppSettin
 import {
   activeSection,
   appStatus,
-  defaultRecordingInputOption,
-  recordingInputOptions,
   settingsDraft
 } from "$lib/stores/app-shell";
 import Page from "../routes/+page.svelte";
@@ -87,7 +85,6 @@ vi.mock("$lib/native/secret-store", () => ({
 function resetAppStores() {
   activeSection.set("recording");
   appStatus.reset();
-  recordingInputOptions.set([defaultRecordingInputOption]);
   settingsDraft.reset();
 }
 
@@ -279,6 +276,78 @@ describe("+page integration", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(screen.getByText(/Preferences are stored locally/i)).toBeTruthy();
     expect(await screen.findByText("Auto-detect (English (US))")).toBeTruthy();
+  });
+
+  it("shows only connected microphones and returns to the saved input after reconnecting", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const user = userEvent.setup();
+    const backup = { name: "backup", label: "Backup Mic", isDefault: false };
+    const systemDefault = { name: "built-in", label: "Built-in Mic", isDefault: true };
+    const saved = { name: "usb", label: "USB Mic", isDefault: false };
+    settingsMocks.loadAppSettings.mockResolvedValue({
+      ...createDefaultAppSettings(),
+      selectedMicrophone: saved.name
+    });
+    recordingMocks.listRecordingInputDevices.mockResolvedValue([backup, systemDefault]);
+    recordingMocks.startRecording.mockResolvedValue({ id: "session-1", inputDeviceName: systemDefault.label });
+    const mounted = render(Page);
+    const sidebar = within(screen.getByRole("complementary"));
+
+    try {
+      await user.click(sidebar.getByRole("button", { name: "Settings" }));
+
+      expect(await screen.findByText("Saved microphone disconnected. Using Built-in Mic.")).toBeVisible();
+      const microphone = screen.getByRole("button", { name: "Microphone" });
+      expect(microphone).toHaveTextContent("Built-in Mic");
+      await user.click(microphone);
+      expect(screen.getByRole("option", { name: "Built-in Mic" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("option", { name: "Backup Mic" })).toBeVisible();
+      expect(screen.queryByRole("option", { name: "USB Mic" })).toBeNull();
+
+      await user.click(sidebar.getByRole("button", { name: "Recording" }));
+      const start = screen.getByRole("button", { name: "Start recording" });
+      expect(start).toBeEnabled();
+      await user.click(start);
+      expect(recordingMocks.startRecording).toHaveBeenCalledWith(saved.name);
+
+      await user.click(sidebar.getByRole("button", { name: "Settings" }));
+      recordingMocks.listRecordingInputDevices.mockResolvedValue([backup, systemDefault, saved]);
+      await vi.advanceTimersByTimeAsync(3000);
+
+      await waitFor(() => expect(screen.getByRole("button", { name: "Microphone" })).toHaveTextContent("USB Mic"));
+      expect(screen.queryByText(/Saved microphone disconnected/)).toBeNull();
+      expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+    } finally {
+      mounted.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("disables recording and hides the microphone picker when there are no live inputs", async () => {
+    const user = userEvent.setup();
+    recordingMocks.listRecordingInputDevices.mockResolvedValue([]);
+    render(Page);
+
+    expect(await screen.findByText("Connect a microphone to start recording.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start recording" })).toBeDisabled();
+
+    await user.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("No microphones are available right now.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Microphone" })).toBeNull();
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it("shows a native startup failure while a microphone is still available", async () => {
+    const user = userEvent.setup();
+    recordingMocks.startRecording.mockRejectedValue("failed to start recording: microphone is busy");
+    render(Page);
+
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Recording could not start: microphone is busy.");
+    expect(start).toBeEnabled();
   });
 
   it("loads history, shows transcript details, and clears the list", async () => {

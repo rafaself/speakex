@@ -42,11 +42,6 @@ function createControllerHarness() {
     settingsDraft: createDefaultAppSettings(),
     settingsState: "idle" as "idle" | "loading" | "saving" | "error",
     settingsError: "",
-    availableRecordingDevices: [{ name: "USB Mic", label: "USB Mic", isDefault: true }],
-    recordingInputOptionsArgs: null as {
-      devices: Array<{ name: string; label: string; isDefault: boolean }>;
-      selectedMicrophone: string;
-    } | null,
     providerApiKeyDraft: "",
     providerReady: false,
     providerReadinessState: "missing" as "loading" | "present" | "missing" | "error",
@@ -76,10 +71,6 @@ function createControllerHarness() {
     },
     setSettingsError: (value) => {
       state.settingsError = value;
-    },
-    getAvailableRecordingDevices: () => state.availableRecordingDevices,
-    setRecordingInputOptions: (devices, selectedMicrophone) => {
-      state.recordingInputOptionsArgs = { devices, selectedMicrophone };
     },
     getActiveRecordingSession: () => false,
     getAppStatusPhase: () => "idle",
@@ -147,7 +138,7 @@ describe("createSettingsController", () => {
     expect(state.settingsState).toBe("idle");
   });
 
-  it("persists settings and refreshes input options with the saved microphone", async () => {
+  it("persists the selected microphone and refreshes idle status", async () => {
     settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
 
     const { controller, state } = createControllerHarness();
@@ -162,10 +153,6 @@ describe("createSettingsController", () => {
       ...createDefaultAppSettings(),
       selectedMicrophone: "USB Mic",
       defaultLanguage: "pt-BR"
-    });
-    expect(state.recordingInputOptionsArgs).toEqual({
-      devices: [{ name: "USB Mic", label: "USB Mic", isDefault: true }],
-      selectedMicrophone: "USB Mic"
     });
     expect(state.idleStatusSyncs).toBe(1);
     expect(state.settingsState).toBe("idle");

@@ -6,7 +6,7 @@ type RecordingDevicesState = "loading" | "ready" | "error";
 interface IdleStatusOptions {
   recordingDevicesState: RecordingDevicesState;
   recordingDevicesError: string;
-  selectedMicrophoneUnavailable: boolean;
+  hasRecordingInput: boolean;
   selectedMicrophoneLabel: string;
   detail?: string;
 }
@@ -20,8 +20,8 @@ export function buildIdleDetail(options: IdleStatusOptions): string {
     return `Unable to load recording inputs: ${options.recordingDevicesError}`;
   }
 
-  if (options.selectedMicrophoneUnavailable) {
-    return "The saved microphone is not currently available. Pick one of the loaded inputs before starting a recording.";
+  if (!options.hasRecordingInput) {
+    return "No microphones are available right now.";
   }
 
   return `Ready to record from ${options.selectedMicrophoneLabel}. Stop keeps the audio file so you can transcribe when you are ready.`;
@@ -33,8 +33,8 @@ export function buildIdleAppStatus(options: IdleStatusOptions): AppStatus {
     transcriptPreview:
       options.recordingDevicesState === "error"
         ? "Microphone loading failed. Retry device loading while recording is unavailable."
-        : options.selectedMicrophoneUnavailable
-          ? "Choose an available microphone before starting a recording. Your saved selection stays in place until you update it."
+        : options.recordingDevicesState === "ready" && !options.hasRecordingInput
+          ? "Connect a microphone to start recording."
           : "Start a recording to capture a temporary audio file locally, then transcribe when you are ready.",
     inputLabel: options.selectedMicrophoneLabel,
     durationLabel: "—",

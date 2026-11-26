@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::app_settings::load_selected_microphone_name;
-use crate::recorder::{RecorderPhase, RecorderService, RecorderSnapshot, RecordingInputDevice};
+use crate::recorder::{RecorderPhase, RecorderService, RecorderSnapshot};
 use tauri::{
     menu::{MenuBuilder, MenuItem, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -70,10 +70,10 @@ enum ToggleRecordingAction {
 }
 
 impl RecordingTrayMenuState {
-    fn from_snapshot(snapshot: &RecorderSnapshot, preferred_input_available: bool) -> Self {
+    fn from_snapshot(snapshot: &RecorderSnapshot, input_available: bool) -> Self {
         match snapshot.phase {
             RecorderPhase::Idle => Self {
-                start_enabled: preferred_input_available,
+                start_enabled: input_available,
                 stop_enabled: false,
                 cancel_enabled: false,
             },
@@ -167,22 +167,25 @@ pub fn sync_recording_menu_for_snapshot<R: Runtime>(
     app: &AppHandle<R>,
     snapshot: &RecorderSnapshot,
 ) -> Result<(), String> {
-    let preferred_input_available = if snapshot.phase == RecorderPhase::Idle {
+    let input_available = if snapshot.phase == RecorderPhase::Idle {
         let Some(recorder_service) = app.try_state::<RecorderService>() else {
             return Ok(());
         };
 
-        preferred_input_available(app, recorder_service.inner()).unwrap_or_else(|_| {
-            eprintln!("failed to refresh tray microphone availability");
-            true
-        })
+        recorder_service
+            .list_input_devices()
+            .map(|devices| !devices.is_empty())
+            .unwrap_or_else(|error| {
+                eprintln!("failed to refresh tray microphone availability: {error}");
+                false
+            })
     } else {
         true
     };
 
     apply_recording_menu_state(
         app,
-        RecordingTrayMenuState::from_snapshot(snapshot, preferred_input_available),
+        RecordingTrayMenuState::from_snapshot(snapshot, input_available),
     )
 }
 
@@ -294,7 +297,7 @@ fn handle_start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> 
     };
 
     recorder_service
-        .start(load_preferred_microphone_name(app))
+        .start(load_selected_microphone_name(app))
         .map(|_| ())
         .map_err(|error| format!("failed to start recording from tray: {error}"))
 }
@@ -339,43 +342,6 @@ fn toggle_recording_action(phase: RecorderPhase) -> Option<ToggleRecordingAction
         RecorderPhase::Idle => Some(ToggleRecordingAction::Start),
         RecorderPhase::Recording => Some(ToggleRecordingAction::Stop),
         RecorderPhase::Starting | RecorderPhase::Stopping | RecorderPhase::Cancelling => None,
-    }
-}
-
-fn preferred_input_available<R: Runtime>(
-    app: &AppHandle<R>,
-    recorder_service: &RecorderService,
-) -> Result<bool, String> {
-    let devices = recorder_service
-        .list_input_devices()
-        .map_err(|error| format!("failed to load recording inputs for tray: {error}"))?;
-
-    Ok(is_preferred_microphone_available(
-        load_preferred_microphone_name(app).as_deref(),
-        &devices,
-    ))
-}
-
-fn load_preferred_microphone_name<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
-    load_selected_microphone_name(app)
-}
-
-fn normalize_preferred_microphone_name(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && *value != "default")
-        .map(ToOwned::to_owned)
-}
-
-fn is_preferred_microphone_available(
-    preferred_microphone_name: Option<&str>,
-    available_devices: &[RecordingInputDevice],
-) -> bool {
-    match normalize_preferred_microphone_name(preferred_microphone_name) {
-        Some(preferred_microphone_name) => available_devices
-            .iter()
-            .any(|device| device.name == preferred_microphone_name),
-        None => available_devices.iter().any(|device| device.is_default),
     }
 }
 
@@ -505,45 +471,6 @@ mod tests {
                 }
             );
         }
-    }
-
-    #[test]
-    fn normalizes_preferred_microphone_name() {
-        assert_eq!(normalize_preferred_microphone_name(None), None);
-        assert_eq!(normalize_preferred_microphone_name(Some("")), None);
-        assert_eq!(normalize_preferred_microphone_name(Some("  ")), None);
-        assert_eq!(normalize_preferred_microphone_name(Some("default")), None);
-        assert_eq!(
-            normalize_preferred_microphone_name(Some("  Podcast Mic  ")),
-            Some("Podcast Mic".to_string())
-        );
-    }
-
-    #[test]
-    fn detects_preferred_microphone_availability() {
-        let devices = vec![
-            RecordingInputDevice {
-                name: "Built-in Mic".to_string(),
-                label: "Built-in Mic".to_string(),
-                is_default: true,
-            },
-            RecordingInputDevice {
-                name: "Podcast Mic".to_string(),
-                label: "Podcast Mic".to_string(),
-                is_default: false,
-            },
-        ];
-
-        assert!(is_preferred_microphone_available(None, &devices));
-        assert!(is_preferred_microphone_available(Some("default"), &devices));
-        assert!(is_preferred_microphone_available(
-            Some("Podcast Mic"),
-            &devices
-        ));
-        assert!(!is_preferred_microphone_available(
-            Some("Unavailable Mic"),
-            &devices
-        ));
     }
 
     #[test]

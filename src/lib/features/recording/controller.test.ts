@@ -39,10 +39,6 @@ function createControllerHarness() {
     availableRecordingDevices: [] as Array<{ name: string; label: string; isDefault: boolean }>,
     recordingDevicesState: "loading" as "loading" | "ready" | "error",
     recordingDevicesError: "",
-    recordingInputOptionsArgs: null as {
-      devices: Array<{ name: string; label: string; isDefault: boolean }>;
-      selected: string;
-    } | null,
     activeRecordingSession: null as { id: string; inputDeviceName: string } | null,
     appStatus: null as ReturnType<typeof import("$lib/stores/app-shell").getAppStatusForPhase> | null,
     idleStatusMessage: null as string | null,
@@ -72,7 +68,6 @@ function createControllerHarness() {
   };
 
   const controller = createRecordingController({
-    getSettingsDraft: () => state.settingsDraft,
     getAvailableRecordingDevices: () => state.availableRecordingDevices,
     setAvailableRecordingDevices: (value) => {
       state.availableRecordingDevices = value;
@@ -82,9 +77,6 @@ function createControllerHarness() {
     },
     setRecordingDevicesError: (value) => {
       state.recordingDevicesError = value;
-    },
-    setRecordingInputOptions: (devices, selectedMicrophone) => {
-      state.recordingInputOptionsArgs = { devices, selected: selectedMicrophone };
     },
     getActiveRecordingSession: () => state.activeRecordingSession,
     setActiveRecordingSession: (value) => {
@@ -99,7 +91,6 @@ function createControllerHarness() {
       state.idleStatusMessage = detail ?? "";
     },
     getSelectedMicrophoneLabel: () => "USB Mic",
-    getSelectedMicrophoneUnavailable: () => false,
     getRecordingCommandState: () => state.recordingCommandState,
     setRecordingCommandState: (value) => {
       state.recordingCommandState = value;
@@ -172,10 +163,6 @@ describe("createRecordingController", () => {
       { name: "USB Mic", label: "USB Mic", isDefault: true }
     ]);
     expect(state.recordingDevicesState).toBe("ready");
-    expect(state.recordingInputOptionsArgs).toEqual({
-      devices: [{ name: "USB Mic", label: "USB Mic", isDefault: true }],
-      selected: "default"
-    });
     expect(state.idleStatusMessage).toBe("");
   });
 
@@ -197,74 +184,17 @@ describe("createRecordingController", () => {
       { name: "Built-in Mic", label: "Built-in Mic", isDefault: true },
       { name: "USB Mic", label: "USB Mic", isDefault: false }
     ]);
-    expect(state.recordingInputOptionsArgs).toEqual({
-      devices: [
-        { name: "Built-in Mic", label: "Built-in Mic", isDefault: true },
-        { name: "USB Mic", label: "USB Mic", isDefault: false }
-      ],
-      selected: "default"
-    });
-
     controller.stopRecordingDevicePolling();
   });
 
-  it("shows an error state when recording cannot start because the microphone is unavailable", async () => {
-    const { state } = createControllerHarness();
-    const controller = createRecordingController({
-      getSettingsDraft: () => state.settingsDraft,
-      getAvailableRecordingDevices: () => state.availableRecordingDevices,
-      setAvailableRecordingDevices: () => undefined,
-      setRecordingDevicesState: () => undefined,
-      setRecordingDevicesError: () => undefined,
-      setRecordingInputOptions: () => undefined,
-      getActiveRecordingSession: () => state.activeRecordingSession,
-      setActiveRecordingSession: () => undefined,
-      getAppStatusPhase: () => "idle",
-      getRecordedAudio: () => null,
-      setAppStatus: (value) => {
-        state.appStatus = value;
-      },
-      syncIdleStatus: () => undefined,
-      getSelectedMicrophoneLabel: () => "Unavailable mic",
-      getSelectedMicrophoneUnavailable: () => true,
-      getRecordingCommandState: () => null,
-      setRecordingCommandState: () => undefined,
-      getCanStartRecording: () => false,
-      getCanDiscardRecording: () => false,
-      getCanConfirmRecordingAndTranscribe: () => false,
-      getCanRunManualTranscription: () => false,
-      getManualSubmission: () => null,
-      getReadyProvider: () => null,
-      setCompletedTranscriptionStatus: () => undefined,
-      resolveSelectedDeviceName: () => null,
-      resolveRecordingLimitMs: () => 900_000,
-      setLatestRecordingStatus: () => undefined,
-      resetTranscriptionRun: () => undefined,
-      setLatestCompletedRecordingMetadata: () => undefined,
-      setLatestTranscript: () => undefined,
-      setLatestManualTranscriptionResult: () => undefined,
-      setActiveTranscriptionCommand: () => undefined,
-      getTranscribableRecordedAudio: () => null,
-      getManualOutcomeSettingsSnapshot: () => ({
-        autoCopy: true,
-        saveAudioFiles: false,
-        saveTranscriptionHistory: false
-      }),
-      loadHistoryEntries: async () => undefined,
-      formatDuration: (value) => String(value ?? "—"),
-      formatFileName: (path) => path,
-      hiddenManualNotificationCompletedMessage: "Completed notification.",
-      hiddenManualNotificationFailedMessage: "Failed notification.",
-      reportErrorLog: vi.fn().mockResolvedValue(undefined)
-    });
+  it("does not start recording when no input is available", async () => {
+    const { controller, state } = createControllerHarness();
+    state.canStartRecording = false;
 
     await controller.beginRecording();
 
     expect(recordingMocks.startRecording).not.toHaveBeenCalled();
-    expect(state.appStatus).toMatchObject({
-      phase: "error",
-      detail: "The saved microphone is unavailable. Choose one of the loaded inputs before starting a recording."
-    });
+    expect(state.appStatus).toBeNull();
   });
 
   it("surfaces a readable summary when starting the recorder fails", async () => {

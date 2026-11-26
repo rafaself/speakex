@@ -57,6 +57,8 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml captures_selected_linux
 
 If the selected source came from a removable module on the private server, set `SPEAKEX_TEST_SELECTED_MODULE` to that module ID to exercise disconnection. Set `SPEAKEX_TEST_EXPECT_REROUTE=1` when the private server moves the stream to its default source. SpeakEx then discards the affected recording. The other case verifies partial WAV preservation.
 
+For the desktop fallback check, select `speakex_test_selected` in Settings, then remove it while the recorder is idle. Confirm the picker excludes it and start a recording from the window, tray, and shortcut in turn. Each recording should use `speakex_test_default`. Remove the remaining input to check the disabled recording controls, then reconnect the saved source and verify that SpeakEx records from it again.
+
 For CSP, launch the binary from the no-bundle Tauri build in a clean profile. Check the rendered recording and settings views, native settings and recording IPC, and that the WebView blocks inline script injection. This runtime smoke check is separate from the cross-platform compile and test job.
 
 ## Offline Whisper benchmark

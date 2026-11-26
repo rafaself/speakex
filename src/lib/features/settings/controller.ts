@@ -22,15 +22,12 @@ import type {
   ProviderId,
   SettingsDraft
 } from "$lib/types/app-shell";
-import type { RecordingInputDevice } from "$lib/native/recording";
 
 interface SettingsControllerContext {
   getSettingsDraft: () => SettingsDraft;
   patchSettingsDraft: (value: Partial<SettingsDraft>) => void;
   setSettingsState: (state: "idle" | "loading" | "saving" | "error") => void;
   setSettingsError: (message: string) => void;
-  getAvailableRecordingDevices: () => RecordingInputDevice[];
-  setRecordingInputOptions: (devices: RecordingInputDevice[], selectedMicrophone: string) => void;
   getActiveRecordingSession: () => boolean;
   getAppStatusPhase: () => string;
   syncIdleStatus: () => void;
@@ -126,10 +123,6 @@ export function createSettingsController(context: SettingsControllerContext) {
       }
 
       context.patchSettingsDraft(persistedSettings);
-      context.setRecordingInputOptions(
-        context.getAvailableRecordingDevices(),
-        persistedSettings.selectedMicrophone
-      );
 
       if (!context.getActiveRecordingSession() && context.getAppStatusPhase() === "idle") {
         context.syncIdleStatus();
@@ -160,10 +153,9 @@ export function createSettingsController(context: SettingsControllerContext) {
         if (targetChanged) {
           await refreshProviderReadiness();
         }
-        context.setRecordingInputOptions(
-          context.getAvailableRecordingDevices(),
-          lastSavedSettings.selectedMicrophone
-        );
+        if (!context.getActiveRecordingSession() && context.getAppStatusPhase() === "idle") {
+          context.syncIdleStatus();
+        }
       }
 
       if (options.rethrow) {
@@ -309,8 +301,6 @@ export function createSettingsController(context: SettingsControllerContext) {
   }
 
   function updateMicrophone(selectedMicrophone: string) {
-    context.setRecordingInputOptions(context.getAvailableRecordingDevices(), selectedMicrophone);
-
     void persistSettings({
       ...context.getSettingsDraft(),
       selectedMicrophone

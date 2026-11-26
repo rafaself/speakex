@@ -496,7 +496,7 @@ pub enum RecorderError {
         current_phase: RecorderPhase,
     },
     StateUnavailable,
-    DefaultInputDeviceUnavailable,
+    NoInputDevicesAvailable,
     InputDeviceNotFound {
         name: String,
     },
@@ -558,9 +558,7 @@ impl fmt::Display for RecorderError {
                 current_phase
             ),
             Self::StateUnavailable => formatter.write_str("recorder state is unavailable"),
-            Self::DefaultInputDeviceUnavailable => {
-                formatter.write_str("no default audio input device is available")
-            }
+            Self::NoInputDevicesAvailable => formatter.write_str("no microphones are available"),
             Self::InputDeviceNotFound { name } => {
                 write!(formatter, "audio input device '{name}' was not found")
             }
@@ -722,12 +720,40 @@ impl RecorderService {
                 message: error.to_string(),
             }
         })?;
-        let started_capture = self.backend.start_capture(StartRecordingRequest {
-            session_id: session_id.clone(),
-            selected_device_name,
-            recordings_dir: self.recordings_dir.clone(),
-            max_duration: self.max_recording_duration,
-        })?;
+        let preferred = selected_device_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && *name != "default");
+        let devices = self.list_input_devices()?;
+        let selected = resolve_input_device(&devices, preferred)?;
+        let start_capture = |device: &RecordingInputDevice| {
+            self.backend.start_capture(StartRecordingRequest {
+                session_id: session_id.clone(),
+                selected_device_name: device.name.clone(),
+                recordings_dir: self.recordings_dir.clone(),
+                max_duration: self.max_recording_duration,
+            })
+        };
+        let started_capture = match start_capture(selected) {
+            Err(
+                error @ (RecorderError::InputDeviceNotFound { .. }
+                | RecorderError::SystemAudioQueryFailed { .. }
+                | RecorderError::InputDeviceEnumerationFailed { .. }
+                | RecorderError::InputDeviceNameUnavailable { .. }
+                | RecorderError::InputDeviceConfigUnavailable { .. }
+                | RecorderError::AudioStreamBuildFailed { .. }
+                | RecorderError::AudioStreamStartFailed { .. }),
+            ) => {
+                let Ok(devices) = self.list_input_devices() else {
+                    return Err(error);
+                };
+                if devices.iter().any(|device| device.name == selected.name) {
+                    return Err(error);
+                }
+                start_capture(resolve_input_device(&devices, preferred)?)?
+            }
+            result => result?,
+        };
         let session =
             RecordingSession::new(session_id, started_capture, self.max_recording_duration);
 
@@ -803,9 +829,21 @@ impl RecorderService {
     }
 }
 
+fn resolve_input_device<'a>(
+    devices: &'a [RecordingInputDevice],
+    preferred: Option<&str>,
+) -> Result<&'a RecordingInputDevice, RecorderError> {
+    devices
+        .iter()
+        .find(|device| Some(device.name.as_str()) == preferred)
+        .or_else(|| devices.iter().find(|device| device.is_default))
+        .or_else(|| devices.first())
+        .ok_or(RecorderError::NoInputDevicesAvailable)
+}
+
 struct StartRecordingRequest {
     session_id: String,
-    selected_device_name: Option<String>,
+    selected_device_name: String,
     recordings_dir: PathBuf,
     max_duration: Duration,
 }
@@ -863,7 +901,7 @@ impl CpalRecordingBackend {
         request: StartRecordingRequest,
     ) -> Result<StartedRecordingCapture, RecorderError> {
         let host = self.host();
-        let selected_device = select_input_device(&host, request.selected_device_name.as_deref())?;
+        let selected_device = select_input_device(&host, &request.selected_device_name)?;
         let input_device_name = read_device_name(&selected_device)?;
         let supported_config = selected_device.default_input_config().map_err(|error| {
             RecorderError::InputDeviceConfigUnavailable {
@@ -966,24 +1004,36 @@ impl RecordingBackend for CpalRecordingBackend {
         }
 
         let host = self.host();
-        let default_name = host
-            .default_input_device()
-            .map(|device| read_device_name(&device))
-            .transpose()?;
-        let devices = host
+        let default_device = host.default_input_device();
+        let default_name = default_device
+            .as_ref()
+            .and_then(|device| read_device_name(device).ok());
+        let mut devices = host
             .input_devices()
             .map_err(|error| RecorderError::InputDeviceEnumerationFailed {
                 message: error.to_string(),
             })?
-            .map(|device| {
-                let name = read_device_name(&device)?;
-                Ok(RecordingInputDevice {
-                    is_default: default_name.as_deref() == Some(name.as_str()),
+            .filter_map(|device| read_device_name(&device).ok())
+            .map(|name| RecordingInputDevice {
+                is_default: default_name.as_deref() == Some(name.as_str()),
+                label: name.clone(),
+                name,
+            })
+            .collect::<Vec<_>>();
+
+        if let Some(name) = default_name.filter(|_| {
+            !devices.iter().any(|device| device.is_default)
+                && default_device.is_some_and(|device| device.default_input_config().is_ok())
+        }) {
+            devices.insert(
+                0,
+                RecordingInputDevice {
                     label: name.clone(),
                     name,
-                })
-            })
-            .collect::<Result<Vec<_>, RecorderError>>()?;
+                    is_default: true,
+                },
+            );
+        }
 
         Ok(devices)
     }
@@ -993,10 +1043,9 @@ impl RecordingBackend for CpalRecordingBackend {
         request: StartRecordingRequest,
     ) -> Result<StartedRecordingCapture, RecorderError> {
         #[cfg(target_os = "linux")]
-        let request = match linux::select_source(request.selected_device_name.as_deref())? {
-            Some(source) => return linux::start_capture(request, source),
-            None => request,
-        };
+        if let Some(source) = linux::select_source(&request.selected_device_name)? {
+            return linux::start_capture(request, source);
+        }
 
         self.build_capture(request)
     }
@@ -1162,9 +1211,10 @@ fn run_capture_thread(
         control: control_receiver,
         result: result_sender,
     } = channels;
+    let mut file_created = false;
     let setup_result = (|| -> Result<(Stream, Arc<Mutex<CaptureSharedState>>), RecorderError> {
         let host = cpal::default_host();
-        let device = select_input_device(&host, Some(input_device_name.as_str()))?;
+        let device = select_input_device(&host, &input_device_name)?;
         let supported_config = device.default_input_config().map_err(|error| {
             RecorderError::InputDeviceConfigUnavailable {
                 device_name: input_device_name.clone(),
@@ -1176,6 +1226,7 @@ fn run_capture_thread(
             supported_config.sample_rate().0,
             supported_config.channels(),
         )?;
+        file_created = true;
         let shared_state = Arc::new(Mutex::new(CaptureSharedState::new(writer)));
         let stream = build_input_stream(
             &device,
@@ -1196,6 +1247,11 @@ fn run_capture_thread(
     let (stream, shared_state) = match setup_result {
         Ok(value) => value,
         Err(error) => {
+            let error = if file_created {
+                cleanup_unstarted_recording(&audio_path, error)
+            } else {
+                error
+            };
             let _ = startup_sender.send(Err(error));
             return;
         }
@@ -1299,36 +1355,31 @@ fn cancel_capture_file(
     }
 }
 
-fn select_input_device(
-    host: &cpal::Host,
-    selected_device_name: Option<&str>,
-) -> Result<cpal::Device, RecorderError> {
-    if let Some(selected_device_name) = selected_device_name {
-        let trimmed_device_name = selected_device_name.trim();
-        if trimmed_device_name.is_empty() {
-            return host
-                .default_input_device()
-                .ok_or(RecorderError::DefaultInputDeviceUnavailable);
-        }
+fn cleanup_unstarted_recording(path: &Path, startup_error: RecorderError) -> RecorderError {
+    match crate::recording_files::remove_recording(path) {
+        Ok(()) => startup_error,
+        Err(error) => RecorderError::RecordingDeleteFailed {
+            path: path.to_owned(),
+            message: error.to_string(),
+        },
+    }
+}
 
-        return host
-            .input_devices()
-            .map_err(|error| RecorderError::InputDeviceEnumerationFailed {
-                message: error.to_string(),
-            })?
-            .find_map(|device| match read_device_name(&device) {
-                Ok(device_name) if device_name == trimmed_device_name => Some(Ok(device)),
-                Ok(_) => None,
-                Err(error) => Some(Err(error)),
-            })
-            .transpose()?
-            .ok_or_else(|| RecorderError::InputDeviceNotFound {
-                name: trimmed_device_name.to_string(),
-            });
+fn select_input_device(host: &cpal::Host, name: &str) -> Result<cpal::Device, RecorderError> {
+    let has_name =
+        |device: &cpal::Device| read_device_name(device).is_ok_and(|value| value == name);
+    if let Some(device) = host.default_input_device().filter(has_name) {
+        return Ok(device);
     }
 
-    host.default_input_device()
-        .ok_or(RecorderError::DefaultInputDeviceUnavailable)
+    host.input_devices()
+        .map_err(|error| RecorderError::InputDeviceEnumerationFailed {
+            message: error.to_string(),
+        })?
+        .find(has_name)
+        .ok_or_else(|| RecorderError::InputDeviceNotFound {
+            name: name.to_owned(),
+        })
 }
 
 fn read_device_name(device: &cpal::Device) -> Result<String, RecorderError> {
@@ -1492,12 +1543,14 @@ impl WavFileWriter {
                 path: path.to_path_buf(),
                 message: error.to_string(),
             })?;
-        write_wav_header(&mut file, sample_rate_hz, channels, 0).map_err(|error| {
-            RecorderError::RecordingFileCreateFailed {
+        if let Err(error) = write_wav_header(&mut file, sample_rate_hz, channels, 0) {
+            drop(file);
+            let error = RecorderError::RecordingFileCreateFailed {
                 path: path.to_path_buf(),
                 message: error.to_string(),
-            }
-        })?;
+            };
+            return Err(cleanup_unstarted_recording(path, error));
+        }
 
         Ok(Self {
             file,
@@ -1560,10 +1613,11 @@ impl WavFileWriter {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActiveRecordingSession, CancelledRecording, RecorderError, RecorderLifecycle,
-        RecorderPhase, RecorderService, RecorderTransition, RecordingInputDevice, RecordingRuntime,
-        RecordingSession, RuntimeCompletion, StartedRecordingCapture, StoppedRecording,
-        MAX_RECORDING_DURATION, MAX_RECORDING_DURATION_MS,
+        cleanup_unstarted_recording, ActiveRecordingSession, CancelledRecording, RecorderError,
+        RecorderLifecycle, RecorderPhase, RecorderService, RecorderTransition,
+        RecordingInputDevice, RecordingRuntime, RecordingSession, RuntimeCompletion,
+        StartedRecordingCapture, StoppedRecording, MAX_RECORDING_DURATION,
+        MAX_RECORDING_DURATION_MS,
     };
     use crate::transcription::AudioInput;
     use std::fs::{self, File};
@@ -1571,7 +1625,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     };
 
     static NEXT_TEST_DIRECTORY_NUMBER: AtomicU64 = AtomicU64::new(1);
@@ -1600,9 +1654,10 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Default)]
+    #[derive(Default)]
     struct FakeRecordingBackend {
-        devices: Vec<RecordingInputDevice>,
+        devices: Mutex<Vec<RecordingInputDevice>>,
+        start_failure: Mutex<Option<(RecorderError, bool)>>,
         create_file_on_start: bool,
         limit_reached_on_poll: bool,
     }
@@ -1610,7 +1665,8 @@ mod tests {
     impl FakeRecordingBackend {
         fn with_devices(devices: Vec<RecordingInputDevice>) -> Self {
             Self {
-                devices,
+                devices: Mutex::new(devices),
+                start_failure: Mutex::new(None),
                 create_file_on_start: true,
                 limit_reached_on_poll: false,
             }
@@ -1619,25 +1675,34 @@ mod tests {
 
     impl super::RecordingBackend for FakeRecordingBackend {
         fn list_input_devices(&self) -> Result<Vec<RecordingInputDevice>, RecorderError> {
-            Ok(self.devices.clone())
+            Ok(self.devices.lock().unwrap().clone())
         }
 
         fn start_capture(
             &self,
             request: super::StartRecordingRequest,
         ) -> Result<StartedRecordingCapture, RecorderError> {
-            let input_device_name = request
-                .selected_device_name
-                .unwrap_or_else(|| "Default Test Microphone".to_string());
+            let input_device_name = request.selected_device_name;
             let audio_path = request
                 .recordings_dir
                 .join(format!("{}.wav", request.session_id));
 
             fs::create_dir_all(&request.recordings_dir).expect("recording directory should exist");
             if self.create_file_on_start {
-                let mut file = File::create(&audio_path).expect("recording file should be created");
+                let mut file =
+                    File::create_new(&audio_path).expect("recording file should be created");
                 file.write_all(b"test-audio")
                     .expect("recording file should be written");
+            }
+
+            if let Some((error, disconnect)) = self.start_failure.lock().unwrap().take() {
+                if disconnect {
+                    self.devices
+                        .lock()
+                        .unwrap()
+                        .retain(|device| device.name != input_device_name);
+                }
+                return Err(cleanup_unstarted_recording(&audio_path, error));
             }
 
             Ok(StartedRecordingCapture {
@@ -1742,6 +1807,112 @@ mod tests {
                 is_default: true,
             }]
         );
+    }
+
+    fn test_input(name: &str, is_default: bool) -> RecordingInputDevice {
+        RecordingInputDevice {
+            name: name.into(),
+            label: name.into(),
+            is_default,
+        }
+    }
+
+    #[test]
+    fn recording_prefers_the_saved_input_and_falls_back_in_device_order() {
+        let backup = test_input("Backup", false);
+        let built_in = test_input("Built-in", true);
+        let usb = test_input("USB", false);
+        let backend = Arc::new(FakeRecordingBackend::with_devices(vec![
+            backup.clone(),
+            built_in.clone(),
+            usb.clone(),
+        ]));
+        let directory = TestDirectory::new("device-fallback");
+        let service = RecorderService::with_backend_and_max_duration(
+            directory.path.clone(),
+            backend.clone(),
+            MAX_RECORDING_DURATION,
+        );
+
+        for (devices, expected) in [
+            (vec![backup.clone(), built_in.clone(), usb.clone()], "USB"),
+            (vec![backup.clone(), built_in], "Built-in"),
+            (vec![backup.clone()], "Backup"),
+            (vec![backup, usb], "USB"),
+        ] {
+            *backend.devices.lock().unwrap() = devices;
+            assert_eq!(
+                service.start(Some("USB".into())).unwrap().input_device_name,
+                expected
+            );
+            service.cancel().unwrap();
+        }
+    }
+
+    #[test]
+    fn recording_without_any_inputs_stays_idle() {
+        let (service, directory) = recorder_service_for_tests_with_backend(
+            "no-inputs",
+            FakeRecordingBackend::with_devices(vec![]),
+            MAX_RECORDING_DURATION,
+        );
+
+        assert_eq!(
+            service.start(Some("USB".into())).unwrap_err(),
+            RecorderError::NoInputDevicesAvailable
+        );
+        assert_eq!(service.snapshot().unwrap().phase, RecorderPhase::Idle);
+        assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn recording_retries_a_disconnected_input_after_cleaning_its_file() {
+        let backend = FakeRecordingBackend::with_devices(vec![
+            test_input("Built-in", true),
+            test_input("USB", false),
+        ]);
+        *backend.start_failure.lock().unwrap() = Some((
+            RecorderError::AudioStreamStartFailed {
+                device_name: "USB".into(),
+                message: "disconnected".into(),
+            },
+            true,
+        ));
+        let (service, directory) = recorder_service_for_tests_with_backend(
+            "disconnect-on-start",
+            backend,
+            MAX_RECORDING_DURATION,
+        );
+
+        assert_eq!(
+            service.start(Some("USB".into())).unwrap().input_device_name,
+            "Built-in"
+        );
+        assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 1);
+        service.cancel().unwrap();
+        assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn recording_returns_the_startup_error_when_its_input_is_still_present() {
+        let backend = FakeRecordingBackend::with_devices(vec![
+            test_input("Built-in", true),
+            test_input("USB", false),
+        ]);
+        let error = RecorderError::AudioStreamStartFailed {
+            device_name: "USB".into(),
+            message: "device is busy".into(),
+        };
+        *backend.start_failure.lock().unwrap() = Some((error.clone(), false));
+        let (service, directory) = recorder_service_for_tests_with_backend(
+            "device-still-present",
+            backend,
+            MAX_RECORDING_DURATION,
+        );
+
+        assert_eq!(service.start(Some("USB".into())).unwrap_err(), error);
+        assert_eq!(service.snapshot().unwrap().phase, RecorderPhase::Idle);
+        assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 0);
     }
 
     #[test]

@@ -8,7 +8,7 @@
   import LogsSection from "$lib/components/home/LogsSection.svelte";
   import RecordingSection from "$lib/components/home/RecordingSection.svelte";
   import SettingsSection from "$lib/components/home/SettingsSection.svelte";
-  import { buildIdleAppStatus, buildIdleDetail as buildHomeIdleDetail } from "$lib/features/home/idle-status";
+  import { buildIdleAppStatus } from "$lib/features/home/idle-status";
   import {
     buildRecordingShortcutStatusMessage,
     buildWhisperLanguageOptions,
@@ -44,10 +44,9 @@
     activeSection,
     appStatus,
     createRecordingInputOptions,
-    defaultRecordingInputOption,
     autoDetectLanguage,
     cloudLanguageOptions,
-    recordingInputOptions,
+    resolveRecordingInput,
     settingsDraft
   } from "$lib/stores/app-shell";
   import type {
@@ -113,11 +112,8 @@
   let windowChrome: ReturnType<typeof connectWindowChrome> = null;
   let isWindowMaximized = false;
 
-  $: effectiveSelectedMicrophoneValue =
-    $settingsDraft.selectedMicrophone === "default"
-      ? ($recordingInputOptions.find((option) => option.isDefault && !(option.unavailable ?? false))?.value ??
-          defaultRecordingInputOption.value)
-      : $settingsDraft.selectedMicrophone;
+  $: recordingInputOptions = createRecordingInputOptions(availableRecordingDevices);
+  $: selectedMicrophone = resolveRecordingInput(availableRecordingDevices, $settingsDraft.selectedMicrophone);
   $: whisperLanguageOptions = buildWhisperLanguageOptions(
     transcriptionProviders.find((provider) => provider.id === "local-whisper")?.languageHints ?? []
   );
@@ -140,20 +136,22 @@
       ? { ...option, label: `Auto-detect (${detectedLanguageLabel})` }
       : option
   );
-  $: selectedMicrophoneOption =
-    $recordingInputOptions.find((option) => option.value === effectiveSelectedMicrophoneValue) ??
-    defaultRecordingInputOption;
-  $: selectedMicrophoneLabel = selectedMicrophoneOption.label;
-  $: selectedMicrophoneUnavailable = selectedMicrophoneOption.unavailable ?? false;
+  $: selectedMicrophoneLabel = selectedMicrophone?.label ?? "No microphone";
   $: isRunningTranscription = activeTranscriptionCommand !== null;
+  $: microphoneFallbackMessage =
+    selectedMicrophone && $settingsDraft.selectedMicrophone !== "default" &&
+    selectedMicrophone.name !== $settingsDraft.selectedMicrophone
+      ? `Saved microphone disconnected. Using ${selectedMicrophone.label}.`
+      : "";
   $: recordingDevicesStatusMessage =
     recordingDevicesState === "loading"
       ? "Loading available microphones…"
       : recordingDevicesState === "error"
         ? recordingDevicesError
-        : availableRecordingDevices.length === 0
+        : !selectedMicrophone
           ? "No microphones are available right now."
-          : `${availableRecordingDevices.length} microphone${availableRecordingDevices.length === 1 ? "" : "s"} ready to use.`;
+          : microphoneFallbackMessage ||
+            `${recordingInputOptions.length} microphone${recordingInputOptions.length === 1 ? "" : "s"} ready to use.`;
   $: settingsStatusMessage =
     settingsState === "loading"
       ? "Loading saved preferences…"
@@ -221,7 +219,7 @@
     recordingCommandState === null &&
     activeRecordingSession === null &&
     !isRunningTranscription &&
-    !selectedMicrophoneUnavailable;
+    selectedMicrophone !== undefined;
   $: canDiscardRecording =
     (activeRecordingSession !== null || transcribableRecordedAudio !== null) &&
     recordingCommandState === null &&
@@ -307,10 +305,6 @@
     },
     setSettingsError: (message) => {
       settingsError = message;
-    },
-    getAvailableRecordingDevices: () => availableRecordingDevices,
-    setRecordingInputOptions: (devices, selectedMicrophone) => {
-      recordingInputOptions.set(createRecordingInputOptions(devices, selectedMicrophone));
     },
     getActiveRecordingSession: () => activeRecordingSession !== null,
     getAppStatusPhase: () => get(appStatus).phase,
@@ -485,18 +479,14 @@
     latestTranscript = null;
   }
 
-  function syncIdleStatus(detail = buildHomeIdleDetail({
-    recordingDevicesState,
-    recordingDevicesError,
-    selectedMicrophoneUnavailable,
-    selectedMicrophoneLabel
-  })) {
+  function syncIdleStatus(detail?: string) {
+    const input = resolveRecordingInput(availableRecordingDevices, get(settingsDraft).selectedMicrophone);
     appStatus.setStatus(
       buildIdleAppStatus({
         recordingDevicesState,
         recordingDevicesError,
-        selectedMicrophoneUnavailable,
-        selectedMicrophoneLabel,
+        hasRecordingInput: input !== undefined,
+        selectedMicrophoneLabel: input?.label ?? "No microphone",
         detail
       })
     );
@@ -518,7 +508,6 @@
   }
 
   const recordingController = createRecordingController({
-    getSettingsDraft: () => get(settingsDraft),
     getAvailableRecordingDevices: () => availableRecordingDevices,
     setAvailableRecordingDevices: (devices) => {
       availableRecordingDevices = devices;
@@ -528,9 +517,6 @@
     },
     setRecordingDevicesError: (message) => {
       recordingDevicesError = message;
-    },
-    setRecordingInputOptions: (devices, selectedMicrophone) => {
-      recordingInputOptions.set(createRecordingInputOptions(devices, selectedMicrophone));
     },
     getActiveRecordingSession: () => activeRecordingSession,
     setActiveRecordingSession: (session) => {
@@ -543,7 +529,6 @@
     },
     syncIdleStatus,
     getSelectedMicrophoneLabel: () => selectedMicrophoneLabel,
-    getSelectedMicrophoneUnavailable: () => selectedMicrophoneUnavailable,
     getRecordingCommandState: () => recordingCommandState,
     setRecordingCommandState: (state) => {
       recordingCommandState = state;
@@ -651,6 +636,12 @@
         canRunManualTranscription={canRunManualTranscription}
         manualTranscriptionActionLabel={manualTranscriptionActionLabel}
         stopRecordingLabel={readyProvider ? `Stop and transcribe with ${readyProvider.label}` : "Stop recording"}
+        microphoneMessage={recordingDevicesState === "error"
+          ? recordingDevicesError
+          : recordingDevicesState === "ready" && !selectedMicrophone
+            ? "Connect a microphone to start recording."
+            : microphoneFallbackMessage}
+        showRecordingError={$appStatus.phase === "error"}
         providerMessage={recordingProviderMessage}
         providerError={providerCatalogError}
         recordingShortcut={activeRecordingShortcut}
@@ -700,8 +691,8 @@
         bind:providerApiKeyDraft
         bind:recordingShortcutDraft
         settingsDraft={$settingsDraft}
-        selectedMicrophoneValue={effectiveSelectedMicrophoneValue}
-        recordingInputOptions={$recordingInputOptions}
+        selectedMicrophoneValue={selectedMicrophone?.name ?? ""}
+        {recordingInputOptions}
         languageOptions={settingsLanguageOptions}
         {selectedLanguage}
         {providerReady}

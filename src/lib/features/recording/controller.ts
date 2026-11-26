@@ -1,4 +1,4 @@
-import { createRecordingInputOptions, getAppStatusForPhase } from "$lib/stores/app-shell";
+import { getAppStatusForPhase } from "$lib/stores/app-shell";
 import {
   cancelRecording,
   discardCompletedRecording,
@@ -19,7 +19,7 @@ import {
   type Transcript
 } from "$lib/native/transcription";
 import type { TranscriptionProvider } from "$lib/settings/schema";
-import type { RecordedAudioMetadata, SettingsDraft } from "$lib/types/app-shell";
+import type { RecordedAudioMetadata } from "$lib/types/app-shell";
 
 import {
   buildActiveRecordingStatus,
@@ -101,12 +101,10 @@ export interface LatestManualOutcomeSettings {
 }
 
 interface RecordingControllerContext {
-  getSettingsDraft: () => SettingsDraft;
   getAvailableRecordingDevices: () => RecordingInputDevice[];
   setAvailableRecordingDevices: (devices: RecordingInputDevice[]) => void;
   setRecordingDevicesState: (state: "loading" | "ready" | "error") => void;
   setRecordingDevicesError: (message: string) => void;
-  setRecordingInputOptions: (options: RecordingInputDevice[], selectedMicrophone: string) => void;
   getActiveRecordingSession: () => ActiveRecordingSession | null;
   setActiveRecordingSession: (session: ActiveRecordingSession | null) => void;
   getAppStatusPhase: () => string;
@@ -114,7 +112,6 @@ interface RecordingControllerContext {
   setAppStatus: (status: ReturnType<typeof getAppStatusForPhase>) => void;
   syncIdleStatus: (detail?: string) => void;
   getSelectedMicrophoneLabel: () => string;
-  getSelectedMicrophoneUnavailable: () => boolean;
   getRecordingCommandState: () => "starting" | "stopping" | "cancelling" | null;
   setRecordingCommandState: (state: "starting" | "stopping" | "cancelling" | null) => void;
   getCanStartRecording: () => boolean;
@@ -147,6 +144,7 @@ interface RecordingControllerContext {
 export function createRecordingController(context: RecordingControllerContext) {
   let recordingStatusPoller: number | null = null;
   let recordingDevicesPoller: number | null = null;
+  let isRefreshingRecordingDevices = false;
   let isRefreshingRecordingStatus = false;
   let lastCompletedSessionId: string | null = null;
   let awaitingCompletedStatus: string | null = null;
@@ -224,6 +222,11 @@ export function createRecordingController(context: RecordingControllerContext) {
     showLoading?: boolean;
     suppressErrors?: boolean;
   }) {
+    if (isRefreshingRecordingDevices) {
+      return;
+    }
+
+    isRefreshingRecordingDevices = true;
     const showLoading = options?.showLoading ?? true;
     const suppressErrors = options?.suppressErrors ?? false;
 
@@ -231,30 +234,27 @@ export function createRecordingController(context: RecordingControllerContext) {
       context.setRecordingDevicesState("loading");
     }
 
-    context.setRecordingDevicesError("");
-
     try {
       const devices = await listRecordingInputDevices();
       const currentDevices = context.getAvailableRecordingDevices();
 
       if (showLoading || !areRecordingDevicesEqual(currentDevices, devices)) {
         context.setAvailableRecordingDevices(devices);
-        context.setRecordingInputOptions(devices, context.getSettingsDraft().selectedMicrophone);
       }
 
+      context.setRecordingDevicesError("");
       context.setRecordingDevicesState("ready");
     } catch (error) {
-      if (suppressErrors) {
-        return;
-      }
-
-      const detail = error instanceof Error ? error.message : "Unable to load recording input devices";
+      const detail = extractErrorDetail(error, "Unable to load recording input devices");
 
       context.setAvailableRecordingDevices([]);
       context.setRecordingDevicesError(detail);
-      context.setRecordingInputOptions([], context.getSettingsDraft().selectedMicrophone);
       context.setRecordingDevicesState("error");
-      reportRecordingError("recording", "Recording devices could not be loaded.", detail);
+      if (!suppressErrors) {
+        reportRecordingError("recording", "Recording devices could not be loaded.", detail);
+      }
+    } finally {
+      isRefreshingRecordingDevices = false;
     }
 
     if (context.getActiveRecordingSession() === null && context.getAppStatusPhase() === "idle") {
@@ -438,21 +438,6 @@ export function createRecordingController(context: RecordingControllerContext) {
 
   async function beginRecording() {
     if (!context.getCanStartRecording()) {
-      if (context.getSelectedMicrophoneUnavailable()) {
-        const detail =
-          "The saved microphone is unavailable. Choose one of the loaded inputs before starting a recording.";
-        context.setAppStatus(
-          getAppStatusForPhase("error", {
-            detail,
-            transcriptPreview:
-              "The recorder was not started because the current microphone selection does not match any available device.",
-            inputLabel: context.getSelectedMicrophoneLabel(),
-            recordedAudio: null
-          })
-        );
-        reportRecordingError("recording", "Recording could not start with the selected microphone.", detail);
-      }
-
       return;
     }
 
@@ -473,7 +458,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       await syncRecorderFromNative(true);
       startRecordingStatusPolling();
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "Unable to start the recorder.";
+      const detail = extractErrorDetail(error, "Unable to start the recorder.");
       const summary = summarizeRecordingFailure(detail);
 
       context.setAppStatus(

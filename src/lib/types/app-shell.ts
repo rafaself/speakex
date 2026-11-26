@@ -46,8 +46,6 @@ export interface AppStatus {
 export interface RecordingInputOption {
   value: string;
   label: string;
-  isDefault: boolean;
-  unavailable?: boolean;
 }
 
 export type ProviderReadinessState = "loading" | "present" | "missing" | "error";
