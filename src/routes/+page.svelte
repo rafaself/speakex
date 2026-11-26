@@ -101,6 +101,7 @@
   let isClearingLogs = false;
   let activeTranscriptionCommand: TranscriptionCommandState = null;
   let latestTranscript: Transcript | null = null;
+  let editedTranscriptText = "";
   let latestManualTranscriptionResult: RunCompletedRecordingTranscriptionResult | null = null;
   let latestCompletedRecordingMetadata: RecordedAudioMetadata | null = null;
   let recordingDevicesState: RecordingDevicesState = "loading";
@@ -128,6 +129,11 @@
   $: detectedLanguageLabel = resolveLanguageOptionLabel(
     detectedLanguageCode, [...cloudLanguageOptions, ...whisperLanguageOptions]
   );
+  $: transcriptLanguage = resolveLanguageOptionLabel(
+    latestTranscript?.language ?? null, [...cloudLanguageOptions, ...whisperLanguageOptions]
+  ) ?? latestTranscript?.language ?? null;
+  $: transcriptProviderLabel = transcriptionProviders.find((provider) => provider.id === latestTranscript?.provider)?.label
+    ?? latestTranscript?.provider ?? "";
   $: settingsLanguageOptions = (useWhisperLanguage
     ? [autoDetectLanguage, ...whisperLanguageOptions]
     : cloudLanguageOptions
@@ -417,7 +423,7 @@
         source: "frontend"
       });
 
-      if (get(activeSection) === "logs") {
+      if (get(activeSection) === "diagnostics") {
         await logsController.loadErrorLogs();
       }
     } catch {
@@ -427,20 +433,13 @@
 
   function resetTranscriptionRun(options: { clearCompletedRecordingMetadata?: boolean } = {}) {
     latestTranscript = null;
+    editedTranscriptText = "";
     latestManualTranscriptionResult = null;
 
     if (options.clearCompletedRecordingMetadata) {
       latestCompletedRecordingMetadata = null;
       completedTranscriptionStatus = null;
     }
-  }
-
-  function resetWorkspace() {
-    recordingController.stopRecordingStatusPolling();
-    latestRecordingStatus = null;
-    activeRecordingSession = null;
-    resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
-    syncIdleStatus();
   }
 
   onMount(() => {
@@ -463,20 +462,9 @@
   function showSection(section: AppSection) {
     activeSection.set(section);
 
-    if (section === "logs") {
+    if (section === "diagnostics") {
       void logsController.loadErrorLogs();
     }
-  }
-
-  function resetWorkspaceView() {
-    if (activeRecordingSession === null && recordingCommandState === null && !isRunningTranscription) {
-      resetWorkspace();
-    }
-    activeSection.set("recording");
-  }
-
-  function clearLatestTranscriptPreview() {
-    latestTranscript = null;
   }
 
   function syncIdleStatus(detail?: string) {
@@ -552,6 +540,12 @@
       latestCompletedRecordingMetadata = value;
     },
     setLatestTranscript: (value) => {
+      if (value === null) {
+        editedTranscriptText = "";
+      } else if (latestTranscript?.text !== value.text || latestTranscript?.provider !== value.provider ||
+          latestTranscript?.model !== value.model) {
+        editedTranscriptText = value.text;
+      }
       latestTranscript = value;
     },
     setLatestManualTranscriptionResult: (value) => {
@@ -597,6 +591,7 @@
       on:mousedown={() => windowChrome?.startDragging()}
       on:dblclick={() => windowChrome?.toggleMaximize()}
     >
+      <img class="window-icon" src="/app-icon.svg" alt="" />
       <span class="window-title">{defaultWindowTitle}</span>
     </button>
 
@@ -615,33 +610,39 @@
 
   <Sidebar
     currentSection={$activeSection}
-    onResetWorkspace={resetWorkspaceView}
     onSelectSection={showSection}
   />
 
   <section class="workspace">
     {#if $activeSection === "recording"}
       <RecordingSection
-        transcriptTitle={$appStatus.transcriptTitle}
-        transcriptPreview={$appStatus.transcriptPreview}
+        workflowError={$appStatus.phase === "error" ? $appStatus.transcriptPreview : ""}
         outcomeWarnings={latestManualTranscriptionResult ? collectOutcomeWarnings(latestManualTranscriptionResult) : []}
-        isRecordingActive={activeRecordingSession !== null}
-        isRunningTranscription={isRunningTranscription}
-        latestTranscript={latestTranscript}
+        recordingSession={activeRecordingSession}
+        recordingStatus={latestRecordingStatus}
+        recordingCommand={recordingCommandState}
+        {isRunningTranscription}
+        isRetryingLocal={canRetryLocalSteps}
+        transcript={latestTranscript}
+        bind:editedText={editedTranscriptText}
+        {transcriptLanguage}
+        {transcriptProviderLabel}
         recordedAudio={displayedRecordedAudio}
         canStartRecording={canStartRecording}
         canDiscardRecording={canDiscardRecording}
         canConfirmRecordingAndTranscribe={canConfirmRecordingAndTranscribe}
         hasTranscribableRecordedAudio={hasTranscribableRecordedAudio}
         canRunManualTranscription={canRunManualTranscription}
+        {canRetryLocalSteps}
         manualTranscriptionActionLabel={manualTranscriptionActionLabel}
-        stopRecordingLabel={readyProvider ? `Stop and transcribe with ${readyProvider.label}` : "Stop recording"}
+        transcriptionProviderOnStop={readyProvider?.label ?? null}
+        microphoneLabel={selectedMicrophone?.label ?? ""}
         microphoneMessage={recordingDevicesState === "error"
           ? recordingDevicesError
           : recordingDevicesState === "ready" && !selectedMicrophone
             ? "Connect a microphone to start recording."
             : microphoneFallbackMessage}
-        showRecordingError={$appStatus.phase === "error"}
+        providerLabel={selectedProvider?.label ?? null}
         providerMessage={recordingProviderMessage}
         providerError={providerCatalogError}
         recordingShortcut={activeRecordingShortcut}
@@ -650,7 +651,6 @@
         onConfirmRecordingAndTranscribe={recordingController.confirmRecordingAndTranscribe}
         onStartManualTranscription={recordingController.startManualTranscription}
         onOpenSettings={() => showSection("settings")}
-        onClearLatestTranscript={clearLatestTranscriptPreview}
       />
     {:else if $activeSection === "history"}
       <HistorySection
@@ -667,16 +667,18 @@
         onSelectHistoryEntry={historyController.selectHistoryEntry}
         onRemoveHistoryEntry={historyController.removeHistoryEntry}
       />
-    {:else if $activeSection === "logs"}
+    {:else if $activeSection === "diagnostics"}
       <LogsSection
         {logsState}
         {logsError}
         {logsEntries}
         {isClearingLogs}
         onClearAllLogs={logsController.clearAllErrorLogs}
+        onBack={() => showSection("settings")}
       />
     {:else if $activeSection === "settings"}
       <SettingsSection
+        onOpenDiagnostics={() => showSection("diagnostics")}
         transcriptionProviders={transcriptionProviders}
         providerCatalogError={providerCatalogError}
         selectedProvider={selectedProvider}
@@ -727,13 +729,19 @@
   }
 
   :global(body) {
+    --ink: #f0f1f6;
+    --muted: #b8bece;
+    --accent: #bbc5ff;
+    --line: #343845;
+    --surface: #242730;
     margin: 0;
     min-width: 320px;
     min-height: 100vh;
     font-family:
       Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background: #212121;
-    color: #ececf1;
+    color-scheme: dark;
+    background: #1c1e25;
+    color: var(--ink);
   }
 
   :global(button) {
@@ -757,11 +765,16 @@
     cursor: default;
   }
 
+  :global(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   .app-shell {
     height: 100vh;
     display: grid;
-    grid-template-columns: 260px 1fr;
-    grid-template-rows: 48px 1fr;
+    grid-template-columns: 190px minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr);
     box-sizing: border-box;
     overflow: hidden;
   }
@@ -771,14 +784,15 @@
     display: grid;
     grid-template-columns: 1fr auto;
     align-items: stretch;
-    min-height: 48px;
-    background: #171717;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    min-height: 44px;
+    background: #17191f;
+    border-bottom: 1px solid var(--line);
   }
 
   .window-drag-region {
     display: flex;
     align-items: center;
+    gap: 0.55rem;
     padding: 0 1rem;
     text-align: left;
     user-select: none;
@@ -790,6 +804,12 @@
     font-weight: 600;
     letter-spacing: 0.01em;
     color: #f3f3f5;
+  }
+
+  .window-icon {
+    width: 1.4rem;
+    height: 1.4rem;
+    flex: none;
   }
 
   .window-controls {
@@ -848,7 +868,7 @@
     content: "";
     position: absolute;
     border: 1.5px solid currentColor;
-    background: #171717;
+    background: #17191f;
   }
 
   .window-control-icon-restore::before {
@@ -887,18 +907,20 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    min-width: 0;
+    overflow: auto;
     position: relative;
-    background: #212121;
+    background: #1c1e25;
   }
 
   :global(.sidebar) {
     min-height: 0;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 650px) {
     .app-shell {
       grid-template-columns: 1fr;
-      grid-template-rows: 48px auto 1fr;
+      grid-template-rows: 44px auto minmax(0, 1fr);
     }
   }
 </style>

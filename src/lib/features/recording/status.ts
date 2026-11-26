@@ -24,6 +24,7 @@ export function buildFallbackRecordingStatus(
     activeSessionId: session.id,
     inputDeviceName: session.inputDeviceName,
     elapsedMs: 0,
+    inputPeak: 0,
     remainingMs: maxDurationMs,
     maxDurationMs,
     limitReached: false,
@@ -81,9 +82,9 @@ export function buildActiveRecordingStatus(args: {
           : args.status.phase === "cancelling"
             ? "Recording is cancelling."
             : "Recording is in progress.",
-    detail: `Audio capture is active and will stop automatically at ${args.formatDuration(args.status.maxDurationMs)}. Use the check button to stop, or X to discard the recording.`,
+    detail: `Audio capture will stop automatically at ${args.formatDuration(args.status.maxDurationMs)}.`,
     transcriptTitle: "Live capture in progress…",
-    transcriptPreview: `Recording session ${args.status.activeSessionId ?? "current"} is saving a temporary audio file locally. Nothing is sent until you confirm it with the check button, including before the duration limit is reached.`,
+    transcriptPreview: "SpeakEx is recording to a temporary local audio file.",
     inputLabel: args.status.inputDeviceName ?? args.selectedMicrophoneLabel,
     durationLabel: buildDurationSummaryLabel(recordingTiming, args),
     recordingTiming,

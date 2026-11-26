@@ -27,6 +27,7 @@ describe("recording status helpers", () => {
       activeSessionId: "session-1",
       inputDeviceName: "USB Mic",
       elapsedMs: 0,
+      inputPeak: 0,
       remainingMs: 90_000,
       maxDurationMs: 90_000,
       limitReached: false,

@@ -113,13 +113,14 @@ fn capture_command(source: &str) -> Result<Command, RecorderError> {
 }
 
 fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadChannels) {
-    let writer = match WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS) {
-        Ok(writer) => writer,
-        Err(error) => {
-            let _ = channels.startup.send(Err(error));
-            return;
-        }
-    };
+    let writer =
+        match WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS, channels.input_peak.clone()) {
+            Ok(writer) => writer,
+            Err(error) => {
+                let _ = channels.startup.send(Err(error));
+                return;
+            }
+        };
 
     let mut child = match capture_command(&source).and_then(|mut command| {
         command
@@ -504,7 +505,9 @@ mod tests {
 
         let path =
             std::env::temp_dir().join(format!("speakex-pcm-reader-{}.wav", std::process::id()));
-        let writer = WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS).unwrap();
+        let peak = Arc::default();
+        let writer =
+            WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS, Arc::clone(&peak)).unwrap();
         let (first_packet, ready) = mpsc::sync_channel(1);
         let writer = copy_pcm(
             ByteReader(std::io::Cursor::new(vec![1, 2, 3, 4, 5])),
@@ -515,6 +518,7 @@ mod tests {
         assert!(ready.try_recv().is_ok());
         assert_eq!(writer.finalize(&path).unwrap(), 48);
         assert_eq!(&fs::read(&path).unwrap()[44..], &[1, 2, 3, 4]);
+        assert_eq!(peak.load(Ordering::Relaxed), 1027);
         fs::remove_file(&path).unwrap();
     }
 

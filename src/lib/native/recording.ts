@@ -16,6 +16,7 @@ export interface RecordingStatus {
   activeSessionId: string | null;
   inputDeviceName: string | null;
   elapsedMs: number | null;
+  inputPeak: number | null;
   remainingMs: number | null;
   maxDurationMs: number;
   limitReached: boolean;

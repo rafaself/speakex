@@ -25,6 +25,7 @@ const recordingMocks = vi.hoisted(() => ({
   stopRecording: vi.fn()
 }));
 const transcriptionMocks = vi.hoisted(() => ({
+  copyTranscript: vi.fn(),
   getCompletedTranscriptionStatus: vi.fn(),
   runCompletedRecordingTranscription: vi.fn()
 }));
@@ -43,6 +44,11 @@ const secretStoreMocks = vi.hoisted(() => ({
   clearProviderApiKey: vi.fn(),
   saveProviderApiKey: vi.fn()
 }));
+const logsMocks = vi.hoisted(() => ({
+  clearErrorLogs: vi.fn(),
+  createErrorLog: vi.fn(),
+  getErrorLogs: vi.fn()
+}));
 
 vi.mock("$lib/native/history", () => ({
   clearHistory: historyMocks.clearHistory,
@@ -60,9 +66,12 @@ vi.mock("$lib/native/recording", () => ({
 }));
 
 vi.mock("$lib/native/transcription", () => ({
+  copyTranscript: transcriptionMocks.copyTranscript,
   getCompletedTranscriptionStatus: transcriptionMocks.getCompletedTranscriptionStatus,
   runCompletedRecordingTranscription: transcriptionMocks.runCompletedRecordingTranscription
 }));
+
+vi.mock("$lib/native/logs", () => logsMocks);
 
 vi.mock("$lib/native/shortcut", () => ({
   applyRecordingShortcut: shortcutMocks.applyRecordingShortcut,
@@ -217,6 +226,7 @@ describe("+page integration", () => {
       activeSessionId: null,
       inputDeviceName: null,
       elapsedMs: null,
+      inputPeak: null,
       remainingMs: null,
       maxDurationMs: 900_000,
       limitReached: false,
@@ -233,6 +243,10 @@ describe("+page integration", () => {
     );
     historyMocks.clearHistory.mockResolvedValue({ deletedCount: 2 });
     historyMocks.deleteTranscription.mockResolvedValue({ deleted: true });
+    logsMocks.clearErrorLogs.mockResolvedValue({ deletedCount: 1 });
+    logsMocks.createErrorLog.mockResolvedValue(undefined);
+    logsMocks.getErrorLogs.mockResolvedValue([]);
+    transcriptionMocks.copyTranscript.mockResolvedValue(undefined);
     transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
       attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
     });
@@ -261,7 +275,7 @@ describe("+page integration", () => {
 
     render(Page);
 
-    await screen.findByRole("heading", { name: "What should we write?" });
+    await screen.findByRole("heading", { name: "Recorder" });
 
     expect(screen.queryByText("Ready to capture a local recording.")).toBeNull();
     expect(screen.queryByText("Status:")).toBeNull();
@@ -269,13 +283,38 @@ describe("+page integration", () => {
     expect(screen.queryByDisplayValue("pong from Rust")).toBeNull();
     expect(await screen.findByText(/Install a Whisper model in/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Start your transcription..." })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "Start recording" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
 
     await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(screen.getByText(/Preferences are stored locally/i)).toBeTruthy();
     expect(await screen.findByText("Auto-detect (English (US))")).toBeTruthy();
+  });
+
+  it("shows diagnostics under Settings and keeps the log actions available", async () => {
+    const user = userEvent.setup();
+    logsMocks.getErrorLogs.mockResolvedValue([{
+      id: "log-1", scope: "recording", source: "app",
+      summary: "Microphone unavailable", detail: "The device disconnected.", createdAt: "2026-04-28T12:00:00Z"
+    }]);
+    render(Page);
+    const navigation = within(screen.getByRole("navigation", { name: "Workspace" }));
+    expect(navigation.getAllByRole("button").map((button) => button.textContent?.trim()))
+      .toEqual(["Recorder", "History", "Settings"]);
+    await user.click(navigation.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Diagnostics" }));
+
+    expect(await screen.findByRole("heading", { name: "Diagnostics" })).toBeVisible();
+    expect(await screen.findByText("The device disconnected.")).toBeVisible();
+    expect(navigation.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(await screen.findByText("No persisted errors yet.")).toBeVisible();
+    expect(logsMocks.clearErrorLogs).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /Back to settings/i }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeVisible();
   });
 
   it("shows only connected microphones and returns to the saved input after reconnecting", async () => {
@@ -304,7 +343,7 @@ describe("+page integration", () => {
       expect(screen.getByRole("option", { name: "Backup Mic" })).toBeVisible();
       expect(screen.queryByRole("option", { name: "USB Mic" })).toBeNull();
 
-      await user.click(sidebar.getByRole("button", { name: "Recording" }));
+      await user.click(sidebar.getByRole("button", { name: "Recorder" }));
       const start = screen.getByRole("button", { name: "Start recording" });
       expect(start).toBeEnabled();
       await user.click(start);
@@ -355,7 +394,7 @@ describe("+page integration", () => {
 
     render(Page);
 
-    await screen.findByRole("heading", { name: "What should we write?" });
+    await screen.findByRole("heading", { name: "Recorder" });
     await user.click(screen.getByRole("button", { name: "History" }));
 
     expect(await screen.findByRole("heading", { name: "History" })).toBeTruthy();
@@ -439,7 +478,7 @@ describe("+page integration", () => {
 
     render(Page);
 
-    await screen.findByRole("heading", { name: "What should we write?" });
+    await screen.findByRole("heading", { name: "Recorder" });
     await user.click(screen.getByRole("button", { name: "Start recording" }));
 
     await waitFor(() => {
@@ -459,13 +498,32 @@ describe("+page integration", () => {
 
   it("requires an explicit action to start the microphone", async () => {
     render(Page);
-    const prompt = await screen.findByRole("button", { name: "Start your transcription..." });
+    const prompt = await screen.findByRole("button", { name: "Start recording" });
     await waitFor(() => expect(prompt).toBeEnabled());
     prompt.focus();
 
     expect(recordingMocks.startRecording).not.toHaveBeenCalled();
     await userEvent.click(prompt);
     await waitFor(() => expect(recordingMocks.startRecording).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps one capture button and uses the elapsed time from the native recorder", async () => {
+    const user = userEvent.setup();
+    recordingMocks.getRecordingStatus.mockResolvedValueOnce({
+      phase: "idle", activeSessionId: null, inputDeviceName: null, elapsedMs: null, inputPeak: null,
+      remainingMs: null, maxDurationMs: 900_000, limitReached: false, lastCompletedSessionId: null
+    }).mockResolvedValue({
+      phase: "recording", activeSessionId: "session-1", inputDeviceName: "USB Mic", elapsedMs: 61_000, inputPeak: 12_000,
+      remainingMs: 839_000, maxDurationMs: 900_000, limitReached: false, lastCompletedSessionId: null
+    });
+    render(Page);
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+
+    expect(await screen.findByRole("button", { name: "Stop recording" })).toBe(start);
+    expect(screen.getByLabelText("Elapsed time")).toHaveTextContent("01:01");
+    expect(screen.getByText("15:00 max")).toBeVisible();
   });
 
   it("stops a recording locally when no provider is selected", async () => {
@@ -489,6 +547,7 @@ describe("+page integration", () => {
       activeSessionId: null,
       inputDeviceName: null,
       elapsedMs: null,
+    inputPeak: null,
       remainingMs: null,
       maxDurationMs: 900_000,
       limitReached: false,
@@ -512,12 +571,12 @@ describe("+page integration", () => {
     await waitFor(() => expect(start).toBeEnabled());
     await user.click(start);
     await user.click(await screen.findByRole("button", { name: "Stop and transcribe with Gemini" }));
-    expect(await screen.findByText("Transcript ready")).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("Transcript ready");
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.selectOptions(screen.getByLabelText("Provider"), "openai");
     expect(await screen.findByLabelText("OpenAI API key saved")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Recording" }));
+    await user.click(screen.getByRole("button", { name: "Recorder" }));
 
     expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledTimes(1);
     await user.click(await screen.findByRole("button", { name: "Transcribe with OpenAI instead" }));
@@ -565,12 +624,12 @@ describe("+page integration", () => {
     expect(await screen.findByLabelText("OpenRouter API key saved")).toBeTruthy();
     expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("openrouter", "openrouter-example-key");
 
-    await user.click(screen.getByRole("button", { name: "Recording" }));
+    await user.click(screen.getByRole("button", { name: "Recorder" }));
     const start = screen.getByRole("button", { name: "Start recording" });
     await waitFor(() => expect(start).toBeEnabled());
     await user.click(start);
     await user.click(await screen.findByRole("button", { name: "Stop and transcribe with OpenRouter" }));
-    expect(await screen.findByText("OpenRouter transcription")).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("OpenRouter transcription");
     expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith(
       "session-1", { kind: "transcribe", expectedProvider: "openrouter" }
     );
@@ -620,7 +679,7 @@ describe("+page integration", () => {
     expect(settingsMocks.getTranscriptionProviderReadiness).toHaveBeenLastCalledWith("local-whisper", "tiny-q5_1");
     expect(secretStoreMocks.saveProviderApiKey).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Recording" }));
+    await user.click(screen.getByRole("button", { name: "Recorder" }));
     expect(await screen.findByRole("button", { name: "Transcribe with Local Whisper" })).toBeEnabled();
     expect(recordingMocks.startRecording).toHaveBeenCalledTimes(1);
   });
@@ -648,7 +707,7 @@ describe("+page integration", () => {
     await user.click(await screen.findByRole("button", { name: "Start recording" }));
     await user.click(await screen.findByRole("button", { name: "Stop and transcribe with Gemini" }));
 
-    expect(await screen.findByText("Recovered text")).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("Recovered text");
     expect(screen.getByRole("status")).toHaveTextContent("Gemini file deletion could not be confirmed.");
     const retry = screen.getByRole("button", { name: "Retry local save" });
     transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValueOnce({
@@ -656,8 +715,45 @@ describe("+page integration", () => {
     });
     await user.click(retry);
 
-    expect(await screen.findByText("Transcript ready")).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("Transcript ready");
     expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenNthCalledWith(2, "session-1", { kind: "retryLocal" });
+  });
+
+  it("copies the edited transcript and keeps the draft if the next recording fails to start", async () => {
+    const user = userEvent.setup();
+    settingsMocks.loadAppSettings.mockResolvedValue({ ...createDefaultAppSettings(), provider: "gemini" });
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
+    render(Page);
+
+    const start = screen.getByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await user.click(await screen.findByRole("button", { name: "Stop and transcribe with Gemini" }));
+    const editor = await screen.findByRole("textbox", { name: "Transcript" });
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    await fireEvent.input(editor, { target: { value: "Edited text for the clipboard." } });
+
+    const navigation = within(screen.getByRole("navigation", { name: "Workspace" }));
+    await user.click(navigation.getByRole("button", { name: "History" }));
+    await user.click(navigation.getByRole("button", { name: "Recorder" }));
+    expect(screen.getByRole("textbox", { name: "Transcript" })).toHaveValue("Edited text for the clipboard.");
+
+    await user.click(screen.getByRole("button", { name: "Record again" }));
+    expect(screen.getByRole("button", { name: "Start new recording" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(recordingMocks.startRecording).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Copy text" }));
+    expect(transcriptionMocks.copyTranscript).toHaveBeenCalledWith("Edited text for the clipboard.");
+    expect(await screen.findByText("Copied to clipboard")).toBeVisible();
+    recordingMocks.startRecording.mockRejectedValueOnce("failed to start recording: microphone is busy");
+    await user.click(screen.getByRole("button", { name: "Record again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("microphone is busy");
+    expect(screen.getByRole("textbox", { name: "Transcript" })).toHaveValue("Edited text for the clipboard.");
+
+    await user.click(screen.getByRole("button", { name: "Record again" }));
+    expect(await screen.findByRole("button", { name: "Stop and transcribe with Gemini" })).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("shows the detected language inside the auto-detect option label", async () => {
@@ -667,7 +763,7 @@ describe("+page integration", () => {
 
     render(Page);
 
-    await screen.findByRole("heading", { name: "What should we write?" });
+    await screen.findByRole("heading", { name: "Recorder" });
     await user.click(screen.getByRole("button", { name: "Start recording" }));
 
     await waitFor(() => {
@@ -680,7 +776,7 @@ describe("+page integration", () => {
       expect(recordingMocks.stopRecording).toHaveBeenCalledTimes(1);
     });
 
-    expect(await screen.findByText("Transcript ready")).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("Transcript ready");
 
     await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 
@@ -707,7 +803,7 @@ describe("+page integration", () => {
 
     render(Page);
 
-    await screen.findByRole("heading", { name: "What should we write?" });
+    await screen.findByRole("heading", { name: "Recorder" });
     await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 
     expect(screen.getByLabelText("Gemini API key saved")).toBeTruthy();

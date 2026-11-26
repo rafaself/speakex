@@ -14,6 +14,8 @@ Settings gets the provider catalog and readiness from Rust. The selected provide
 
 The Settings microphone picker shows connected inputs and selects the one SpeakEx will use for the next recording. When the saved input is disconnected, Settings names the temporary replacement. SpeakEx returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
 
+Recorder, History, and Settings are the primary destinations. Settings links to Diagnostics. The recorder keeps the start and stop control in the same position and displays elapsed time and peak levels reported by the native recorder. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
+
 ## Tests
 
 Feature tests live beside their controllers and presenters. `src/integration/page.integration.test.ts` exercises the composed workspace, including local-only recording, provider selection, explicit resubmission, warnings, and local retry. The Tauri WebView and CSP need a native smoke test in addition to the JavaScript suite.

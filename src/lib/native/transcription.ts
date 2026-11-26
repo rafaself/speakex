@@ -36,6 +36,10 @@ export interface CompletedTranscriptionStatus {
   canRetryLocalSteps: boolean;
 }
 
+export function copyTranscript(text: string): Promise<void> {
+  return invoke<void>("copy_transcript", { text });
+}
+
 export async function runCompletedRecordingTranscription(
   sessionId: string,
   submission: RecordingSubmission

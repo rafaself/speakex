@@ -114,6 +114,7 @@ pub fn run() {
             commands::settings::get_transcription_provider_readiness,
             commands::settings::install_whisper_model,
             commands::settings::clear_provider_api_key,
+            commands::transcription::copy_transcript,
             commands::transcription::run_completed_recording_transcription,
             commands::transcription::get_completed_transcription_status
         ])

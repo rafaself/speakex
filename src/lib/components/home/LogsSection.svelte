@@ -6,6 +6,7 @@
   export let logsEntries: ErrorLogEntry[] = [];
   export let isClearingLogs = false;
   export let onClearAllLogs: () => void;
+  export let onBack: () => void;
 
   function formatTimestamp(value: string) {
     const date = new Date(value);
@@ -27,12 +28,13 @@
 
 <div class="main-content logs-layout">
   <div class="content">
+    <button class="back-link" type="button" on:click={onBack}>← Back to settings</button>
     <div class="header">
       <div>
-        <h2 class="heading">Logs</h2>
-        <p class="muted-copy">Persisted application errors saved locally in SQLite.</p>
+        <h1 class="heading">Diagnostics</h1>
+        <p class="muted-copy">Application errors stored on this device.</p>
       </div>
-      <button class="voice-btn" type="button" on:click={onClearAllLogs} disabled={isClearingLogs}>
+      <button class="voice-btn" type="button" on:click={onClearAllLogs} disabled={isClearingLogs || logsEntries.length === 0}>
         {isClearingLogs ? "Clearing..." : "Clear all"}
       </button>
     </div>
@@ -97,6 +99,13 @@
     font-size: 1.5rem;
     font-weight: 600;
     margin: 0;
+  }
+
+  .back-link {
+    color: var(--accent);
+    padding: 0;
+    margin: 0 0 1.25rem;
+    font-size: 0.85rem;
   }
 
   .muted-copy {

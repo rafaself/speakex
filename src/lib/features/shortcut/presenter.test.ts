@@ -80,5 +80,7 @@ describe("shortcut presenter", () => {
     expect(formatRecordingShortcutForText("CommandOrControl+Alt+A", "MacIntel")).toBe(
       "Cmd + Option + A"
     );
+    expect(formatRecordingShortcutForText("control+alt+KeyA", "Linux x86_64")).toBe("Ctrl + Alt + A");
+    expect(formatRecordingShortcutForText("super+shift+Digit2", "MacIntel")).toBe("Cmd + Shift + 2");
   });
 });

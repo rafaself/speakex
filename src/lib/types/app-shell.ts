@@ -1,14 +1,8 @@
 import type { AppSettings, ProviderId } from "$lib/settings/schema";
 
-export type AppSection = "recording" | "history" | "logs" | "settings";
+export type AppSection = "recording" | "history" | "settings" | "diagnostics";
 
 export type RecordingPhase = "idle" | "recording" | "transcribing" | "completed" | "error";
-
-export interface NavigationSection {
-  id: AppSection;
-  label: string;
-  blurb: string;
-}
 
 export interface RecordingTiming {
   elapsedMs: number | null;

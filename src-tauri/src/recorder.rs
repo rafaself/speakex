@@ -13,7 +13,7 @@ use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU16, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
     Arc, Mutex, MutexGuard,
 };
@@ -43,6 +43,7 @@ pub struct RecorderSnapshot {
     pub active_session_id: Option<String>,
     pub input_device_name: Option<String>,
     pub elapsed_ms: Option<u64>,
+    pub input_peak: Option<u16>,
     pub remaining_ms: Option<u64>,
     pub max_duration_ms: u64,
     pub limit_reached: bool,
@@ -95,6 +96,7 @@ impl RecordingSession {
             active_session_id: Some(self.id.clone()),
             input_device_name: Some(self.input_device_name.clone()),
             elapsed_ms: Some(self.elapsed_ms()),
+            input_peak: Some(self.runtime.take_input_peak()),
             remaining_ms: Some(self.remaining_ms()),
             max_duration_ms: self.max_duration_ms(),
             limit_reached: false,
@@ -291,6 +293,7 @@ impl RecorderLifecycleState {
                 active_session_id: None,
                 input_device_name: None,
                 elapsed_ms: None,
+                input_peak: None,
                 remaining_ms: None,
                 max_duration_ms: MAX_RECORDING_DURATION_MS,
                 limit_reached: false,
@@ -866,6 +869,7 @@ struct CancelledRecordingArtifact {
 }
 
 trait RecordingRuntime: Send {
+    fn take_input_peak(&self) -> u16;
     fn finish(self: Box<Self>) -> Result<FinishedRecordingArtifact, RecorderError>;
     fn cancel(self: Box<Self>) -> Result<CancelledRecordingArtifact, RecorderError>;
     fn poll_completion(&mut self) -> Result<Option<RuntimeCompletion>, RecorderError>;
@@ -929,6 +933,7 @@ struct ThreadChannels {
     startup: SyncSender<Result<(), RecorderError>>,
     control: Receiver<CaptureThreadCommand>,
     result: SyncSender<Result<CaptureThreadResult, RecorderError>>,
+    input_peak: Arc<AtomicU16>,
 }
 
 fn start_threaded_capture(
@@ -952,6 +957,8 @@ fn start_threaded_capture(
     let (result_sender, result_receiver) = mpsc::sync_channel(1);
     let (startup_sender, startup_receiver) = mpsc::sync_channel(1);
     let thread_audio_path = audio_path.clone();
+    let input_peak = Arc::new(AtomicU16::new(0));
+    let capture_peak = input_peak.clone();
     let join_handle = thread::Builder::new()
         .name(format!("recorder-{}", request.session_id))
         .spawn(move || {
@@ -962,6 +969,7 @@ fn start_threaded_capture(
                     startup: startup_sender,
                     control: control_receiver,
                     result: result_sender,
+                    input_peak: capture_peak,
                 },
             );
         })
@@ -980,6 +988,7 @@ fn start_threaded_capture(
                 control_sender,
                 result_receiver,
                 join_handle: Some(join_handle),
+                input_peak,
             }),
         }),
         Ok(Err(error)) => {
@@ -1055,6 +1064,7 @@ struct ThreadRecordingRuntime {
     control_sender: SyncSender<CaptureThreadCommand>,
     result_receiver: Receiver<Result<CaptureThreadResult, RecorderError>>,
     join_handle: Option<JoinHandle<()>>,
+    input_peak: Arc<AtomicU16>,
 }
 
 enum CaptureThreadCommand {
@@ -1168,6 +1178,10 @@ impl ThreadRecordingRuntime {
 }
 
 impl RecordingRuntime for ThreadRecordingRuntime {
+    fn take_input_peak(&self) -> u16 {
+        self.input_peak.swap(0, Ordering::Relaxed)
+    }
+
     fn finish(mut self: Box<Self>) -> Result<FinishedRecordingArtifact, RecorderError> {
         self.finish_inner()
     }
@@ -1210,6 +1224,7 @@ fn run_capture_thread(
         startup: startup_sender,
         control: control_receiver,
         result: result_sender,
+        input_peak,
     } = channels;
     let mut file_created = false;
     let setup_result = (|| -> Result<(Stream, Arc<Mutex<CaptureSharedState>>), RecorderError> {
@@ -1225,6 +1240,7 @@ fn run_capture_thread(
             &audio_path,
             supported_config.sample_rate().0,
             supported_config.channels(),
+            input_peak,
         )?;
         file_created = true;
         let shared_state = Arc::new(Mutex::new(CaptureSharedState::new(writer)));
@@ -1534,10 +1550,16 @@ struct WavFileWriter {
     sample_rate_hz: u32,
     channels: u16,
     data_bytes_written: u32,
+    input_peak: Arc<AtomicU16>,
 }
 
 impl WavFileWriter {
-    fn create(path: &Path, sample_rate_hz: u32, channels: u16) -> Result<Self, RecorderError> {
+    fn create(
+        path: &Path,
+        sample_rate_hz: u32,
+        channels: u16,
+        input_peak: Arc<AtomicU16>,
+    ) -> Result<Self, RecorderError> {
         let mut file =
             open_new_recording(path).map_err(|error| RecorderError::RecordingFileCreateFailed {
                 path: path.to_path_buf(),
@@ -1557,6 +1579,7 @@ impl WavFileWriter {
             sample_rate_hz,
             channels,
             data_bytes_written: 0,
+            input_peak,
         })
     }
 
@@ -1578,6 +1601,13 @@ impl WavFileWriter {
         }
         self.file.write_all(bytes)?;
         self.data_bytes_written = total as u32;
+        if let Some(peak) = bytes
+            .chunks_exact(2)
+            .map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs())
+            .max()
+        {
+            self.input_peak.fetch_max(peak, Ordering::Relaxed);
+        }
         Ok(())
     }
 
@@ -1728,6 +1758,10 @@ mod tests {
     }
 
     impl RecordingRuntime for FakeRecordingRuntime {
+        fn take_input_peak(&self) -> u16 {
+            0
+        }
+
         fn finish(self: Box<Self>) -> Result<super::FinishedRecordingArtifact, RecorderError> {
             Ok(super::FinishedRecordingArtifact {
                 file_size_bytes: self.file_size_bytes,
@@ -2164,8 +2198,8 @@ mod tests {
         let test_directory = TestDirectory::new("wav-writer");
         let audio_path = test_directory.path.join("recording.wav");
 
-        let mut writer =
-            super::WavFileWriter::create(&audio_path, 8_000, 1).expect("writer should be created");
+        let mut writer = super::WavFileWriter::create(&audio_path, 8_000, 1, Arc::default())
+            .expect("writer should be created");
         writer
             .write_samples(&[0, i16::MAX, i16::MIN])
             .expect("samples should be written");

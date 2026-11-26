@@ -1,600 +1,506 @@
 <script lang="ts">
-  import { fade } from "svelte/transition";
-
+  import { formatFileName } from "$lib/features/home/presenters";
   import { getRecordingShortcutDisplayTokens } from "$lib/features/shortcut/presenter";
-  import type { Transcript } from "$lib/native/transcription";
+  import type { ActiveRecordingSession, RecordingStatus } from "$lib/native/recording";
+  import { copyTranscript, type Transcript } from "$lib/native/transcription";
   import type { RecordedAudioMetadata } from "$lib/types/app-shell";
-
   import LiveWaveform from "../ui/LiveWaveform.svelte";
 
-  export let transcriptTitle = "";
-  export let transcriptPreview = "";
-  export let showRecordingError = false;
-  export let microphoneMessage = "";
-  export let outcomeWarnings: string[] = [];
-  export let isRecordingActive = false;
-  export let isRunningTranscription = false;
-  export let latestTranscript: Transcript | null = null;
-  export let recordedAudio: RecordedAudioMetadata | null = null;
-  export let canStartRecording = false;
-  export let canDiscardRecording = false;
-  export let canConfirmRecordingAndTranscribe = false;
-  export let hasTranscribableRecordedAudio = false;
-  export let canRunManualTranscription = false;
-  export let manualTranscriptionActionLabel = "Run transcription";
-  export let providerMessage = "";
-  export let providerError = "";
-  export let stopRecordingLabel = "Stop recording";
-  export let recordingShortcut: string | null = null;
+  export let recordingSession: ActiveRecordingSession | null;
+  export let recordingStatus: RecordingStatus | null;
+  export let recordingCommand: "starting" | "stopping" | "cancelling" | null;
+  export let isRunningTranscription: boolean;
+  export let isRetryingLocal: boolean;
+  export let transcript: Transcript | null;
+  export let editedText: string;
+  export let transcriptLanguage: string | null;
+  export let transcriptProviderLabel: string;
+  export let recordedAudio: RecordedAudioMetadata | null;
+  export let hasTranscribableRecordedAudio: boolean;
+  export let outcomeWarnings: string[];
+  export let workflowError: string;
+  export let canStartRecording: boolean;
+  export let canDiscardRecording: boolean;
+  export let canConfirmRecordingAndTranscribe: boolean;
+  export let canRunManualTranscription: boolean;
+  export let canRetryLocalSteps: boolean;
+  export let manualTranscriptionActionLabel: string;
+  export let transcriptionProviderOnStop: string | null;
+  export let microphoneLabel: string;
+  export let microphoneMessage: string;
+  export let providerLabel: string | null;
+  export let providerMessage: string;
+  export let providerError: string;
+  export let recordingShortcut: string | null;
   export let onBeginRecording: () => void;
   export let onDiscardRecording: () => void;
   export let onConfirmRecordingAndTranscribe: () => void;
   export let onStartManualTranscription: () => void;
   export let onOpenSettings: () => void;
-  export let onClearLatestTranscript: () => void;
 
-  let editedTranscriptText = "";
+  let lastCopiedText: string | null = null;
+  let isCopying = false;
+  let copyError = "";
+  let confirmRecordAgain = false;
 
-  $: recordingShortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcut);
-  $: if (latestTranscript) {
-    editedTranscriptText = latestTranscript.text;
+  $: shortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcut);
+  $: activeStatus = recordingSession && recordingStatus?.activeSessionId === recordingSession.id
+    ? recordingStatus
+    : null;
+  $: elapsedMs = activeStatus?.elapsedMs ?? 0;
+  $: transcriptDuration = transcript?.durationMs ?? recordedAudio?.durationMs ?? null;
+  $: displayedDuration = recordingSession
+    ? elapsedMs
+    : hasTranscribableRecordedAudio || isRunningTranscription ? transcriptDuration ?? 0 : 0;
+  $: showTranscript = transcript !== null && recordingSession === null && !isRunningTranscription;
+  $: if (recordingSession) {
+    confirmRecordAgain = false;
+    lastCopiedText = null;
+    copyError = "";
+  }
+  $: actionLabel = recordingCommand === "starting"
+    ? "Starting recording…"
+    : recordingCommand === "stopping"
+      ? "Stopping recording…"
+      : recordingCommand === "cancelling"
+        ? "Discarding recording…"
+        : recordingSession
+          ? transcriptionProviderOnStop ? "Stop and transcribe" : "Stop recording"
+          : isRunningTranscription
+            ? isRetryingLocal ? "Saving locally…" : "Transcribing…"
+            : hasTranscribableRecordedAudio
+              ? manualTranscriptionActionLabel
+              : "Start recording";
+  $: actionAccessibleLabel = recordingSession && recordingCommand === null && transcriptionProviderOnStop
+    ? actionLabel + " with " + transcriptionProviderOnStop
+    : actionLabel;
+  $: actionEnabled = recordingCommand === null && !isRunningTranscription &&
+    (recordingSession
+      ? canConfirmRecordingAndTranscribe
+      : hasTranscribableRecordedAudio ? canRunManualTranscription : canStartRecording);
+
+  function formatTimer(durationMs: number): string {
+    const seconds = Math.floor(durationMs / 1000);
+    return [Math.floor(seconds / 60), seconds % 60].map((part) => String(part).padStart(2, "0")).join(":");
   }
 
   function formatFileSize(sizeBytes: number): string {
-    if (sizeBytes < 1024) {
-      return `${sizeBytes} B`;
-    }
-
-    if (sizeBytes < 1024 * 1024) {
-      return `${(sizeBytes / 1024).toFixed(1)} KB`;
-    }
-
-    return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (sizeBytes < 1024) return sizeBytes + " B";
+    if (sizeBytes < 1024 * 1024) return (sizeBytes / 1024).toFixed(1) + " KB";
+    return (sizeBytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  function formatAudioPath(path: string): string {
-    return path.split(/[/\\\\]/u).pop() ?? path;
+  function activateRecorder() {
+    if (recordingSession) {
+      onConfirmRecordingAndTranscribe();
+    } else if (hasTranscribableRecordedAudio) {
+      onStartManualTranscription();
+    } else {
+      onBeginRecording();
+    }
+  }
+
+  async function copyEditedText() {
+    const text = editedText;
+    isCopying = true;
+    copyError = "";
+
+    try {
+      await copyTranscript(text);
+      if (editedText === text && recordingSession === null) {
+        lastCopiedText = text;
+      }
+    } catch {
+      copyError = "Couldn’t copy the transcript. Try again or select the text to copy it.";
+    } finally {
+      isCopying = false;
+    }
+  }
+
+  function recordAgain() {
+    if ((canRetryLocalSteps || (editedText !== transcript?.text && editedText !== lastCopiedText)) &&
+        !confirmRecordAgain) {
+      confirmRecordAgain = true;
+      return;
+    }
+    confirmRecordAgain = false;
+    onBeginRecording();
   }
 </script>
 
-<div class="main-content">
-  <div class="composer-stage">
-    <div class="composer-anchor">
-      <h1>What should we write?</h1>
+<div class="recorder-view">
+  <header class="page-header">
+    <h1>Recorder</h1>
+  </header>
 
-      <div class="input-container">
-        <div class="chat-input-wrapper" class:recording-mode={isRecordingActive || hasTranscribableRecordedAudio || isRunningTranscription}>
-          {#if latestTranscript}
-            <textarea
-              class="chat-input transcript-edit"
-              bind:value={editedTranscriptText}
-              placeholder="Edit your transcription..."
-            ></textarea>
-          {:else if isRecordingActive || hasTranscribableRecordedAudio || isRunningTranscription}
-            <div class="waveform-container">
-              <LiveWaveform 
-                active={isRecordingActive} 
-                frozen={hasTranscribableRecordedAudio || isRunningTranscription} 
-                shimmer={isRunningTranscription} 
-              />
-            </div>
-          {:else}
-            <button
-              type="button"
-              class="chat-input recording-prompt"
-              on:click={onBeginRecording}
-              disabled={!canStartRecording}
-            >
-              Start your transcription...
+  {#if showTranscript && transcript}
+    <section class="document" aria-labelledby="transcript-heading">
+      <header class="document-header">
+        <h2 id="transcript-heading">Transcript</h2>
+        <div class="document-actions">
+          <button class="secondary" type="button" disabled={!canStartRecording || isCopying} on:click={recordAgain}>
+            {recordingCommand === "starting" ? "Starting recording…" : "Record again"}
+          </button>
+          <button class="primary" type="button" disabled={isCopying || editedText.trim() === ""} on:click={copyEditedText}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="8" width="12" height="12" rx="2" />
+              <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+            </svg>
+            Copy text
+          </button>
+        </div>
+      </header>
+
+      {#if confirmRecordAgain}
+        <section class="confirmation" aria-label="Start a new recording">
+          <p>{canRetryLocalSteps
+            ? "This transcript has unfinished local save steps."
+            : "A new recording will close this transcript and its current edits."}</p>
+          <div>
+            <button class="secondary" type="button" on:click={() => (confirmRecordAgain = false)}>Keep editing</button>
+            <button class="secondary" type="button" disabled={!canStartRecording || isCopying} on:click={recordAgain}>
+              Start new recording
             </button>
+          </div>
+        </section>
+      {/if}
+
+      <textarea
+        aria-labelledby="transcript-heading"
+        bind:value={editedText}
+        spellcheck="false"
+        placeholder="Edit transcript"
+        on:input={() => (copyError = "")}
+      ></textarea>
+
+      <footer class="document-footer">
+        <div class="metadata">
+          {#if transcriptProviderLabel}<span>{transcriptProviderLabel}</span>{/if}
+          {#if transcriptLanguage}<span>{transcriptLanguage}</span>{/if}
+          {#if transcriptDuration !== null}<span>{formatTimer(transcriptDuration)}</span>{/if}
+        </div>
+        <div class="copy-feedback" aria-live="polite">
+          {#if lastCopiedText === editedText}Copied to clipboard{/if}
+        </div>
+      </footer>
+      {#if copyError}<p class="error-note" role="alert">{copyError}</p>{/if}
+    </section>
+  {:else}
+    <div class="capture-space">
+      <section class="capture" class:active={recordingSession !== null} aria-labelledby="capture-heading">
+        <div class="capture-heading">
+          {#if recordingSession}
+            <h2 id="capture-heading"><span class="recording-dot"></span>Recording</h2>
+          {:else if isRunningTranscription}
+            <h2 id="capture-heading" role="status">{isRetryingLocal ? "Finishing local save" : "Transcribing"}</h2>
+          {:else if hasTranscribableRecordedAudio}
+            <h2 id="capture-heading">Recorded audio</h2>
+          {:else}
+            <h2 id="capture-heading">{microphoneLabel ? "Ready to record" : "Waiting for microphone"}</h2>
           {/if}
-          <div class="input-actions">
-            {#if latestTranscript}
-              <div class="recording-actions" in:fade={{ duration: 180 }} out:fade={{ duration: 140 }}>
-                {#if hasTranscribableRecordedAudio && canRunManualTranscription}
-                  <button class="voice-btn" type="button" on:click={onStartManualTranscription}>
-                    {manualTranscriptionActionLabel}
-                  </button>
-                {/if}
-                <button
-                  class="icon-btn destructive-btn"
-                  title="Discard transcription"
-                  aria-label="Discard transcription"
-                  type="button"
-                  on:click={onClearLatestTranscript}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            {:else if isRecordingActive}
-              <div class="recording-actions" in:fade={{ duration: 180 }} out:fade={{ duration: 140 }}>
-                <button
-                  class="icon-btn destructive-btn"
-                  title="Discard recording"
-                  aria-label="Discard recording"
-                  type="button"
-                  on:click={onDiscardRecording}
-                  disabled={!canDiscardRecording}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-                <button
-                  class="icon-btn confirm-btn"
-                  title={stopRecordingLabel}
-                  aria-label={stopRecordingLabel}
-                  type="button"
-                  on:click={onConfirmRecordingAndTranscribe}
-                  disabled={!canConfirmRecordingAndTranscribe}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M20 6L9 17l-5-5" />
-                  </svg>
-                </button>
-              </div>
-            {:else if hasTranscribableRecordedAudio}
-              <div class="recording-actions" in:fade={{ duration: 180 }} out:fade={{ duration: 140 }}>
-                <button
-                  class="icon-btn destructive-btn"
-                  title="Discard recording"
-                  aria-label="Discard recording"
-                  type="button"
-                  on:click={onDiscardRecording}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-                <button
-                  class="voice-btn"
-                  type="button"
-                  title={manualTranscriptionActionLabel}
-                  aria-label={manualTranscriptionActionLabel}
-                  on:click={onStartManualTranscription}
-                  disabled={!canRunManualTranscription}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 1v22M5 8v8M19 8v8M9 11v2M15 11v2" />
-                  </svg>
-                  {manualTranscriptionActionLabel}
-                </button>
-              </div>
+        </div>
+
+        <div class="signal">
+          <p class="timer" aria-label={recordingSession ? "Elapsed time" : "Recording duration"}>
+            {formatTimer(displayedDuration)}
+          </p>
+          <div class="meter">
+            {#if recordingSession}
+              <LiveWaveform sessionId={recordingSession.id} snapshot={activeStatus} />
             {:else}
-              <div in:fade={{ duration: 180 }} out:fade={{ duration: 140 }}>
-                <button
-                  class="voice-btn start-recording-btn"
-                  type="button"
-                  title="Start recording"
-                  aria-label="Start recording"
-                  on:click={onBeginRecording}
-                  disabled={!canStartRecording}
-                >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="23" />
-                    <line x1="8" y1="23" x2="16" y2="23" />
-                  </svg>
-                </button>
-              </div>
+              <div class="meter-baseline" aria-hidden="true"></div>
             {/if}
           </div>
         </div>
-      </div>
-      {#if recordingShortcutTokens.length > 0 && latestTranscript === null}
-        <p class="shortcut-callout">
-          <span class="shortcut-callout-copy">Start or stop recording with</span>
-          <span class="shortcut-token-list" aria-hidden="true">
-            {#each recordingShortcutTokens as token}
-              <kbd class="shortcut-token">{token}</kbd>
-            {/each}
-          </span>
-          <span class="shortcut-callout-copy">from anywhere.</span>
-        </p>
-      {/if}
-    </div>
-  </div>
 
-  <div class="phase-summary">
-    {#if latestTranscript || recordedAudio}
-      <div class="status-card">
-        {#if latestTranscript}
-          <button
-            class="icon-btn status-card-close"
-            type="button"
-            aria-label="Clear latest transcript preview"
-            on:click={onClearLatestTranscript}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
+        <div class="capture-actions">
+          <button class="primary capture-action" type="button" aria-label={actionAccessibleLabel}
+            on:click={activateRecorder} disabled={!actionEnabled}>
+            {#if recordingSession}
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <rect x="3" y="3" width="10" height="10" rx="2" />
+              </svg>
+            {:else if !hasTranscribableRecordedAudio && !isRunningTranscription}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6" />
+              </svg>
+            {/if}
+            <span>{actionLabel}</span>
           </button>
-        {/if}
-        <p class="card-eyebrow">{transcriptTitle}</p>
-        {#if latestTranscript}
-          <pre class="transcript-preview">{latestTranscript.text}</pre>
-          <p class="card-copy compact-copy">
-            {latestTranscript.provider}{#if latestTranscript.model} · {latestTranscript.model}{/if}
-            {#if latestTranscript.language} · {latestTranscript.language}{/if}
-          </p>
-        {:else}
-          <p class="card-copy">{transcriptPreview}</p>
-        {/if}
-      </div>
-    {:else if showRecordingError}
-      <p class="warning-note" role="alert">{transcriptPreview}</p>
-    {/if}
 
+          <div class="capture-secondary">
+            {#if (recordingSession || hasTranscribableRecordedAudio) && !isRunningTranscription}
+              <button class="quiet danger" type="button" disabled={!canDiscardRecording} on:click={onDiscardRecording}>
+                Discard recording
+              </button>
+            {:else if shortcutTokens.length > 0 && !isRunningTranscription}
+              <span class="shortcut" aria-label={"Recording shortcut " + shortcutTokens.join(" ")}>
+                {#each shortcutTokens as token}<kbd>{token}</kbd>{/each}
+              </span>
+            {/if}
+          </div>
+        </div>
+
+        <footer class="capture-footer metadata">
+          {#if recordingSession}
+            <span>{recordingSession.inputDeviceName}</span>
+            {#if transcriptionProviderOnStop}<span>{transcriptionProviderOnStop}</span>{/if}
+            {#if activeStatus?.maxDurationMs}
+              <span>{formatTimer(activeStatus.maxDurationMs)} max</span>
+            {/if}
+          {:else if hasTranscribableRecordedAudio && recordedAudio}
+            <span>{recordedAudio.inputDeviceName}</span>
+            {#if providerLabel}<span>{providerLabel}</span>{/if}
+          {:else}
+            {#if microphoneLabel}<span>{microphoneLabel}</span>{/if}
+            {#if providerLabel}<span>{providerLabel}</span>{/if}
+          {/if}
+        </footer>
+      </section>
+    </div>
+  {/if}
+
+  <div class="details">
+    {#if workflowError}<p class="error-note" role="alert">{workflowError}</p>{/if}
+    {#if hasTranscribableRecordedAudio && recordedAudio?.limitReached && !isRunningTranscription}
+      <p class="notice" role="status">Recording stopped at the time limit. The audio is ready to transcribe.</p>
+    {/if}
+    {#if !recordingSession && !isRunningTranscription && microphoneMessage}
+      <p class="notice" role="status">{microphoneMessage}</p>
+    {/if}
+    {#if !isRunningTranscription && providerError}
+      <p class="error-note" role="alert">{providerError}</p>
+    {:else if !isRunningTranscription && providerMessage}
+      <p class="notice">
+        {providerMessage} <button class="link-button" type="button" on:click={onOpenSettings}>Settings</button>.
+      </p>
+    {/if}
+    {#if showTranscript && hasTranscribableRecordedAudio && canRunManualTranscription}
+      <button class="secondary" type="button" on:click={onStartManualTranscription}>
+        {manualTranscriptionActionLabel}
+      </button>
+    {/if}
     {#if outcomeWarnings.length > 0}
-      <ul class="status-card outcome-warnings" aria-label="Transcription warnings" role="status">
-        {#each outcomeWarnings as warning}
-          <li>{warning}</li>
-        {/each}
+      <ul class="warnings" aria-label="Transcription warnings" role="status">
+        {#each outcomeWarnings as warning}<li>{warning}</li>{/each}
       </ul>
     {/if}
-
-    {#if recordedAudio}
-      <div class="status-card">
-        <p class="card-eyebrow">Recorded audio</p>
-        <dl class="summary-grid">
-          <div>
-            <dt>File</dt>
-            <dd>{formatAudioPath(recordedAudio.path)}</dd>
-          </div>
-          <div>
-            <dt>Size</dt>
-            <dd>{formatFileSize(recordedAudio.fileSizeBytes)}</dd>
-          </div>
-          <div>
-            <dt>Sample rate</dt>
-            <dd>{recordedAudio.sampleRateHz} Hz</dd>
-          </div>
-          <div>
-            <dt>Channels</dt>
-            <dd>{recordedAudio.channels}</dd>
-          </div>
-          <div>
-            <dt>MIME type</dt>
-            <dd>{recordedAudio.mimeType}</dd>
-          </div>
-          <div>
-            <dt>Limit reached</dt>
-            <dd>{recordedAudio.limitReached ? "Yes" : "No"}</dd>
-          </div>
+    {#if hasTranscribableRecordedAudio && recordedAudio && !isRunningTranscription}
+      <details>
+        <summary>Audio details</summary>
+        <dl>
+          <div><dt>File</dt><dd title={recordedAudio.path}>{formatFileName(recordedAudio.path)}</dd></div>
+          <div><dt>Size</dt><dd>{formatFileSize(recordedAudio.fileSizeBytes)}</dd></div>
+          <div><dt>Format</dt><dd>{recordedAudio.mimeType}</dd></div>
+          <div><dt>Sample rate</dt><dd>{recordedAudio.sampleRateHz} Hz</dd></div>
+          <div><dt>Channels</dt><dd>{recordedAudio.channels}</dd></div>
+          {#if recordedAudio.limitReached}<div><dt>Limit reached</dt><dd>Yes</dd></div>{/if}
         </dl>
-        <p class="path-copy">{recordedAudio.path}</p>
-      </div>
-    {/if}
-
-    {#if microphoneMessage && !isRecordingActive}
-      <p class="warning-note" role="status">{microphoneMessage}</p>
-    {/if}
-
-    {#if providerError}
-      <p class="warning-note">{providerError}</p>
-    {:else if providerMessage}
-      <p class="warning-note">
-        {providerMessage}
-        <button class="link-button" type="button" on:click={onOpenSettings}>Settings</button>.
-      </p>
+      </details>
     {/if}
   </div>
 </div>
 
 <style>
-  .main-content {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
+  .recorder-view {
+    box-sizing: border-box;
+    width: min(100%, 850px);
     min-height: 100%;
-    padding: 2rem;
-    text-align: center;
-    overflow-y: auto;
-    box-sizing: border-box;
-  }
-
-  .composer-stage {
-    width: 100%;
-    flex: 1 0 auto;
-    display: grid;
-    place-items: center;
-  }
-
-  .composer-anchor {
-    position: relative;
-    width: min(100%, 768px);
-  }
-
-  .main-content h1 {
-    position: absolute;
-    left: 50%;
-    bottom: calc(100% + 1.5rem);
-    transform: translateX(-50%);
-    font-size: 2.25rem;
-    font-weight: 600;
-    margin: 0;
-    color: #fff;
-    font-family: Georgia, "Times New Roman", serif;
-    font-style: italic;
-    width: max-content;
-    max-width: 100%;
-  }
-
-  .input-container {
-    width: 100%;
-    position: relative;
-  }
-
-  .shortcut-callout {
-    margin: 1rem 0 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.6rem;
-    flex-wrap: wrap;
-    color: #bfbfc6;
-    font-size: 0.92rem;
-  }
-
-  .shortcut-callout-copy {
-    line-height: 1.5;
-  }
-
-  .chat-input-wrapper {
-    background: #2f2f2f;
-    border-radius: 24px;
-    padding: 0.5rem 0.75rem 0.5rem 1.25rem;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
-  }
-
-  .chat-input {
-    flex: 1;
-    background: transparent;
-    border: none;
-    color: #fff;
-    font-size: 1.1rem;
-    padding: 0.75rem 0;
-    outline: none;
-    width: 100%;
-    resize: none;
-    min-height: 24px;
-    line-height: 1.5;
-  }
-
-  .transcript-edit {
-    min-height: 60px;
-    max-height: 200px;
-  }
-
-  .waveform-container {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    padding: 0.5rem 0;
-  }
-
-  .chat-input-wrapper.recording-mode {
-    padding-left: 1.5rem;
-  }
-
-  .recording-prompt {
-    text-align: left;
-    color: #8e8ea0;
-  }
-
-  .outcome-warnings {
-    margin: 0;
-    list-style-position: inside;
-  }
-
-  .chat-input:disabled {
-    cursor: default;
-    opacity: 1;
-  }
-
-  .input-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .recording-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .icon-btn {
-    width: 32px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    transition: background 0.2s;
-    color: #b4b4b4;
-  }
-
-  .icon-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
-    color: #fff;
-  }
-
-  .icon-btn:disabled,
-  .voice-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .destructive-btn {
-    color: #f3a8a8;
-  }
-
-  .voice-btn {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    background: rgba(255, 255, 255, 0.1);
-    padding: 0.4rem 0.8rem;
-    border-radius: 20px;
-    font-size: 0.85rem;
-    font-weight: 600;
-    transition: background 0.2s;
-    color: #fff;
-  }
-
-  .start-recording-btn {
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border-radius: 999px;
-    justify-content: center;
-    background: rgba(255, 255, 255, 0.06);
-    color: #c5c5c5;
-  }
-
-  .start-recording-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.12);
-    color: #d7d7d7;
-  }
-
-  .voice-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.2);
-  }
-
-  .confirm-btn {
-    background: rgba(24, 174, 96, 0.15);
-    color: #9ef0ba;
-  }
-
-  .confirm-btn:hover:not(:disabled) {
-    background: rgba(24, 174, 96, 0.3);
-    color: #d3ffe2;
-  }
-
-  .shortcut-token-list {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    flex-wrap: wrap;
-  }
-
-  .shortcut-token {
-    min-width: 2rem;
-    padding: 0.35rem 0.55rem;
-    border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.06);
-    color: #f5f5f5;
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-align: center;
-  }
-
-  .phase-summary {
+    margin-inline: auto;
+    padding: clamp(1rem, 3.5vw, 2.7rem);
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    margin-top: 1.25rem;
-    width: min(100%, 600px);
+    gap: 1.25rem;
   }
 
-  .status-card {
-    max-width: 600px;
-    width: 100%;
-    margin: 0 auto;
-    text-align: left;
-    padding: 1rem;
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 12px;
-    position: relative;
-    box-sizing: border-box;
-  }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 1.3rem; font-weight: 660; letter-spacing: -0.02em; }
+  h2 { font-size: 1rem; font-weight: 620; letter-spacing: -0.012em; }
 
-  .status-card-close {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-  }
-
-  .card-eyebrow {
-    margin: 0 0 0.4rem;
-    color: #9b9b9b;
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .card-copy {
-    margin: 0.5rem 0 0;
-    color: #c9c9cf;
-    line-height: 1.5;
-  }
-
-  .compact-copy {
-    font-size: 0.85rem;
-  }
-
-  .summary-grid {
+  .capture-space {
+    margin-top: clamp(0rem, 4vh, 2.5rem);
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem 1rem;
-    margin: 1rem 0 0;
+    align-items: center;
+    justify-items: center;
   }
 
-  .summary-grid dt {
-    font-size: 0.75rem;
-    color: #9b9b9b;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+  .capture, .document {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border-radius: 1rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
   }
 
-  .summary-grid dd {
-    margin: 0.2rem 0 0;
+  .capture {
+    max-width: 36rem;
+    margin: 0.6rem 0;
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    padding: 1.6rem clamp(0.65rem, 4vw, 2.4rem) 0;
+    background: radial-gradient(ellipse at 50% 10%, #292d39 0, transparent 72%), var(--surface);
   }
 
-  .transcript-preview {
-    margin: 0.5rem 0 0;
-    white-space: pre-wrap;
-    font-family: inherit;
-    line-height: 1.5;
+  .capture-heading, .capture-heading h2 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.48rem;
+    min-height: 1.45rem;
   }
 
-  .path-copy {
-    margin: 1rem 0 0;
-    word-break: break-all;
-    color: #9b9b9b;
+  .recording-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 100%;
+    background: var(--accent);
+    box-shadow: 0 0 0 0.23rem #bbc5ff22;
+  }
+
+  .signal { width: min(100%, 25rem); margin: 1.55rem 0 1.25rem; }
+  .timer {
+    font: 500 clamp(2.75rem, 8vw, 4.25rem)/1 ui-monospace, "SF Mono", Consolas, monospace;
+    letter-spacing: -0.085em;
+    font-variant-numeric: tabular-nums;
+    color: #dbe1f6;
+    padding-inline-end: 0.085em;
+  }
+
+  .active .timer { color: var(--ink); }
+  .meter { height: 3.35rem; display: grid; align-items: center; margin-top: 0.85rem; }
+  .meter-baseline {
+    height: 4px;
+    border-radius: 4px;
+    background: radial-gradient(circle closest-side, #63708c 90%, transparent) 50% 0 / 11px 4px repeat-x;
+  }
+
+  .capture-actions { display: grid; gap: 0.55rem; justify-items: center; width: 100%; }
+  .capture-secondary {
+    height: 2.1rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .capture-footer {
+    margin-top: 1rem;
+    border-top: 1px solid var(--line);
+    width: 100%;
+    min-height: 3.125rem;
+    justify-content: center;
+  }
+
+  .metadata {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.6rem;
+    padding-block: 0.65rem;
+    box-sizing: border-box;
+    color: var(--muted);
     font-size: 0.8rem;
   }
 
-  .warning-note {
+  .metadata span:not(:first-child)::before {
+    content: "·";
+    margin-right: 0.6rem;
+    color: #7d8599;
+  }
+
+  .shortcut { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.25rem; }
+  kbd {
+    min-width: 0.8rem;
+    padding: 0.16rem 0.32rem;
+    border: 1px solid #414757;
+    border-radius: 0.28rem;
+    background: #20232b;
+    color: #cacfe1;
+    font: 500 0.71rem/1.15 ui-monospace, monospace;
+  }
+
+  .primary, .secondary, .quiet {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.5rem;
+    min-height: 2.45rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.52rem;
+    font-weight: 640;
     font-size: 0.85rem;
-    color: #ffab00;
-    margin: 0.5rem 0 0;
   }
 
-  .link-button {
-    text-decoration: underline;
+  .primary { background: var(--accent); color: #161a2d; }
+  .primary:hover:not(:disabled) { background: #d0d7ff; }
+  .capture-action { box-sizing: border-box; width: min(100%, 19rem); min-height: 2.9rem; }
+  .secondary { border: 1px solid #3f4554; background: #262933; }
+  .secondary:hover:not(:disabled) { background: #34394a; }
+  .quiet { min-height: 2rem; color: var(--muted); font-weight: 530; }
+  .danger:hover:not(:disabled) { color: #ffbab5; }
+  :is(.primary, .secondary, .quiet):disabled { opacity: 0.48; }
+
+  .document { display: flex; flex-direction: column; overflow: hidden; flex: 1; }
+  .document-header, .document-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    padding: 0.8rem clamp(0.8rem, 3vw, 1.5rem);
   }
 
-  @media (max-width: 640px) {
-    .shortcut-callout {
-      font-size: 0.85rem;
-    }
+  .document-header { border-bottom: 1px solid var(--line); }
+  .document-footer { border-top: 1px solid var(--line); min-height: 3rem; }
+  .document-actions, .confirmation div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
-    .summary-grid {
-      grid-template-columns: 1fr;
-    }
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    flex: 1 1 18rem;
+    min-height: 12rem;
+    border: 0;
+    border-radius: 0;
+    resize: vertical;
+    padding: 1.35rem clamp(0.8rem, 3vw, 1.5rem);
+    background: #20232b;
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.8;
+    outline-offset: -2px;
   }
 
+  .copy-feedback { color: var(--accent); font-size: 0.82rem; }
+  .document .error-note { margin: 0 1rem 1rem; }
+  .confirmation {
+    padding: 0.8rem 1rem;
+    background: #292d3b;
+    color: var(--ink);
+    display: grid;
+    gap: 0.55rem;
+    font-size: 0.85rem;
+  }
+
+  .details { display: grid; justify-items: start; gap: 0.6rem; }
+  .details:empty { display: none; }
+  .notice, .error-note, .warnings, details { font-size: 0.85rem; line-height: 1.5; }
+  .notice, details { color: var(--muted); }
+  .error-note, .warnings { color: #ffc4b9; }
+  .warnings { padding-inline-start: 1.2rem; margin: 0; }
+  .link-button { color: var(--accent); padding: 0; text-decoration: underline; text-underline-offset: 0.17em; }
+  dl { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin: 0.45rem 0 0; }
+  dt { font-size: 0.75rem; }
+  dd { margin: 0; overflow-wrap: anywhere; color: var(--ink); }
+
+  @media (max-width: 450px) {
+    .document-header { align-items: flex-start; flex-direction: column; }
+    .signal { margin-block: 1rem; }
+    .capture { padding-top: 1.1rem; }
+  }
 </style>

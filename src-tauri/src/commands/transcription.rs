@@ -2,14 +2,27 @@ use crate::app_settings::load_transcription_settings;
 use crate::history_database::HistoryDatabase;
 use crate::history_repository::HistoryRepository;
 use crate::manual_flow::{
-    ManualTranscriptionFlow, ManualTranscriptionSettings, RecordingSubmission,
-    RunCompletedRecordingTranscriptionResult,
+    write_transcript_to_clipboard, ManualTranscriptionFlow, ManualTranscriptionSettings,
+    RecordingSubmission, RunCompletedRecordingTranscriptionResult,
 };
 use crate::notifications;
 use crate::recorder::RecorderService;
 use crate::transcription::{ProviderId, TranscriptionService};
+use crate::tray::MAIN_WINDOW_LABEL;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
+
+#[tauri::command]
+pub fn copy_transcript(app: AppHandle, window: WebviewWindow, text: String) -> Result<(), String> {
+    const MAX_CLIPBOARD_TEXT_BYTES: usize = 1024 * 1024;
+    if window.label() != MAIN_WINDOW_LABEL {
+        return Err("Copying a transcript is only available in the main window.".into());
+    }
+    if text.len() > MAX_CLIPBOARD_TEXT_BYTES || text.trim().is_empty() {
+        return Err("The transcript is empty or too large to copy.".into());
+    }
+    write_transcript_to_clipboard(&app, text)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

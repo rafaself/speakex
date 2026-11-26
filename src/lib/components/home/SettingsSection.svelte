@@ -48,6 +48,7 @@
   export let onSubmitRecordingShortcut: () => void;
   export let onReapplyRecordingShortcut: () => void;
   export let onClearRecordingShortcut: () => void;
+  export let onOpenDiagnostics: () => void;
 
   $: selectedModelId = selectedTranscriptionModel(settingsDraft) ?? selectedProvider?.defaultModel;
   $: selectedModel = selectedProvider?.models.find((model) => model.id === selectedModelId);
@@ -101,8 +102,13 @@
 
 <div class="main-content settings-layout">
   <div class="content">
-    <h2 class="heading">Settings</h2>
-    <p class="section-note">{settingsStatusMessage}</p>
+    <div class="settings-header">
+      <div>
+        <h1 class="heading">Settings</h1>
+        <p class="section-note">{settingsStatusMessage}</p>
+      </div>
+      <button class="secondary-pill" type="button" on:click={onOpenDiagnostics}>Diagnostics</button>
+    </div>
 
     <div class="settings-groups">
       <section class="settings-section">
@@ -436,8 +442,17 @@
     margin: 0 0 0.5rem;
   }
 
+  .settings-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 2rem;
+  }
+
   .section-note {
-    margin: 0 0 2rem;
+    margin: 0;
     font-size: 0.9rem;
     color: #b7b7b7;
     line-height: 1.5;

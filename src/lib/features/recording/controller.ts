@@ -33,7 +33,7 @@ import {
   buildRetainedRecordedAudio
 } from "./status";
 
-const recordingStatusPollIntervalMs = 1000;
+const recordingStatusPollIntervalMs = 160;
 const recordingDevicesPollIntervalMs = 3000;
 
 function extractErrorDetail(error: unknown, fallback: string): string {
@@ -442,11 +442,11 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
 
     context.setRecordingCommandState("starting");
-    context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
-    awaitingCompletedStatus = null;
 
     try {
       const session = await startRecording(context.resolveSelectedDeviceName());
+      context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
+      awaitingCompletedStatus = null;
       context.setActiveRecordingSession(session);
       context.setAppStatus(
         buildActiveRecordingStatus({
@@ -467,7 +467,7 @@ export function createRecordingController(context: RecordingControllerContext) {
           transcriptPreview:
             `Recording could not start: ${summary} Check the selected microphone and try again.`,
           inputLabel: context.getSelectedMicrophoneLabel(),
-          recordedAudio: null
+          recordedAudio: context.getRecordedAudio()
         })
       );
       reportRecordingError("recording", "Recording could not start.", detail);

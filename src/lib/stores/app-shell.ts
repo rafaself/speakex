@@ -5,7 +5,6 @@ import { createDefaultAppSettings } from "$lib/settings/schema";
 import type {
   AppSection,
   AppStatus,
-  NavigationSection,
   RecordedAudioMetadata,
   RecordingInputOption,
   RecordingPhase,
@@ -18,45 +17,14 @@ interface RecordingInputDeviceLike {
   isDefault: boolean;
 }
 
-export const navigationSections: NavigationSection[] = [
-  {
-    id: "recording",
-    label: "Record",
-    blurb: "Primary capture workflow"
-  },
-  {
-    id: "history",
-    label: "History",
-    blurb: "Saved transcripts and outcomes"
-  },
-  {
-    id: "logs",
-    label: "Logs",
-    blurb: "Persisted application errors"
-  },
-  {
-    id: "settings",
-    label: "Settings",
-    blurb: "Provider and app preferences"
-  }
-];
-
-export const recordingPlanSteps = [
-  "Choose from the available microphones before you start recording.",
-  "While recording is active, show elapsed time, remaining time, and the maximum duration clearly.",
-  "Use the check button to stop and send the recording to the selected provider, or use X to discard it. If a transcription fails before cleanup, Retry stays available while the recorded audio file still exists."
-];
-
 const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
   idle: {
     phase: "idle",
     phaseLabel: "Idle",
     headline: "Ready to capture a local recording.",
-    detail:
-      "Start a recording, then use the check button to send the captured audio to your configured provider. Results can copy to the clipboard, save to history, clean up audio by default, and send desktop notifications only while SpeakEx is hidden.",
+    detail: "Start recording to capture audio from the current microphone.",
     transcriptTitle: "No recorded audio yet.",
-    transcriptPreview:
-      "Start a recording to create a temporary audio file locally. While recording, use the check button to send it to the configured provider or X to discard it. If a transcription fails before cleanup, Retry stays available while that audio file still exists.",
+    transcriptPreview: "Start recording to capture audio locally.",
     inputLabel: "System default microphone",
     durationLabel: "—",
     recordingTiming: null,
@@ -66,11 +34,9 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     phase: "recording",
     phaseLabel: "Recording",
     headline: "Recording is in progress.",
-    detail:
-      "Audio capture is active. Use the check button to stop and send the current audio to the configured provider, or X to discard it.",
+    detail: "Stop the recording when you’re finished or discard it to start over.",
     transcriptTitle: "Live capture in progress…",
-    transcriptPreview:
-      "SpeakEx is recording to a temporary local audio file. Nothing is sent until you confirm the recording with the check button.",
+    transcriptPreview: "SpeakEx is recording to a temporary local audio file.",
     inputLabel: "System default microphone",
     durationLabel: "Recording…",
     recordingTiming: null,

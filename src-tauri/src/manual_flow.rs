@@ -465,11 +465,17 @@ impl<R: Runtime> AppClipboardSink<R> {
 
 impl<R: Runtime> ClipboardSink for AppClipboardSink<R> {
     fn write_text(&self, text: &str) -> Result<(), String> {
-        self.app
-            .clipboard()
-            .write_text(text.to_string())
-            .map_err(|error| format!("failed to copy transcript to the system clipboard: {error}"))
+        write_transcript_to_clipboard(&self.app, text.to_owned())
     }
+}
+
+pub(crate) fn write_transcript_to_clipboard<R: Runtime>(
+    app: &AppHandle<R>,
+    text: String,
+) -> Result<(), String> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|error| format!("failed to copy transcript to the system clipboard: {error}"))
 }
 
 struct ActiveInputPaster;

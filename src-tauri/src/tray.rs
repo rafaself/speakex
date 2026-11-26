@@ -356,6 +356,7 @@ mod tests {
             active_session_id: None,
             input_device_name: None,
             elapsed_ms: None,
+            input_peak: None,
             remaining_ms: None,
             max_duration_ms: 900_000,
             limit_reached: false,

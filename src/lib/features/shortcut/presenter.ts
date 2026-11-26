@@ -172,19 +172,19 @@ function normalizePrimaryKey(event: ShortcutKeyboardEventLike): string | null {
 }
 
 function formatShortcutToken(token: string, applePlatform: boolean): string {
-  if (token === "CommandOrControl") {
-    return applePlatform ? "Cmd" : "Ctrl";
+  const key = token.trim();
+  switch (key.toLowerCase()) {
+    case "commandorcontrol": return applePlatform ? "Cmd" : "Ctrl";
+    case "ctrl":
+    case "control": return "Ctrl";
+    case "meta":
+    case "super": return applePlatform ? "Cmd" : "Meta";
+    case "alt": return applePlatform ? "Option" : "Alt";
+    case "shift": return "Shift";
   }
 
-  if (token === "Meta") {
-    return applePlatform ? "Cmd" : "Meta";
-  }
-
-  if (token === "Alt") {
-    return applePlatform ? "Option" : "Alt";
-  }
-
-  return displayTokenLabels.get(token) ?? token;
+  const code = /^(?:Key([A-Z])|Digit([0-9]))$/iu.exec(key);
+  return code ? (code[1] ?? code[2]).toUpperCase() : displayTokenLabels.get(key) ?? key;
 }
 
 function getCurrentPlatform(): string {
