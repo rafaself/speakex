@@ -355,8 +355,8 @@ export function createSettingsController(context: SettingsControllerContext) {
     }
   }
 
-  async function submitRecordingShortcut() {
-    const nextShortcut = context.getRecordingShortcutDraft().trim();
+  async function submitRecordingShortcut(suggestedShortcut: string | null = null) {
+    const nextShortcut = context.getRecordingShortcutDraft().trim() || suggestedShortcut || "";
 
     if (
       (context.getRecordingShortcutActionState() !== "idle" &&

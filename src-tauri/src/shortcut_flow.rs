@@ -10,7 +10,7 @@ use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::secret_store::SecretStoreService;
 use crate::transcription::{ProviderId, ProviderReadiness, TranscriptionService};
-use crate::tray::{self, MAIN_WINDOW_LABEL};
+use crate::tray;
 use tauri::{AppHandle, Manager, Runtime};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,10 +46,16 @@ fn start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         return Err("recorder service is unavailable for shortcut start".to_string());
     };
 
-    recorder_service
+    let result = recorder_service
         .start(load_selected_microphone_name(app))
         .map(|_| ())
-        .map_err(|error| format!("failed to start recording from shortcut: {error}"))
+        .map_err(|error| format!("failed to start recording from shortcut: {error}"));
+    if result.is_ok() {
+        notifications::notify_shortcut_recording_started(app);
+    } else {
+        notifications::notify_shortcut_recording_start_failed(app);
+    }
+    result
 }
 
 fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
@@ -65,7 +71,7 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let Some(provider) = settings.provider else {
         return Ok(());
     };
-    if !settings.paste_after_shortcut_recording || !is_main_window_inactive(app)? {
+    if !settings.paste_after_shortcut_recording || !notifications::is_main_window_inactive(app)? {
         return Ok(());
     }
     let completed = recorder_service.completed_recording(&stopped_recording.session_id)?;
@@ -85,26 +91,6 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     });
 
     Ok(())
-}
-
-fn is_main_window_inactive<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
-        return Ok(true);
-    };
-
-    let is_visible = window
-        .is_visible()
-        .map_err(|error| format!("failed to read main window visibility: {error}"))?;
-
-    if !is_visible {
-        return Ok(true);
-    }
-
-    let is_focused = window
-        .is_focused()
-        .map_err(|error| format!("failed to read main window focus: {error}"))?;
-
-    Ok(!is_focused)
 }
 
 async fn transcribe_and_paste_shortcut_recording<R: Runtime>(

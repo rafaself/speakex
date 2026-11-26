@@ -4696,6 +4696,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-store",
  "whisper-rs",
+ "zbus 5.15.0",
 ]
 
 [[package]]

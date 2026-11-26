@@ -54,6 +54,14 @@ export function buildRecordingShortcutStatusMessage(
     return "Recording shortcut status is unavailable right now.";
   }
 
+  if (status.backend === "waylandPortal") {
+    switch (status.state) {
+      case "registering": return "Waiting for the desktop shortcut setup…";
+      case "setupRequired": return status.detail ?? "Setup required. Enable the shortcut to assign it in your desktop settings.";
+      case "active": return [`Global shortcut active · ${status.activeShortcut}`, status.detail].filter(Boolean).join(". ");
+    }
+  }
+
   if (status.state === "active") {
     const activeShortcut =
       formatRecordingShortcutForText(status.activeShortcut ?? status.requestedShortcut) ??

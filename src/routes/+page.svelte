@@ -28,7 +28,7 @@
   import { createErrorLog, type ErrorLogEntry } from "$lib/native/logs";
   import { listTranscriptionProviders, type ModelDownloadProgress } from "$lib/native/settings";
   import type { TranscriptionProvider } from "$lib/settings/schema";
-  import { type RecordingShortcutStatus } from "$lib/native/shortcut";
+  import { listenForRecordingShortcutChanges, type RecordingShortcutStatus } from "$lib/native/shortcut";
   import {
     type ActiveRecordingSession,
     type RecordingInputDevice,
@@ -188,30 +188,41 @@
           : providerSetupStatusDetail;
   $: savedRecordingShortcut = $settingsDraft.shortcut;
   $: normalizedRecordingShortcutDraft = recordingShortcutDraft.trim();
+  $: usesDesktopShortcutSetup = recordingShortcutStatus?.backend === "waylandPortal";
+  $: suggestedRecordingShortcut = usesDesktopShortcutSetup
+    ? savedRecordingShortcut ?? recordingShortcutStatus?.requestedShortcut ?? "Ctrl+Alt+A"
+    : null;
   $: isRecordingShortcutBusy =
     recordingShortcutActionState === "loading" ||
     recordingShortcutActionState === "applying" ||
     recordingShortcutActionState === "reapplying" ||
-    recordingShortcutActionState === "clearing";
+    recordingShortcutActionState === "clearing" ||
+    recordingShortcutStatus?.state === "registering";
   $: activeRecordingShortcut =
     recordingShortcutStatus?.state === "active"
       ? (recordingShortcutStatus.activeShortcut ?? recordingShortcutStatus.requestedShortcut)
       : null;
   $: canSubmitRecordingShortcut =
     !isRecordingShortcutBusy &&
-    normalizedRecordingShortcutDraft.length > 0 &&
-    (normalizedRecordingShortcutDraft !== savedRecordingShortcut ||
-      recordingShortcutStatus?.state !== "active" ||
-      (recordingShortcutStatus.activeShortcut ?? recordingShortcutStatus.requestedShortcut) !==
-        normalizedRecordingShortcutDraft);
+    (usesDesktopShortcutSetup
+      ? recordingShortcutStatus?.state !== "active" ||
+        (normalizedRecordingShortcutDraft !== "" && normalizedRecordingShortcutDraft !== recordingShortcutStatus.requestedShortcut)
+      : normalizedRecordingShortcutDraft.length > 0 &&
+        (normalizedRecordingShortcutDraft !== savedRecordingShortcut ||
+          recordingShortcutStatus?.state !== "active" ||
+          (recordingShortcutStatus.activeShortcut ?? recordingShortcutStatus.requestedShortcut) !==
+            normalizedRecordingShortcutDraft));
   $: canClearRecordingShortcut =
     !isRecordingShortcutBusy &&
     (savedRecordingShortcut !== null ||
       normalizedRecordingShortcutDraft.length > 0 ||
-      (recordingShortcutStatus?.activeShortcut ?? recordingShortcutStatus?.requestedShortcut) !==
-        null);
+      (usesDesktopShortcutSetup
+        ? recordingShortcutStatus?.state === "active"
+        : Boolean(recordingShortcutStatus?.activeShortcut ?? recordingShortcutStatus?.requestedShortcut)));
   $: recordingShortcutPrimaryActionLabel =
-    recordingShortcutActionState === "applying" ? "Saving and activating…" : "Save and activate";
+    usesDesktopShortcutSetup
+      ? isRecordingShortcutBusy ? "Waiting for desktop…" : "Enable global shortcut"
+      : recordingShortcutActionState === "applying" ? "Saving and activating…" : "Save and activate";
   $: recordingShortcutStatusMessage = buildRecordingShortcutStatusMessage(
     recordingShortcutActionState,
     recordingShortcutStatus,
@@ -443,6 +454,9 @@
   }
 
   onMount(() => {
+    const shortcutStatusListener = listenForRecordingShortcutChanges((status) => {
+      recordingShortcutStatus = status;
+    }).catch(() => undefined);
     windowChrome = connectWindowChrome(
       (maximized) => { isWindowMaximized = maximized; },
       () => console.warn("SpeakEx could not update window controls.")
@@ -451,7 +465,10 @@
     void initializeWorkspace();
     void historyController.loadHistoryEntries();
 
-    return () => windowChrome?.disconnect();
+    return () => {
+      windowChrome?.disconnect();
+      void shortcutStatusListener.then((unlisten) => unlisten?.());
+    };
   });
 
   onDestroy(() => {
@@ -705,6 +722,9 @@
         providerApiKeyPrimaryActionLabel={providerApiKeyPrimaryActionLabel}
         canRemoveProviderApiKey={canRemoveProviderApiKey}
         recordingShortcutStatusMessage={recordingShortcutStatusMessage}
+        {usesDesktopShortcutSetup}
+        canTestRecordingShortcut={activeRecordingShortcut !== null && !isRecordingShortcutBusy &&
+          activeRecordingSession === null && !isRunningTranscription}
         isRecordingShortcutBusy={isRecordingShortcutBusy}
         recordingShortcutPrimaryActionLabel={recordingShortcutPrimaryActionLabel}
         canSubmitRecordingShortcut={canSubmitRecordingShortcut}
@@ -715,7 +735,7 @@
         onUpdateMicrophone={settingsController.updateMicrophone}
         onUpdateLanguage={settingsController.updateLanguage}
         onToggleSetting={settingsController.toggleSetting}
-        onSubmitRecordingShortcut={settingsController.submitRecordingShortcut}
+        onSubmitRecordingShortcut={() => settingsController.submitRecordingShortcut(suggestedRecordingShortcut)}
         onReapplyRecordingShortcut={settingsController.reapplySavedRecordingShortcut}
         onClearRecordingShortcut={settingsController.clearRecordingShortcutSetting}
       />

@@ -16,6 +16,10 @@ The Settings microphone picker shows connected inputs and selects the one SpeakE
 
 Recorder, History, and Settings are the primary destinations. Settings links to Diagnostics. The recorder keeps the start and stop control in the same position and displays elapsed time and peak levels reported by the native recorder. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
 
+Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Settings cancels the test.
+
+On Wayland, **Enable global shortcut** opens the desktop’s shortcut setup. Settings displays the assigned combination and updates when the desktop remaps it or ends the session.
+
 ## Tests
 
 Feature tests live beside their controllers and presenters. `src/integration/page.integration.test.ts` exercises the composed workspace, including local-only recording, provider selection, explicit resubmission, warnings, and local retry. The Tauri WebView and CSP need a native smoke test in addition to the JavaScript suite.

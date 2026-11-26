@@ -63,6 +63,8 @@ For CSP, launch the binary from the no-bundle Tauri build in a clean profile. Ch
 
 For the recorder interface, feed speech through an isolated input and check that the elapsed timer and waveform respond during capture. Transcribe with an installed local model, edit the result, and verify that Copy text writes the edited text to the system clipboard. Check that Diagnostics is reachable from Settings.
 
+For Wayland shortcuts on GNOME, start SpeakEx in the desktop session and select **Enable global shortcut** in Settings. Assign a shortcut in the desktop prompt. Check **Test shortcut** from another native Wayland app, then use the assigned key a second time outside SpeakEx to start recording. Verify the recording notification arrives without changing focus. Stop the recording, relaunch SpeakEx, then test the restored shortcut. Clear the shortcut in Settings and check that activation stops. Repeat with an unavailable portal or a cancelled prompt and verify the recorder remains available.
+
 ## Offline Whisper benchmark
 
 Install a model from Settings in a clean profile. Relaunch the built app with external networking isolated and transcribe a recording using the installed model. Confirm that history, clipboard, and retention match the saved preferences, and exercise the hidden-window shortcut with paste enabled. Try selecting a model that has not been installed to confirm that recording still works and remains available. See the model comparison and CPU test conditions. [Model benchmark](offline-whisper-benchmark.md)

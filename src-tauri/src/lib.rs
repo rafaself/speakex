@@ -27,7 +27,13 @@ use transcription::{ProviderId, TranscriptionProvider, TranscriptionService};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    let builder = if shortcut::uses_wayland_portal() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    };
+    builder
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if tray::should_hide_on_close(window.label(), tray::is_quitting(window)) {
@@ -87,7 +93,6 @@ pub fn run() {
 
             Ok(())
         })
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -108,6 +113,8 @@ pub fn run() {
             commands::settings::load_app_settings,
             commands::settings::save_app_settings,
             commands::settings::get_recording_shortcut_status,
+            commands::settings::test_recording_shortcut,
+            commands::settings::cancel_recording_shortcut_test,
             commands::settings::apply_recording_shortcut,
             commands::settings::list_transcription_providers,
             commands::settings::save_provider_api_key,

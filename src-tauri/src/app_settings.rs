@@ -243,6 +243,34 @@ pub fn load_recording_shortcut<R: Runtime>(app: &AppHandle<R>) -> Result<Option<
     ))
 }
 
+#[cfg(target_os = "linux")]
+const WAYLAND_SHORTCUT_ENABLED_KEY: &str = "wayland_shortcut_enabled";
+
+#[cfg(target_os = "linux")]
+pub(crate) fn wayland_shortcut_enabled<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    Ok(store
+        .get(WAYLAND_SHORTCUT_ENABLED_KEY)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_wayland_shortcut_enabled<R: Runtime>(
+    app: &AppHandle<R>,
+    enabled: bool,
+) -> Result<(), String> {
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    store.set(WAYLAND_SHORTCUT_ENABLED_KEY, JsonValue::from(enabled));
+    store
+        .save()
+        .map_err(|_| "Unable to save the global shortcut setting.".into())
+}
+
 fn normalize_optional_string(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)

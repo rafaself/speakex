@@ -11,6 +11,30 @@ const SHORTCUT_FAILURE_TITLE: &str = "Shortcut paste failed";
 const SHORTCUT_FAILURE_BODY: &str =
     "SpeakEx could not finish pasting the shortcut transcription. Open the app for details.";
 
+pub(crate) fn notify_shortcut_recording_started<R: Runtime>(app: &AppHandle<R>) {
+    if show_if_main_window_inactive(
+        app,
+        "Recording started",
+        "Press your shortcut again to stop.",
+    )
+    .is_err()
+    {
+        eprintln!("failed to send recording start notification");
+    }
+}
+
+pub(crate) fn notify_shortcut_recording_start_failed<R: Runtime>(app: &AppHandle<R>) {
+    if show_if_main_window_inactive(
+        app,
+        "Could not start recording",
+        "Check your microphone in SpeakEx.",
+    )
+    .is_err()
+    {
+        eprintln!("failed to send recording start failure notification");
+    }
+}
+
 pub fn notify_manual_transcription_completed<R: Runtime>(app: &AppHandle<R>) {
     if show_if_main_window_hidden(app, COMPLETION_TITLE, COMPLETION_BODY).is_err() {
         eprintln!("failed to send transcription completion notification");
@@ -75,7 +99,7 @@ fn show_if_main_window_inactive<R: Runtime>(
     title: &str,
     body: impl Into<String>,
 ) -> Result<(), String> {
-    if !should_show_for_inactive_main_window(app)? {
+    if !is_main_window_inactive(app)? {
         return Ok(());
     }
 
@@ -87,7 +111,7 @@ fn show_if_main_window_inactive<R: Runtime>(
         .map_err(|error| format!("notification delivery failed: {error}"))
 }
 
-fn should_show_for_inactive_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+pub(crate) fn is_main_window_inactive<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         return Ok(true);
     };

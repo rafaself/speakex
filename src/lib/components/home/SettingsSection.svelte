@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ModelDownloadProgress } from "$lib/native/settings";
   import MenuList from "$lib/components/ui/MenuList.svelte";
+  import ShortcutTest from "./ShortcutTest.svelte";
   import {
     captureShortcutFromKeyboardEvent,
     getRecordingShortcutDisplayTokens
@@ -35,6 +36,8 @@
   export let providerApiKeyPrimaryActionLabel = "Save key";
   export let canRemoveProviderApiKey = false;
   export let recordingShortcutStatusMessage = "";
+  export let canTestRecordingShortcut = false;
+  export let usesDesktopShortcutSetup = false;
   export let isRecordingShortcutBusy = false;
   export let recordingShortcutPrimaryActionLabel = "Save and activate";
   export let canSubmitRecordingShortcut = false;
@@ -67,6 +70,7 @@
           : "Focus this field and press the keys you want to use. Include at least one modifier or choose a function key.";
 
   let isCapturingRecordingShortcut = false;
+  let isTestingShortcut = false;
   let recordingShortcutCaptureFeedback = "";
 
   function handleRecordingShortcutFocus() {
@@ -342,7 +346,9 @@
           class:status-error={recordingShortcutCaptureFeedback !== ""}
           class="status-copy muted-copy"
         >
-          {recordingShortcutHelperMessage}
+          {usesDesktopShortcutSetup && !isCapturingRecordingShortcut
+            ? "Your desktop assigns the system-wide shortcut. Keep SpeakEx running to use it from another app."
+            : recordingShortcutHelperMessage}
         </p>
         <div class="preference-row shortcut-preference-row">
           <div>
@@ -369,19 +375,21 @@
         </div>
         <div class="action-bar">
           <div class="action-group">
-            <button
+            {#if !usesDesktopShortcutSetup}
+              <button
               class="secondary-pill"
               type="button"
               on:click={onReapplyRecordingShortcut}
-              disabled={!canReapplyRecordingShortcut}
+              disabled={!canReapplyRecordingShortcut || isTestingShortcut}
             >
               Apply saved shortcut
             </button>
+            {/if}
             <button
               class="secondary-pill"
               type="button"
               on:click={onClearRecordingShortcut}
-              disabled={!canClearRecordingShortcut}
+              disabled={!canClearRecordingShortcut || isTestingShortcut}
             >
               Remove shortcut
             </button>
@@ -391,13 +399,14 @@
               class="primary-pill"
               type="button"
               on:click={onSubmitRecordingShortcut}
-              disabled={!canSubmitRecordingShortcut}
+              disabled={!canSubmitRecordingShortcut || isTestingShortcut}
             >
               {recordingShortcutPrimaryActionLabel}
             </button>
           </div>
         </div>
-        <p id="recording-shortcut-status" class="status-copy muted-copy">{recordingShortcutStatusMessage}</p>
+        <p id="recording-shortcut-status" class="status-copy muted-copy" aria-live="polite">{recordingShortcutStatusMessage}</p>
+        <ShortcutTest enabled={canTestRecordingShortcut} bind:waiting={isTestingShortcut} />
       </section>
     </div>
   </div>

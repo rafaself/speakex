@@ -1,13 +1,14 @@
 use crate::app_settings::{read_settings, write_settings};
+use crate::recorder::{RecorderPhase, RecorderService};
 use crate::secret_store::SecretStoreService;
-use crate::shortcut::{self, RecordingShortcutStatus, ShortcutService};
+use crate::shortcut::{self, RecordingShortcutStatus, ShortcutService, ShortcutTestResult};
 use crate::transcription::{
     ProviderDescriptor, ProviderId, ProviderReadiness, TranscriptionService,
 };
 use crate::whisper_models::{ModelDownloadProgress, WhisperModels};
 use std::collections::BTreeMap;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_store::JsonValue;
 
 #[tauri::command]
@@ -18,7 +19,50 @@ pub fn get_recording_shortcut_status(
 }
 
 #[tauri::command]
-pub fn apply_recording_shortcut(
+pub async fn test_recording_shortcut(
+    app: AppHandle,
+    window: WebviewWindow,
+    result: Channel<ShortcutTestResult>,
+) -> Result<(), String> {
+    if window.label() != crate::tray::MAIN_WINDOW_LABEL {
+        return Err("The shortcut test is only available in the main window.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let recorder = app.state::<RecorderService>();
+        if recorder
+            .snapshot()
+            .map_err(|error| error.to_string())?
+            .phase
+            != RecorderPhase::Idle
+        {
+            return Err("Finish your recording before testing the shortcut.".into());
+        }
+        app.state::<ShortcutService>().begin_test()
+    })
+    .await
+    .map_err(|_| "The shortcut test stopped unexpectedly.")?
+    .map(|receiver| {
+        tauri::async_runtime::spawn_blocking(move || {
+            let outcome = receiver
+                .recv_timeout(shortcut::SHORTCUT_TEST_TIMEOUT)
+                .unwrap_or(ShortcutTestResult::TimedOut);
+            let _ = result.send(outcome);
+        });
+    })
+}
+
+#[tauri::command]
+pub fn cancel_recording_shortcut_test(
+    window: WebviewWindow,
+    shortcut_service: State<'_, ShortcutService>,
+) {
+    if window.label() == crate::tray::MAIN_WINDOW_LABEL {
+        shortcut_service.cancel_test();
+    }
+}
+
+#[tauri::command]
+pub async fn apply_recording_shortcut(
     app: AppHandle,
     shortcut: Option<String>,
     shortcut_service: State<'_, ShortcutService>,
@@ -29,7 +73,7 @@ pub fn apply_recording_shortcut(
     {
         return Err("Invalid recording shortcut.".into());
     }
-    shortcut::apply_recording_shortcut(&app, shortcut_service.inner(), shortcut)
+    shortcut::apply_recording_shortcut(&app, shortcut_service.inner(), shortcut).await
 }
 
 #[tauri::command]

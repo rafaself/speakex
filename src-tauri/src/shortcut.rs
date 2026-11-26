@@ -1,20 +1,39 @@
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Mutex,
+};
+use std::time::{Duration, Instant};
 
 use crate::app_settings::load_recording_shortcut;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
+#[cfg(target_os = "linux")]
+mod wayland;
+
 const DEFAULT_RECORDING_SHORTCUT: &str = "Ctrl+Alt+A";
+pub(crate) const SHORTCUT_TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum RecordingShortcutState {
     #[default]
     Unconfigured,
+    SetupRequired,
+    Registering,
     Active,
     Invalid,
     Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordingShortcutBackend {
+    #[default]
+    Native,
+    #[cfg(target_os = "linux")]
+    WaylandPortal,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
@@ -30,6 +49,7 @@ pub enum RecordingShortcutSource {
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingShortcutStatus {
+    pub backend: RecordingShortcutBackend,
     pub state: RecordingShortcutState,
     pub source: RecordingShortcutSource,
     pub requested_shortcut: Option<String>,
@@ -40,6 +60,75 @@ pub struct RecordingShortcutStatus {
 #[derive(Default)]
 pub struct ShortcutService {
     status: Mutex<RecordingShortcutStatus>,
+    shortcut_test: ShortcutTest,
+    key_down: AtomicBool,
+    activation_in_progress: AtomicBool,
+    #[cfg(target_os = "linux")]
+    wayland_session: tauri::async_runtime::Mutex<Option<wayland::Session>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutTestResult {
+    Received,
+    TimedOut,
+    Cancelled,
+}
+
+struct PendingShortcutTest {
+    deadline: Instant,
+    result: mpsc::SyncSender<ShortcutTestResult>,
+}
+
+#[derive(Default)]
+struct ShortcutTest {
+    pending: Mutex<Option<PendingShortcutTest>>,
+}
+
+impl ShortcutTest {
+    fn begin(&self, timeout: Duration) -> Result<mpsc::Receiver<ShortcutTestResult>, String> {
+        let mut pending = self
+            .pending
+            .lock()
+            .map_err(|_| "Shortcut test is unavailable.")?;
+        let now = Instant::now();
+        if pending.as_ref().is_some_and(|test| test.deadline > now) {
+            return Err("A shortcut test is already waiting.".into());
+        }
+        let (result, receiver) = mpsc::sync_channel(1);
+        *pending = Some(PendingShortcutTest {
+            result,
+            deadline: now + timeout,
+        });
+        Ok(receiver)
+    }
+
+    fn observe_activation(&self, outside_speakex: bool) -> bool {
+        let Ok(mut pending) = self.pending.lock() else {
+            return false;
+        };
+        let Some(test) = pending.as_ref() else {
+            return false;
+        };
+        if test.deadline <= Instant::now() {
+            pending.take();
+            return false;
+        }
+        if outside_speakex {
+            if let Some(test) = pending.take() {
+                let _ = test.result.try_send(ShortcutTestResult::Received);
+            }
+        }
+        true
+    }
+
+    fn cancel(&self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            if let Some(test) = pending.take() {
+                let _ = test.result.try_send(ShortcutTestResult::Cancelled);
+            }
+        }
+    }
 }
 
 impl ShortcutService {
@@ -50,6 +139,21 @@ impl ShortcutService {
             .map_err(|_| "recording shortcut state is unavailable".to_string())
     }
 
+    pub(crate) fn begin_test(&self) -> Result<mpsc::Receiver<ShortcutTestResult>, String> {
+        let status = self
+            .status
+            .lock()
+            .map_err(|_| "Recording shortcut state is unavailable.")?;
+        if status.state != RecordingShortcutState::Active {
+            return Err("Enable a global shortcut before testing it.".into());
+        }
+        self.shortcut_test.begin(SHORTCUT_TEST_TIMEOUT)
+    }
+
+    pub(crate) fn cancel_test(&self) {
+        self.shortcut_test.cancel();
+    }
+
     fn replace_status(
         &self,
         next_status: RecordingShortcutStatus,
@@ -58,6 +162,9 @@ impl ShortcutService {
             .status
             .lock()
             .map_err(|_| "recording shortcut state is unavailable".to_string())?;
+        if next_status.state != RecordingShortcutState::Active {
+            self.shortcut_test.cancel();
+        }
         *status = next_status.clone();
 
         Ok(next_status)
@@ -68,6 +175,11 @@ pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let Some(shortcut_service) = app.try_state::<ShortcutService>() else {
         return Err("recording shortcut service is unavailable during startup".to_string());
     };
+
+    #[cfg(target_os = "linux")]
+    if uses_wayland_portal() {
+        return wayland::initialize(app, shortcut_service.inner());
+    }
 
     match load_saved_recording_shortcut(app) {
         Ok(saved_shortcut) => {
@@ -91,17 +203,37 @@ pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn apply_recording_shortcut<R: Runtime>(
+pub async fn apply_recording_shortcut<R: Runtime>(
     app: &AppHandle<R>,
     shortcut_service: &ShortcutService,
     shortcut: Option<String>,
 ) -> Result<RecordingShortcutStatus, String> {
+    #[cfg(target_os = "linux")]
+    if uses_wayland_portal() {
+        return wayland::apply(
+            app,
+            shortcut_service,
+            shortcut,
+            RecordingShortcutSource::Custom,
+        )
+        .await;
+    }
+
     apply_recording_shortcut_with_source(
         app,
         shortcut_service,
         shortcut,
         RecordingShortcutSource::Custom,
     )
+}
+
+pub(crate) fn uses_wayland_portal() -> bool {
+    cfg!(target_os = "linux")
+        && match std::env::var("XDG_SESSION_TYPE").as_deref() {
+            Ok("wayland") => true,
+            Ok("x11") => false,
+            _ => std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty()),
+        }
 }
 
 fn apply_recording_shortcut_with_source<R: Runtime>(
@@ -128,6 +260,7 @@ fn apply_recording_shortcut_with_source<R: Runtime>(
     }
 
     unregister_active_shortcut(app, shortcut_service)?;
+    shortcut_service.key_down.store(false, Ordering::Release);
 
     match parsed_shortcut {
         Ok(Some(parsed_shortcut)) => {
@@ -187,10 +320,36 @@ fn handle_recording_shortcut_event<R: Runtime>(
     _shortcut: &Shortcut,
     event: ShortcutEvent,
 ) {
-    if event.state == ShortcutState::Pressed && crate::shortcut_flow::toggle_recording(app).is_err()
-    {
-        eprintln!("failed to toggle recording from the global shortcut");
+    handle_activation(app, event.state == ShortcutState::Pressed);
+}
+
+fn handle_activation<R: Runtime>(app: &AppHandle<R>, pressed: bool) {
+    let Some(service) = app.try_state::<ShortcutService>() else {
+        return;
+    };
+    if !pressed {
+        service.key_down.store(false, Ordering::Release);
+        return;
     }
+    if service.key_down.swap(true, Ordering::AcqRel)
+        || service.activation_in_progress.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<ShortcutService>();
+        let inactive = crate::notifications::is_main_window_inactive(&app).unwrap_or(false);
+        if !service.shortcut_test.observe_activation(inactive) {
+            if let Err(error) = crate::shortcut_flow::toggle_recording(&app) {
+                eprintln!("failed to toggle recording from the global shortcut: {error}");
+            }
+        }
+        service
+            .activation_in_progress
+            .store(false, Ordering::Release);
+    });
 }
 
 fn load_saved_recording_shortcut<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, String> {
@@ -213,6 +372,7 @@ fn active_status(
     active_shortcut: String,
 ) -> RecordingShortcutStatus {
     RecordingShortcutStatus {
+        backend: RecordingShortcutBackend::Native,
         state: RecordingShortcutState::Active,
         source,
         requested_shortcut: Some(active_shortcut.clone()),
@@ -227,6 +387,7 @@ fn invalid_status(
     detail: String,
 ) -> RecordingShortcutStatus {
     RecordingShortcutStatus {
+        backend: RecordingShortcutBackend::Native,
         state: RecordingShortcutState::Invalid,
         source,
         requested_shortcut,
@@ -241,6 +402,7 @@ fn unavailable_status(
     detail: String,
 ) -> RecordingShortcutStatus {
     RecordingShortcutStatus {
+        backend: RecordingShortcutBackend::Native,
         state: RecordingShortcutState::Unavailable,
         source,
         requested_shortcut,
@@ -271,6 +433,31 @@ fn startup_shortcut_request(saved_shortcut: Option<String>) -> StartupShortcutRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_test_consumes_the_keypress_and_requires_focus_outside_speakex() {
+        let test = ShortcutTest::default();
+        let outcome = test.begin(SHORTCUT_TEST_TIMEOUT).unwrap();
+
+        assert!(test.observe_activation(false));
+        assert_eq!(outcome.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(test.observe_activation(true));
+        assert_eq!(outcome.try_recv(), Ok(ShortcutTestResult::Received));
+        assert!(!test.observe_activation(true));
+    }
+
+    #[test]
+    fn shortcut_test_can_be_cancelled_or_expire_without_swallowing_the_next_press() {
+        let test = ShortcutTest::default();
+        let outcome = test.begin(SHORTCUT_TEST_TIMEOUT).unwrap();
+        assert!(test.begin(SHORTCUT_TEST_TIMEOUT).is_err());
+        test.cancel();
+        assert_eq!(outcome.try_recv(), Ok(ShortcutTestResult::Cancelled));
+        assert!(!test.observe_activation(true));
+
+        let _outcome = test.begin(Duration::ZERO).unwrap();
+        assert!(!test.observe_activation(true));
+    }
 
     #[test]
     fn normalizes_shortcut_values() {
@@ -313,6 +500,7 @@ mod tests {
                 DEFAULT_RECORDING_SHORTCUT.to_string(),
             ),
             RecordingShortcutStatus {
+                backend: RecordingShortcutBackend::Native,
                 state: RecordingShortcutState::Active,
                 source: RecordingShortcutSource::Default,
                 requested_shortcut: Some(DEFAULT_RECORDING_SHORTCUT.to_string()),
@@ -331,6 +519,7 @@ mod tests {
                 "recording shortcut is invalid: bad shortcut".to_string(),
             ),
             RecordingShortcutStatus {
+                backend: RecordingShortcutBackend::Native,
                 state: RecordingShortcutState::Invalid,
                 source: RecordingShortcutSource::Custom,
                 requested_shortcut: Some("???".to_string()),
@@ -349,6 +538,7 @@ mod tests {
                 "recording shortcut is unavailable: already in use".to_string(),
             ),
             RecordingShortcutStatus {
+                backend: RecordingShortcutBackend::Native,
                 state: RecordingShortcutState::Unavailable,
                 source: RecordingShortcutSource::Saved,
                 requested_shortcut: Some("Ctrl+Alt+A".to_string()),

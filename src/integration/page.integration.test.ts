@@ -31,7 +31,10 @@ const transcriptionMocks = vi.hoisted(() => ({
 }));
 const shortcutMocks = vi.hoisted(() => ({
   applyRecordingShortcut: vi.fn(),
-  getRecordingShortcutStatus: vi.fn()
+  getRecordingShortcutStatus: vi.fn(),
+  listenForRecordingShortcutChanges: vi.fn().mockResolvedValue(() => undefined),
+  testRecordingShortcut: vi.fn(),
+  cancelRecordingShortcutTest: vi.fn()
 }));
 const settingsMocks = vi.hoisted(() => ({
   getTranscriptionProviderReadiness: vi.fn(),
@@ -73,10 +76,7 @@ vi.mock("$lib/native/transcription", () => ({
 
 vi.mock("$lib/native/logs", () => logsMocks);
 
-vi.mock("$lib/native/shortcut", () => ({
-  applyRecordingShortcut: shortcutMocks.applyRecordingShortcut,
-  getRecordingShortcutStatus: shortcutMocks.getRecordingShortcutStatus
-}));
+vi.mock("$lib/native/shortcut", () => shortcutMocks);
 
 vi.mock("$lib/native/settings", () => ({
   getTranscriptionProviderReadiness: settingsMocks.getTranscriptionProviderReadiness,
@@ -315,6 +315,69 @@ describe("+page integration", () => {
     expect(logsMocks.clearErrorLogs).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: /Back to settings/i }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeVisible();
+  });
+
+  it("guides a shortcut test from another app and reports receipt separately from recording", async () => {
+    const user = userEvent.setup();
+    shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
+      state: "active", source: "saved", requestedShortcut: "Ctrl+Alt+S", activeShortcut: "Ctrl+Alt+S", detail: null
+    });
+    shortcutMocks.testRecordingShortcut.mockResolvedValue(undefined);
+    render(Page);
+    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Test shortcut" }));
+
+    expect(await screen.findByText(/Switch to another app/)).toBeVisible();
+    const reportOutcome = shortcutMocks.testRecordingShortcut.mock.calls[0][0];
+    reportOutcome("received");
+    expect(await screen.findByText("Shortcut received from another app.")).toBeVisible();
+    expect(recordingMocks.startRecording).not.toHaveBeenCalled();
+  });
+
+  it("opens Wayland shortcut setup and displays the trigger assigned by the desktop", async () => {
+    const user = userEvent.setup();
+    shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
+      backend: "waylandPortal", state: "setupRequired", source: "default",
+      requestedShortcut: "Ctrl+Alt+A", activeShortcut: null, detail: null
+    });
+    shortcutMocks.applyRecordingShortcut.mockResolvedValue({
+      backend: "waylandPortal", state: "active", source: "custom",
+      requestedShortcut: "Ctrl+Alt+A", activeShortcut: "Ctrl+Shift+R", detail: null
+    });
+    render(Page);
+    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText(/Setup required/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Test shortcut" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Enable global shortcut" }));
+    expect(await screen.findByText("Global shortcut active · Ctrl+Shift+R")).toBeVisible();
+    expect(shortcutMocks.applyRecordingShortcut).toHaveBeenCalledWith("Ctrl+Alt+A");
+    expect(screen.getByRole("button", { name: "Test shortcut" })).toBeEnabled();
+
+    const reportStatus = shortcutMocks.listenForRecordingShortcutChanges.mock.calls[0][0];
+    reportStatus({
+      backend: "waylandPortal", state: "unavailable", source: "custom",
+      requestedShortcut: "Ctrl+Alt+A", activeShortcut: null, detail: "The desktop shortcut session ended."
+    });
+    expect(await screen.findByText("The desktop shortcut session ended.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Test shortcut" })).toBeNull();
+  });
+
+  it("cancels an armed shortcut test when leaving Settings", async () => {
+    const user = userEvent.setup();
+    shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
+      state: "active", source: "default", requestedShortcut: "Ctrl+Alt+A", activeShortcut: "Ctrl+Alt+A", detail: null
+    });
+    shortcutMocks.testRecordingShortcut.mockResolvedValue(undefined);
+    shortcutMocks.cancelRecordingShortcutTest.mockResolvedValue(undefined);
+    render(Page);
+    const navigation = within(screen.getByRole("navigation", { name: "Workspace" }));
+    await user.click(navigation.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Test shortcut" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel test" })).toBeEnabled());
+
+    await user.click(navigation.getByRole("button", { name: "Recorder" }));
+    expect(shortcutMocks.cancelRecordingShortcutTest).toHaveBeenCalledTimes(1);
   });
 
   it("shows only connected microphones and returns to the saved input after reconnecting", async () => {
