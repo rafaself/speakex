@@ -4,11 +4,13 @@ SpeakEx uses SvelteKit with a static SPA build for the Tauri WebView. Native com
 
 ## Boundaries
 
-- `src/routes/` composes the workspace and connects stores to feature controllers.
+- `src/routes/` composes the workspace, connects Recorder and Settings, and owns navigation and window controls.
 - `src/lib/features/` owns recording, settings, history, and logs orchestration and presentation helpers.
 - `src/lib/components/` renders the workspace and exposes actions through props.
 - `src/lib/native/` owns Tauri invokes and event subscriptions.
-- `src/lib/stores/` and `src/lib/settings/` own shared UI state and normalized settings.
+- `src/lib/settings/` defines and normalizes the settings contract.
+
+The route creates one Settings model and one Recorder model per workspace. Settings owns the preferences draft, provider catalog and readiness, and shortcut setup. Recorder consumes read-only preferences and owns the active recording, microphone discovery, completed transcription, and editable transcript. Views receive derived props and events for changes. Download progress and transcript edits stay with their models across navigation.
 
 Settings gets the provider catalog and readiness from Rust. The selected provider determines which setup controls Settings displays. The recording controller sends session IDs with explicit actions for transcribing, switching providers, or retrying local steps. Audio paths are display metadata. The recording pane shows provider cleanup and local persistence warnings alongside the transcript. Its local retry uses the existing recording ID so the backend can finish saving or cleaning up without another upload. Keyboard focus gives users access to the capture control. Activating the control starts recording.
 

@@ -1,4 +1,4 @@
-import { getAppStatusForPhase } from "$lib/stores/app-shell";
+import { getAppStatusForPhase } from "$lib/features/recording/app-status";
 
 import type { ActiveRecordingSession, RecordingStatus, StoppedRecording } from "$lib/native/recording";
 import type { RunCompletedRecordingTranscriptionResult } from "$lib/native/transcription";

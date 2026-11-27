@@ -189,3 +189,9 @@ function normalizeProviderSetting(value: unknown): ProviderId | null {
 function normalizeBooleanSetting(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
+
+export type DraftToggleKey =
+  | "autoCopy"
+  | "saveAudioFiles"
+  | "saveTranscriptionHistory"
+  | "pasteAfterShortcutRecording";

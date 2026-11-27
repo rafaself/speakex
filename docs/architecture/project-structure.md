@@ -32,7 +32,6 @@ src/
    ├─ features/                 Feature logic, controllers, presenters, page helpers, tests
    ├─ native/                   Frontend adapters for Tauri/native commands
    ├─ settings/                 Settings schema and normalization
-   ├─ stores/                   Shared frontend state
    └─ types/                    UI-facing shared types
 ```
 
@@ -72,4 +71,4 @@ Do not treat generated output as implementation surface during refactors.
 
 ## Workspace composition
 
-The Svelte route wires feature controllers to views. Native adapters own WebView calls and subscriptions. The Rust entry point wires recorder, provider, storage, and desktop integrations. The recorder lifecycle, recording files, application workflow, and provider transport each own their respective state.
+The Svelte route creates workspace-scoped models for Recorder and Settings. These models provide state and actions to the views and connect their feature controllers. Native adapters own WebView calls and subscriptions. The Rust entry point wires recorder, provider, storage, and desktop integrations. The recorder lifecycle, recording files, application workflow, and provider transport each own their respective state.

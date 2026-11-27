@@ -8,7 +8,7 @@
   } from "$lib/features/shortcut/presenter";
   import type { RecordingInputOption, SettingsDraft } from "$lib/types/app-shell";
   import { selectedTranscriptionModel, type ProviderId, type TranscriptionProvider } from "$lib/settings/schema";
-  import type { DraftToggleKey } from "$lib/stores/app-shell";
+  import type { DraftToggleKey } from "$lib/settings/schema";
 
   export let transcriptionProviders: TranscriptionProvider[] = [];
   export let selectedProvider: TranscriptionProvider | undefined = undefined;
@@ -22,7 +22,9 @@
   export let whisperModelStatusDetail = "";
   export let whisperModelChecking = false;
   export let providerApiKeyDraft = "";
+  export let onEditProviderApiKey: (value: string) => void;
   export let recordingShortcutDraft = "";
+  export let onEditRecordingShortcut: (value: string) => void;
   export let settingsDraft: SettingsDraft;
   export let selectedMicrophoneValue = "default";
   export let recordingInputOptions: RecordingInputOption[] = [];
@@ -93,7 +95,7 @@
     const result = captureShortcutFromKeyboardEvent(event);
 
     if (result.kind === "shortcut") {
-      recordingShortcutDraft = result.value;
+      onEditRecordingShortcut(result.value);
       recordingShortcutCaptureFeedback = "";
       return;
     }
@@ -188,7 +190,8 @@
                 type="password"
                 autocomplete="off"
                 class="chat-input"
-                bind:value={providerApiKeyDraft}
+                value={providerApiKeyDraft}
+                on:input={(event) => onEditProviderApiKey(event.currentTarget.value)}
                 placeholder={providerReady ? "••••••••••••" : "Enter API Key"}
               />
               {#if providerReady}

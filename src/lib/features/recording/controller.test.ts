@@ -40,7 +40,7 @@ function createControllerHarness() {
     recordingDevicesState: "loading" as "loading" | "ready" | "error",
     recordingDevicesError: "",
     activeRecordingSession: null as { id: string; inputDeviceName: string } | null,
-    appStatus: null as ReturnType<typeof import("$lib/stores/app-shell").getAppStatusForPhase> | null,
+    appStatus: null as ReturnType<typeof import("$lib/features/recording/app-status").getAppStatusForPhase> | null,
     idleStatusMessage: null as string | null,
     recordingCommandState: null as "starting" | "stopping" | "cancelling" | null,
     latestRecordingStatus: null as object | null,
@@ -164,6 +164,23 @@ describe("createRecordingController", () => {
     ]);
     expect(state.recordingDevicesState).toBe("ready");
     expect(state.idleStatusMessage).toBe("");
+  });
+
+  it("does not restart device polling when initialization finishes after disposal", async () => {
+    vi.useFakeTimers();
+    let finishLoading!: (devices: []) => void;
+    recordingMocks.listRecordingInputDevices.mockReturnValueOnce(new Promise<[]>((resolve) => {
+      finishLoading = resolve;
+    }));
+    const { controller } = createControllerHarness();
+
+    const pending = controller.loadRecordingDevices();
+    controller.dispose();
+    finishLoading([]);
+    await pending;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(recordingMocks.listRecordingInputDevices).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes recording devices in the background when a new microphone is connected", async () => {

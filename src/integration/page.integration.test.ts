@@ -4,11 +4,6 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 
 import { createDefaultAppSettings, normalizeStoredAppSettings, toStoredAppSettings } from "$lib/settings/schema";
-import {
-  activeSection,
-  appStatus,
-  settingsDraft
-} from "$lib/stores/app-shell";
 import Page from "../routes/+page.svelte";
 
 const historyMocks = vi.hoisted(() => ({
@@ -91,12 +86,6 @@ vi.mock("$lib/native/secret-store", () => ({
   saveProviderApiKey: secretStoreMocks.saveProviderApiKey
 }));
 
-function resetAppStores() {
-  activeSection.set("recording");
-  appStatus.reset();
-  settingsDraft.reset();
-}
-
 function createHistorySummary(id: string, text: string) {
   return {
     id,
@@ -147,7 +136,6 @@ function createStoppedRecording(sessionId: string) {
 describe("+page integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    resetAppStores();
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
     settingsMocks.listTranscriptionProviders.mockResolvedValue([
@@ -527,7 +515,6 @@ describe("+page integration", () => {
     });
 
     firstLaunch.unmount();
-    resetAppStores();
     render(Page);
     await openSettings();
     await waitFor(() => expect(language()).toHaveValue("ja"));

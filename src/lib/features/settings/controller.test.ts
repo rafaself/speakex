@@ -72,9 +72,7 @@ function createControllerHarness() {
     setSettingsError: (value) => {
       state.settingsError = value;
     },
-    getActiveRecordingSession: () => false,
-    getAppStatusPhase: () => "idle",
-    syncIdleStatus: () => {
+    syncIdleRecorder: () => {
       state.idleStatusSyncs += 1;
     },
     getProviderApiKeyDraft: () => state.providerApiKeyDraft,

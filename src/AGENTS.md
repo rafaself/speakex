@@ -9,7 +9,7 @@
 - `lib/features/` contains feature logic such as controllers, presenters, status mapping, and feature tests.
 - `lib/components/` contains UI components. Keep domain decisions out of presentational components when possible.
 - `lib/native/` is the frontend adapter boundary for Tauri invokes and native integrations.
-- `lib/stores/`, `lib/settings/`, and `lib/types/` hold shared frontend state, settings schema, and UI-facing types.
+- `lib/settings/` and `lib/types/` hold the settings schema and UI-facing types.
 - `integration/` holds UI integration tests that exercise the route surface.
 
 ## Guardrails
@@ -23,5 +23,5 @@
 - Run `npm run check` after frontend structural changes.
 - Run `npm run build` when route structure, Svelte components, or build-facing imports change.
 
-## Current Hotspots
-- `routes/+page.svelte` currently owns too much page orchestration. When touching that flow, prefer extracting composition helpers or page-level modules instead of adding more logic there.
+## Workspace State
+- Create feature models once per workspace so state survives navigation. Keep the per-field controller wiring inside the features and use the route to connect their public state and actions.

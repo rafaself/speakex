@@ -1,14 +1,7 @@
-import { writable } from "svelte/store";
-
-import { createDefaultAppSettings } from "$lib/settings/schema";
-
 import type {
-  AppSection,
   AppStatus,
-  RecordedAudioMetadata,
   RecordingInputOption,
-  RecordingPhase,
-  SettingsDraft
+  RecordingPhase
 } from "$lib/types/app-shell";
 
 interface RecordingInputDeviceLike {
@@ -84,8 +77,6 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
   }
 };
 
-const initialAppStatus = appStatusByPhase.idle;
-
 export function resolveRecordingInput(
   devices: RecordingInputDeviceLike[],
   preferred: string
@@ -125,55 +116,3 @@ export function getAppStatusForPhase(
     recordedAudio: overrides.recordedAudio ?? appStatusByPhase[phase].recordedAudio
   };
 }
-
-function createAppStatusStore() {
-  const { subscribe, set } = writable(initialAppStatus);
-
-  return {
-    subscribe,
-    setStatus: (status: AppStatus) => set(status),
-    setPhase: (phase: RecordingPhase) => set(appStatusByPhase[phase]),
-    setRecordedAudio: (recordedAudio: RecordedAudioMetadata | null) =>
-      set({
-        ...initialAppStatus,
-        recordedAudio,
-        recordingTiming: null
-      }),
-    reset: () => set(initialAppStatus)
-  };
-}
-
-const initialSettingsDraft = (): SettingsDraft => createDefaultAppSettings();
-
-export type DraftToggleKey =
-  | "autoCopy"
-  | "saveAudioFiles"
-  | "saveTranscriptionHistory"
-  | "pasteAfterShortcutRecording";
-
-function createSettingsDraftStore() {
-  const { subscribe, set, update } = writable(initialSettingsDraft());
-
-  return {
-    subscribe,
-    patch: (value: Partial<SettingsDraft>) => update((draft) => ({ ...draft, ...value })),
-    reset: () => set(initialSettingsDraft()),
-    toggle: (key: DraftToggleKey) =>
-      update((draft) => ({
-        ...draft,
-        [key]: !draft[key]
-      }))
-  };
-}
-
-export const autoDetectLanguage = { value: "auto", label: "Auto-detect" };
-
-export const cloudLanguageOptions = [
-  autoDetectLanguage,
-  { value: "en-US", label: "English (US)" },
-  { value: "pt-BR", label: "Português (Brasil)" }
-];
-
-export const activeSection = writable<AppSection>("recording");
-export const appStatus = createAppStatusStore();
-export const settingsDraft = createSettingsDraftStore();

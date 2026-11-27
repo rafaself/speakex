@@ -15,7 +15,7 @@ import {
   type ModelDownloadProgress
 } from "$lib/native/settings";
 import { selectedTranscriptionModel } from "$lib/settings/schema";
-import { type DraftToggleKey } from "$lib/stores/app-shell";
+import { type DraftToggleKey } from "$lib/settings/schema";
 import type {
   ProviderSetupActionState,
   ProviderReadinessState,
@@ -28,9 +28,7 @@ interface SettingsControllerContext {
   patchSettingsDraft: (value: Partial<SettingsDraft>) => void;
   setSettingsState: (state: "idle" | "loading" | "saving" | "error") => void;
   setSettingsError: (message: string) => void;
-  getActiveRecordingSession: () => boolean;
-  getAppStatusPhase: () => string;
-  syncIdleStatus: () => void;
+  syncIdleRecorder: () => void;
   getProviderApiKeyDraft: () => string;
   setProviderApiKeyDraft: (value: string) => void;
   getProviderReady: () => boolean;
@@ -124,9 +122,7 @@ export function createSettingsController(context: SettingsControllerContext) {
 
       context.patchSettingsDraft(persistedSettings);
 
-      if (!context.getActiveRecordingSession() && context.getAppStatusPhase() === "idle") {
-        context.syncIdleStatus();
-      }
+      context.syncIdleRecorder();
 
       context.setSettingsState("idle");
     } catch (error) {
@@ -153,9 +149,7 @@ export function createSettingsController(context: SettingsControllerContext) {
         if (targetChanged) {
           await refreshProviderReadiness();
         }
-        if (!context.getActiveRecordingSession() && context.getAppStatusPhase() === "idle") {
-          context.syncIdleStatus();
-        }
+        context.syncIdleRecorder();
       }
 
       if (options.rethrow) {

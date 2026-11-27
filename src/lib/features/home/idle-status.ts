@@ -1,4 +1,4 @@
-import { getAppStatusForPhase } from "$lib/stores/app-shell";
+import { getAppStatusForPhase } from "$lib/features/recording/app-status";
 import type { AppStatus } from "$lib/types/app-shell";
 
 type RecordingDevicesState = "loading" | "ready" | "error";

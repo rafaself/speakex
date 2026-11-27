@@ -13,6 +13,7 @@
   export let isRetryingLocal: boolean;
   export let transcript: Transcript | null;
   export let editedText: string;
+  export let onEditTranscript: (value: string) => void;
   export let transcriptLanguage: string | null;
   export let transcriptProviderLabel: string;
   export let recordedAudio: RecordedAudioMetadata | null;
@@ -168,10 +169,13 @@
 
       <textarea
         aria-labelledby="transcript-heading"
-        bind:value={editedText}
+        value={editedText}
         spellcheck="false"
         placeholder="Edit transcript"
-        on:input={() => (copyError = "")}
+        on:input={(event) => {
+          onEditTranscript(event.currentTarget.value);
+          copyError = "";
+        }}
       ></textarea>
 
       <footer class="document-footer">

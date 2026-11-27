@@ -1,4 +1,4 @@
-import { getAppStatusForPhase } from "$lib/stores/app-shell";
+import { getAppStatusForPhase } from "$lib/features/recording/app-status";
 import {
   cancelRecording,
   discardCompletedRecording,
@@ -142,6 +142,7 @@ interface RecordingControllerContext {
 }
 
 export function createRecordingController(context: RecordingControllerContext) {
+  let disposed = false;
   let recordingStatusPoller: number | null = null;
   let recordingDevicesPoller: number | null = null;
   let isRefreshingRecordingDevices = false;
@@ -182,7 +183,7 @@ export function createRecordingController(context: RecordingControllerContext) {
   }
 
   function startRecordingStatusPolling() {
-    if (recordingStatusPoller !== null) {
+    if (disposed || recordingStatusPoller !== null) {
       return;
     }
 
@@ -201,7 +202,7 @@ export function createRecordingController(context: RecordingControllerContext) {
   }
 
   function startRecordingDevicePolling() {
-    if (recordingDevicesPoller !== null) {
+    if (disposed || recordingDevicesPoller !== null) {
       return;
     }
 
@@ -698,7 +699,14 @@ export function createRecordingController(context: RecordingControllerContext) {
     await runTranscriptionForRecordedAudio(transcribableRecordedAudio, submission);
   }
 
+  function dispose() {
+    disposed = true;
+    stopRecordingDevicePolling();
+    stopRecordingStatusPolling();
+  }
+
   return {
+    dispose,
     beginRecording,
     confirmRecordingAndTranscribe,
     discardRecording,
