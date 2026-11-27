@@ -1601,9 +1601,10 @@ impl WavFileWriter {
         }
         self.file.write_all(bytes)?;
         self.data_bytes_written = total as u32;
-        if let Some(peak) = bytes
-            .chunks_exact(2)
-            .map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs())
+        let (samples, _) = bytes.as_chunks::<2>();
+        if let Some(peak) = samples
+            .iter()
+            .map(|&sample| i16::from_le_bytes(sample).unsigned_abs())
             .max()
         {
             self.input_peak.fetch_max(peak, Ordering::Relaxed);
