@@ -45,7 +45,7 @@ src/
 src-tauri/
 ├─ src/                          Rust app bootstrap and backend modules
 │  ├─ commands/                  Grouped Tauri command handlers by domain
-│  ├─ recorder/                  Platform-specific capture
+│  ├─ recorder/                  Lifecycle, capture worker, WAV writer, and platform backends
 │  └─ gemini/                    Provider HTTP transport and cleanup recovery
 ├─ migrations/                   SQLite schema migrations
 ├─ capabilities/                 Tauri capability manifests

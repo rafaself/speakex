@@ -1,9 +1,10 @@
-use super::{
+use super::capture::{
     cleanup_unstarted_recording, start_threaded_capture, CancelledRecordingArtifact,
-    CaptureThreadCommand, CaptureThreadResult, FinishedRecordingArtifact, RecorderError,
-    RecordingInputDevice, StartRecordingRequest, StartedRecordingCapture, ThreadChannels,
-    WavFileWriter,
+    CaptureThreadCommand, CaptureThreadResult, FinishedRecordingArtifact, StartRecordingRequest,
+    StartedRecordingCapture, ThreadChannels,
 };
+use super::wav::WavFileWriter;
+use super::{RecorderError, RecordingInputDevice};
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
