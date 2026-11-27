@@ -4,12 +4,12 @@ mod gemini;
 pub mod history_database;
 pub mod history_repository;
 mod local_whisper;
-pub mod manual_flow;
 mod multipart_transcription;
 mod notifications;
 pub mod recorder;
 mod recording_audio;
 mod recording_files;
+mod recording_transcription;
 pub mod secret_store;
 pub mod shortcut;
 mod shortcut_flow;
@@ -19,6 +19,7 @@ mod whisper_models;
 
 use multipart_transcription::{MultipartEndpoint, MultipartTranscriptionProvider};
 use recorder::RecorderService;
+use recording_transcription::RecordingTranscription;
 use secret_store::SecretStoreService;
 use shortcut::ShortcutService;
 use std::{io, sync::Arc};
@@ -55,13 +56,13 @@ pub fn run() {
             let secret_store = SecretStoreService::new();
             let provider = gemini::GeminiProvider::with_cleanup_recovery(
                 secret_store.clone(),
-                history_database,
+                history_database.clone(),
             );
             provider.schedule_cleanup_recovery();
             let models = whisper_models::WhisperModels::new(app_data);
             let local_whisper = local_whisper::LocalWhisperProvider::new(models.clone());
             app.manage(models);
-            app.manage(TranscriptionService::new([
+            let transcription_service = TranscriptionService::new([
                 (
                     ProviderId::LocalWhisper,
                     Arc::new(local_whisper) as Arc<dyn TranscriptionProvider>,
@@ -84,7 +85,13 @@ pub fn run() {
                         secret_store.clone(),
                     )) as Arc<dyn TranscriptionProvider>,
                 ),
-            ]));
+            ]);
+            app.manage(RecordingTranscription::new(
+                transcription_service.clone(),
+                history_repository::HistoryRepository::new(history_database),
+                app.handle().clone(),
+            ));
+            app.manage(transcription_service);
             app.manage(secret_store);
             app.manage(tray::AppExitState::default());
             app.manage(ShortcutService::default());

@@ -1,13 +1,11 @@
 use crate::app_settings::{
     load_selected_microphone_name, load_transcription_settings, TranscriptionSettings,
 };
-use crate::history_database::HistoryDatabase;
-use crate::history_repository::HistoryRepository;
-use crate::manual_flow::{
-    ManualTranscriptionFlow, ManualTranscriptionSettings, RecordingSubmission,
-};
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
+use crate::recording_transcription::{
+    RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings,
+};
 use crate::secret_store::SecretStoreService;
 use crate::transcription::{ProviderId, ProviderReadiness, TranscriptionService};
 use crate::tray;
@@ -121,25 +119,15 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
         }
     }
 
-    let history_database = app
-        .try_state::<HistoryDatabase>()
-        .ok_or_else(|| "history database is unavailable for shortcut transcription".to_string())?;
-    let flow = ManualTranscriptionFlow::new(
-        transcription_service,
-        HistoryRepository::new(history_database.inner().clone()),
-        app.clone(),
-    );
+    let flow = app
+        .try_state::<RecordingTranscription>()
+        .ok_or_else(|| "recording transcription workflow is unavailable".to_string())?;
     let result = flow
         .run_recording(
             completed,
-            ManualTranscriptionSettings {
-                provider: settings.provider,
-                model: settings.model,
-                default_language: settings.default_language,
-                auto_copy: settings.auto_copy,
-                save_audio_files: settings.save_audio_files,
-                save_transcription_history: settings.save_transcription_history,
+            RecordingTranscriptionSettings {
                 paste_after_transcription: true,
+                ..settings.into()
             },
             RecordingSubmission::Transcribe {
                 expected_provider: provider,

@@ -10,8 +10,8 @@ mod wav;
 use self::capture::{RecordingBackend, StartRecordingRequest, StartedRecordingCapture};
 use self::cpal_backend::CpalRecordingBackend;
 use self::lifecycle::{RecorderLifecycle, RecordingSession};
-use crate::manual_flow::ManualTranscriptionState;
 use crate::recording_files::{check_pending_capacity, remove_recording};
+use crate::recording_transcription::RecordingTranscriptionState;
 use crate::transcription::AudioInput;
 use serde::Serialize;
 use std::fmt;
@@ -243,7 +243,7 @@ impl std::error::Error for RecorderError {}
 
 pub(crate) struct CompletedRecording {
     pub(crate) recording: StoppedRecording,
-    pub(crate) transcription: Arc<tauri::async_runtime::Mutex<ManualTranscriptionState>>,
+    pub(crate) transcription: Arc<tauri::async_runtime::Mutex<RecordingTranscriptionState>>,
 }
 
 pub struct RecorderService {

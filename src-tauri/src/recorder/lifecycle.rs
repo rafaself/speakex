@@ -5,7 +5,7 @@ use super::{
     ActiveRecordingSession, CancelledRecording, RecorderError, RecorderPhase, RecorderSnapshot,
     RecorderTransition, StoppedRecording, MAX_RECORDING_DURATION_MS,
 };
-use crate::manual_flow::ManualTranscriptionState;
+use crate::recording_transcription::RecordingTranscriptionState;
 use crate::transcription::AudioInput;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -186,7 +186,7 @@ impl RecordingSession {
 
 pub(super) struct LastStoppedRecording {
     pub(super) recording: StoppedRecording,
-    pub(super) transcription: Arc<tauri::async_runtime::Mutex<ManualTranscriptionState>>,
+    pub(super) transcription: Arc<tauri::async_runtime::Mutex<RecordingTranscriptionState>>,
     input_device_name: String,
     elapsed_ms: u64,
     max_duration_ms: u64,

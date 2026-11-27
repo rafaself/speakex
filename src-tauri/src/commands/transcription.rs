@@ -1,15 +1,13 @@
 use crate::app_settings::load_transcription_settings;
-use crate::history_database::HistoryDatabase;
-use crate::history_repository::HistoryRepository;
-use crate::manual_flow::{
-    write_transcript_to_clipboard, ManualTranscriptionFlow, ManualTranscriptionSettings,
-    RecordingSubmission, RunCompletedRecordingTranscriptionResult,
-};
 use crate::notifications;
 use crate::recorder::RecorderService;
-use crate::transcription::{ProviderId, TranscriptionService};
+use crate::recording_transcription::{
+    completed_status, write_transcript_to_clipboard, CompletedTranscriptionStatus,
+    RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings,
+    RunCompletedRecordingTranscriptionResult,
+};
 use crate::tray::MAIN_WINDOW_LABEL;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::{AppHandle, State, WebviewWindow};
 
 #[tauri::command]
@@ -36,32 +34,18 @@ pub async fn run_completed_recording_transcription(
     app: AppHandle,
     request: RunCompletedRecordingTranscriptionRequest,
     recorder_service: State<'_, RecorderService>,
-    history_database: tauri::State<'_, HistoryDatabase>,
-    transcription_service: State<'_, TranscriptionService>,
+    workflow: State<'_, RecordingTranscription>,
 ) -> Result<RunCompletedRecordingTranscriptionResult, String> {
     let recording = recorder_service.completed_recording(&request.session_id)?;
     let settings = if matches!(request.submission, RecordingSubmission::RetryLocal) {
-        ManualTranscriptionSettings::default()
+        RecordingTranscriptionSettings::default()
     } else {
-        let settings = load_transcription_settings(&app)?;
-        ManualTranscriptionSettings {
-            provider: settings.provider,
-            model: settings.model,
-            default_language: settings.default_language,
-            auto_copy: settings.auto_copy,
-            save_audio_files: settings.save_audio_files,
-            save_transcription_history: settings.save_transcription_history,
-            paste_after_transcription: false,
-        }
+        load_transcription_settings(&app)?.into()
     };
-    let manual_flow = ManualTranscriptionFlow::new(
-        transcription_service.inner().clone(),
-        HistoryRepository::new(history_database.inner().clone()),
-        app.clone(),
-    );
+    let workflow = workflow.inner().clone();
 
     let outcome = tauri::async_runtime::spawn(async move {
-        manual_flow
+        workflow
             .run_recording(recording, settings, request.submission)
             .await
     })
@@ -84,15 +68,6 @@ pub async fn run_completed_recording_transcription(
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CompletedTranscriptionStatus {
-    attempted_provider: Option<ProviderId>,
-    has_audio: bool,
-    has_result: bool,
-    can_retry_local_steps: bool,
-}
-
 #[tauri::command]
 pub fn get_completed_transcription_status(
     session_id: String,
@@ -101,17 +76,7 @@ pub fn get_completed_transcription_status(
     let Ok(completed) = recorder_service.completed_recording(&session_id) else {
         return Ok(None);
     };
-    let state = completed
-        .transcription
-        .try_lock()
-        .map_err(|_| "Transcription is already running for this recording.")?;
-    let path = state.audio_path(&completed.recording.audio_input.path);
-    Ok(Some(CompletedTranscriptionStatus {
-        attempted_provider: state.attempted_provider(),
-        has_audio: crate::recording_files::open_recording(path).is_ok(),
-        has_result: state.has_result(),
-        can_retry_local_steps: state.can_retry_local_steps(),
-    }))
+    completed_status(&completed).map(Some)
 }
 
 #[cfg(test)]
