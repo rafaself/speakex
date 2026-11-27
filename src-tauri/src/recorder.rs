@@ -1674,6 +1674,7 @@ mod tests {
                 .join("test-artifacts")
                 .join(format!("{name}-{directory_number}"));
             fs::create_dir_all(&path).expect("test directory should be created");
+            let path = path.canonicalize().expect("canonical test directory path");
 
             Self { path }
         }
