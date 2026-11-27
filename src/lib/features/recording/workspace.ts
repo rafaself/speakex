@@ -235,9 +235,9 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     formatDuration,
     formatFileName,
     hiddenManualNotificationCompletedMessage:
-      "If SpeakEx was hidden when this transcription finished, you may also have seen a desktop notification.",
+      "If SpeakeX was hidden when this transcription finished, you may also have seen a desktop notification.",
     hiddenManualNotificationFailedMessage:
-      "If SpeakEx was hidden when this transcription failed, you may also have seen a generic desktop notification. The detailed error stays in SpeakEx.",
+      "If SpeakeX was hidden when this transcription failed, you may also have seen a generic desktop notification. The detailed error stays in SpeakeX.",
     reportErrorLog: context.reportErrorLog
   });
 

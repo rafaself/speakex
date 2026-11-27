@@ -1,6 +1,6 @@
 # Frontend Architecture
 
-SpeakEx uses SvelteKit with a static SPA build for the Tauri WebView. Native commands, events, and window controls go through `src/lib/native/`.
+SpeakeX uses SvelteKit with a static SPA build for the Tauri WebView. Native commands, events, and window controls go through `src/lib/native/`.
 
 ## Boundaries
 
@@ -14,7 +14,7 @@ The route creates one Settings model and one Recorder model per workspace. Setti
 
 Settings gets the provider catalog and readiness from Rust. The selected provider determines which setup controls Settings displays. The recording controller sends session IDs with explicit actions for transcribing, switching providers, or retrying local steps. Audio paths are display metadata. The recording pane shows provider cleanup and local persistence warnings alongside the transcript. Its local retry uses the existing recording ID so the backend can finish saving or cleaning up without another upload. Keyboard focus gives users access to the capture control. Activating the control starts recording.
 
-The Settings microphone picker shows connected inputs and selects the one SpeakEx will use for the next recording. When the saved input is disconnected, Settings names the temporary replacement. SpeakEx returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
+The Settings microphone picker shows connected inputs and selects the one SpeakeX will use for the next recording. When the saved input is disconnected, Settings names the temporary replacement. SpeakeX returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
 
 Recorder, History, and Settings are the primary destinations. Settings links to Diagnostics. The recorder keeps the start and stop control in the same position and displays elapsed time and peak levels reported by the native recorder. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
 

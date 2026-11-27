@@ -1,6 +1,6 @@
-# SpeakEx
+# SpeakeX
 
-SpeakEx is a local-first desktop transcription app built with Tauri v2, SvelteKit, TypeScript, and Rust.
+SpeakeX is a local-first desktop transcription app built with Tauri v2, SvelteKit, TypeScript, and Rust.
 
 The current MVP lets you record audio from the main window, tray, or global shortcut, transcribe completed recordings on-device with Local Whisper or online with Gemini, OpenAI, or OpenRouter, automatically copy results to the clipboard, and keep a local transcription history on your machine.
 
@@ -15,7 +15,7 @@ The current MVP lets you record audio from the main window, tray, or global shor
 
 ## Choose a transcription provider
 
-SpeakEx defaults to **Local Whisper** with **Whisper Base**. Open Settings and install the model when you’re ready to transcribe. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. In **Settings → Language**, choose Auto-detect or any of the 99 languages supported by Tiny and Base. SpeakEx remembers the Whisper and cloud language choices separately.
+SpeakeX defaults to **Local Whisper** with **Whisper Base**. Open Settings and install the model when you’re ready to transcribe. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. In **Settings → Language**, choose Auto-detect or any of the 99 languages supported by Tiny and Base. SpeakeX remembers the Whisper and cloud language choices separately.
 
 For cloud transcription, select Gemini, OpenAI, or OpenRouter in Settings and save its API key. OpenRouter also lets you choose a transcription model. OpenRouter receives the uploaded audio and routes it to the selected model. You can also select **Local recording only** and record without a key. Manual transcription actions name the provider. To send an existing recording to a different provider, select it in Settings, return to Recording, and use the separate transcription action while the audio is available.
 
@@ -49,12 +49,12 @@ Use `docs/contributing/validation.md` as the source of truth for local and CI va
 
 ## Linux packaging
 
-SpeakEx is currently configured for a Linux-first AppImage packaging path. The operational details for Toolbox, packaging validation, and environment prerequisites live in `docs/contributing/validation.md`.
+SpeakeX is currently configured for a Linux-first AppImage packaging path. The operational details for Toolbox, packaging validation, and environment prerequisites live in `docs/contributing/validation.md`.
 
-On Fedora, tray support depends on the desktop environment: KDE/Xfce-style trays work normally, while Fedora Workstation GNOME needs the AppIndicator/KStatusNotifierItem extension (`gnome-shell-extension-appindicator`) to show the SpeakEx tray icon.
+On Fedora, tray support depends on the desktop environment: KDE/Xfce-style trays work normally, while Fedora Workstation GNOME needs the AppIndicator/KStatusNotifierItem extension (`gnome-shell-extension-appindicator`) to show the SpeakeX tray icon.
 
 ## Privacy and license
 
-Cloud transcription sends the recording to the selected provider. Local Whisper uses the network to download model weights and processes recordings in the app. Local history and retained audio follow the settings in SpeakEx. The backend guide describes pending recording and remote file cleanup policies. [Backend guide](docs/architecture/tauri-backend.md)
+Cloud transcription sends the recording to the selected provider. Local Whisper uses the network to download model weights and processes recordings in the app. Local history and retained audio follow the settings in SpeakeX. The backend guide describes pending recording and remote file cleanup policies. [Backend guide](docs/architecture/tauri-backend.md)
 
-SpeakEx is available under the [MIT license](LICENSE).
+SpeakeX is available under the [MIT license](LICENSE).

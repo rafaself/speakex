@@ -52,7 +52,7 @@ const shouldUseToolbox =
 if (shouldUseToolbox) {
   if (!hasToolboxContainer()) {
     console.error(
-      `SpeakEx expects the Fedora Toolbox container "${TOOLBOX_NAME}" on Linux hosts. ` +
+      `SpeakeX expects the Fedora Toolbox container "${TOOLBOX_NAME}" on Linux hosts. ` +
         `Create or start it, or run this command from inside that container.`,
     );
     process.exit(1);

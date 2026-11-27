@@ -350,14 +350,14 @@
           class="status-copy muted-copy"
         >
           {usesDesktopShortcutSetup && !isCapturingRecordingShortcut
-            ? "Your desktop assigns the system-wide shortcut. Keep SpeakEx running to use it from another app."
+            ? "Your desktop assigns the system-wide shortcut. Keep SpeakeX running to use it from another app."
             : recordingShortcutHelperMessage}
         </p>
         <div class="preference-row shortcut-preference-row">
           <div>
-            <div class="preference-title">Auto-paste outside SpeakEx</div>
+            <div class="preference-title">Auto-paste outside SpeakeX</div>
             <div class="preference-description">
-              When SpeakEx is not focused, stopping a shortcut recording transcribes it, copies it
+              When SpeakeX is not focused, stopping a shortcut recording transcribes it, copies it
               to the clipboard, and pastes it into the active text field. Some systems may ask for
               accessibility/input automation permission.
             </div>
@@ -367,7 +367,7 @@
             class="toggle"
             type="button"
             aria-pressed={settingsDraft.pasteAfterShortcutRecording}
-            aria-label="Toggle auto-paste outside SpeakEx"
+            aria-label="Toggle auto-paste outside SpeakeX"
             on:click={() => onToggleSetting("pasteAfterShortcutRecording")}
           >
             <span

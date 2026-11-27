@@ -68,7 +68,7 @@ export function buildRecordingShortcutStatusMessage(
       "the current shortcut";
 
     if (status.source === "default") {
-      return `No saved shortcut exists, so SpeakEx is using the default ${activeShortcut} to start or stop recording.`;
+      return `No saved shortcut exists, so SpeakeX is using the default ${activeShortcut} to start or stop recording.`;
     }
 
     if (status.source === "saved") {

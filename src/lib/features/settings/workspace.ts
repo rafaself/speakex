@@ -218,7 +218,7 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
       await Promise.all([
         controller.hydrateSettings().then(controller.refreshProviderReadiness),
         listTranscriptionProviders().then((transcriptionProviders) => patch({ transcriptionProviders }))
-          .catch(() => patch({ providerCatalogError: "SpeakEx could not load transcription providers." })),
+          .catch(() => patch({ providerCatalogError: "SpeakeX could not load transcription providers." })),
         controller.refreshRecordingShortcutStatus(false)
       ]);
     },

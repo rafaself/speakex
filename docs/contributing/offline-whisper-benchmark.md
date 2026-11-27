@@ -30,7 +30,7 @@ The CLI comparison uses a small sample of read speech and a single synthetic noi
 
 ## Linux desktop AVX2 benchmark
 
-Timed **Stop and transcribe** through the appearance of the transcript in a debug desktop build with bundled frontend assets on Fedora Linux with an AMD Ryzen 7 6800H. An isolated PulseAudio server fed a FLEURS test recording into SpeakEx’s microphone for each run. Both backends used Whisper Base Q5_1, an explicit language hint, and four inference threads. Each pair used a first recording after launch and a second recording in the same process. Launch the same binary with `SPEAKEX_WHISPER_PORTABLE=1` to reproduce the portable run. [FLEURS dataset and license](https://huggingface.co/datasets/google/fleurs)
+Timed **Stop and transcribe** through the appearance of the transcript in a debug desktop build with bundled frontend assets on Fedora Linux with an AMD Ryzen 7 6800H. An isolated PulseAudio server fed a FLEURS test recording into SpeakeX’s microphone for each run. Both backends used Whisper Base Q5_1, an explicit language hint, and four inference threads. Each pair used a first recording after launch and a second recording in the same process. Launch the same binary with `SPEAKEX_WHISPER_PORTABLE=1` to reproduce the portable run. [FLEURS dataset and license](https://huggingface.co/datasets/google/fleurs)
 
 | Test clip | Portable first | AVX2 first | Portable repeat | AVX2 repeat |
 | --- | ---: | ---: | ---: | ---: |

@@ -29,7 +29,7 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     headline: "Recording is in progress.",
     detail: "Stop the recording when you’re finished or discard it to start over.",
     transcriptTitle: "Live capture in progress…",
-    transcriptPreview: "SpeakEx is recording to a temporary local audio file.",
+    transcriptPreview: "SpeakeX is recording to a temporary local audio file.",
     inputLabel: "System default microphone",
     durationLabel: "Recording…",
     recordingTiming: null,
@@ -40,7 +40,7 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     phaseLabel: "Transcribing",
     headline: "Transcription is running.",
     detail:
-      "SpeakEx is transcribing the current recorded audio with the selected provider.",
+      "SpeakeX is transcribing the current recorded audio with the selected provider.",
     transcriptTitle: "Draft transcript incoming…",
     transcriptPreview:
       "Transcription stays separate from recording, and Retry only applies to the current recorded audio file while it is still available.",
@@ -69,7 +69,7 @@ const appStatusByPhase: Record<RecordingPhase, AppStatus> = {
     detail: "Recording ran into a problem. Check your microphone selection and try again.",
     transcriptTitle: "Native recording error",
     transcriptPreview:
-      "SpeakEx could not finish the recording action. Check your microphone selection and try again.",
+      "SpeakeX could not finish the recording action. Check your microphone selection and try again.",
     inputLabel: "System default microphone",
     durationLabel: "—",
     recordingTiming: null,

@@ -47,7 +47,7 @@ For broader desktop validation, also run:
 - The wrapper uses the `speakex-dev` Toolbox container by default. With the native dependencies available locally, set `SPEAKEX_SKIP_TOOLBOX=1`. Linux CI sets this after installing the desktop libraries.
 - The build wrapper sets `NO_STRIP=1` for Linux packaging builds to avoid the known AppImage strip failure on `.relr.dyn` libraries.
 - On Fedora, the tray runtime dependency is `libayatana-appindicator-gtk3`.
-- On Fedora Workstation with GNOME, the tray icon is not shown by default; users need the AppIndicator/KStatusNotifierItem shell extension (`gnome-shell-extension-appindicator`) for the SpeakEx tray to appear.
+- On Fedora Workstation with GNOME, the tray icon is not shown by default; users need the AppIndicator/KStatusNotifierItem shell extension (`gnome-shell-extension-appindicator`) for the SpeakeX tray to appear.
 
 ## Linux runtime smoke test
 
@@ -59,15 +59,15 @@ For the opt-in audio test, use a private PulseAudio-compatible server with two s
 cargo test --locked --manifest-path src-tauri/Cargo.toml captures_selected_linux_source_without_changing_default -- --ignored
 ```
 
-If the selected source came from a removable module on the private server, set `SPEAKEX_TEST_SELECTED_MODULE` to that module ID to exercise disconnection. Set `SPEAKEX_TEST_EXPECT_REROUTE=1` when the private server moves the stream to its default source. SpeakEx then discards the affected recording. The other case verifies partial WAV preservation.
+If the selected source came from a removable module on the private server, set `SPEAKEX_TEST_SELECTED_MODULE` to that module ID to exercise disconnection. Set `SPEAKEX_TEST_EXPECT_REROUTE=1` when the private server moves the stream to its default source. SpeakeX then discards the affected recording. The other case verifies partial WAV preservation.
 
-For the desktop fallback check, select `speakex_test_selected` in Settings, then remove it while the recorder is idle. Confirm the picker excludes it and start a recording from the window, tray, and shortcut in turn. Each recording should use `speakex_test_default`. Remove the remaining input to check the disabled recording controls, then reconnect the saved source and verify that SpeakEx records from it again.
+For the desktop fallback check, select `speakex_test_selected` in Settings, then remove it while the recorder is idle. Confirm the picker excludes it and start a recording from the window, tray, and shortcut in turn. Each recording should use `speakex_test_default`. Remove the remaining input to check the disabled recording controls, then reconnect the saved source and verify that SpeakeX records from it again.
 
 For CSP, launch the binary from the no-bundle Tauri build in a clean profile. Check the rendered recording and settings views, native settings and recording IPC, and that the WebView blocks inline script injection. This runtime smoke check is separate from the cross-platform compile and test job.
 
 For the recorder interface, feed speech through an isolated input and check that the elapsed timer and waveform respond during capture. Transcribe with an installed local model, edit the result, and verify that Copy text writes the edited text to the system clipboard. Check that Diagnostics is reachable from Settings.
 
-For Wayland shortcuts on GNOME, start SpeakEx in the desktop session and select **Enable global shortcut** in Settings. Assign a shortcut in the desktop prompt. Check **Test shortcut** from another native Wayland app, then use the assigned key a second time outside SpeakEx to start recording. Verify the recording notification arrives without changing focus. Stop the recording, relaunch SpeakEx, then test the restored shortcut. Clear the shortcut in Settings and check that activation stops. Repeat with an unavailable portal or a cancelled prompt and verify the recorder remains available.
+For Wayland shortcuts on GNOME, start SpeakeX in the desktop session and select **Enable global shortcut** in Settings. Assign a shortcut in the desktop prompt. Check **Test shortcut** from another native Wayland app, then use the assigned key a second time outside SpeakeX to start recording. Verify the recording notification arrives without changing focus. Stop the recording, relaunch SpeakeX, then test the restored shortcut. Clear the shortcut in Settings and check that activation stops. Repeat with an unavailable portal or a cancelled prompt and verify the recorder remains available.
 
 ## Offline Whisper benchmark
 

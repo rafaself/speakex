@@ -77,7 +77,7 @@ impl GeminiApiClient for ReqwestGeminiApiClient {
             .json(&GeminiUploadRequest {
                 file: GeminiUploadMetadata {
                     name: name.clone(),
-                    display_name: "SpeakEx recording",
+                    display_name: "SpeakeX recording",
                 },
             })
             .timeout(START_TIMEOUT)

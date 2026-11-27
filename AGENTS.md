@@ -1,11 +1,11 @@
-# SpeakEx Agent Guide
+# SpeakeX Agent Guide
 
 ## Guardrails
 - Ask for confirmation before adding new production dependencies.
 - Avoid implementations that can introduce security vulnerabilities. If a risky change is genuinely necessary, stop and warn before proceeding.
 
 ## Pre-release Compatibility
-- SpeakEx has never been released and has no existing users. Backward compatibility with earlier development builds is unnecessary unless the task explicitly requires it.
+- SpeakeX has never been released and has no existing users. Backward compatibility with earlier development builds is unnecessary unless the task explicitly requires it.
 - Change exported APIs, Tauri commands, serialized shapes, settings keys, and database schemas directly when the task calls for it. Update affected callers, tests, and documentation in the same change.
 - Remove superseded code. Add aliases, fallback readers, or migrations for old development data only when explicitly requested.
 

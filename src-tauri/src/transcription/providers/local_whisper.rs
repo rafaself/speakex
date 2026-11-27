@@ -45,7 +45,7 @@ impl LocalWhisperProvider {
     ) -> Result<TranscriptionOutcome, TranscriptionProviderError> {
         let mut loaded = self.loaded.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => "Local Whisper is already transcribing another recording.",
-            TryLockError::Poisoned(_) => "Local Whisper is unavailable. Restart SpeakEx and retry.",
+            TryLockError::Poisoned(_) => "Local Whisper is unavailable. Restart SpeakeX and retry.",
         })?;
         let model = options.model.as_deref().unwrap_or(DEFAULT_WHISPER_MODEL);
         if loaded.as_ref().is_none_or(|cached| cached.id != model) {
@@ -54,7 +54,7 @@ impl LocalWhisperProvider {
             let mut parameters = WhisperContextParameters::default();
             parameters.use_gpu(false).flash_attn(true);
             let context = WhisperContext::new_from_buffer_with_params(&bytes, parameters)
-                .map_err(|_| "SpeakEx could not load the verified Whisper model.")?;
+                .map_err(|_| "SpeakeX could not load the verified Whisper model.")?;
             *loaded = Some(LoadedModel {
                 id: model.to_owned(),
                 context,
@@ -74,7 +74,7 @@ impl LocalWhisperProvider {
         params.set_print_timestamps(false);
         let mut state = context
             .create_state()
-            .map_err(|_| "SpeakEx could not initialize Local Whisper for this recording.")?;
+            .map_err(|_| "SpeakeX could not initialize Local Whisper for this recording.")?;
         state
             .full(params, &audio)
             .map_err(|_| "Local Whisper could not transcribe this recording.")?;
@@ -83,7 +83,7 @@ impl LocalWhisperProvider {
         for segment in state.as_iter() {
             let text = segment
                 .to_str_lossy()
-                .map_err(|_| "SpeakEx could not read the Local Whisper transcript.")?;
+                .map_err(|_| "SpeakeX could not read the Local Whisper transcript.")?;
             transcript.push_str(&text);
         }
         let text = transcript.trim();
@@ -144,7 +144,7 @@ impl TranscriptionProvider for LocalWhisperProvider {
 }
 
 fn prepare_audio(input: &AudioInput) -> Result<Vec<f32>, TranscriptionProviderError> {
-    let invalid = "SpeakEx could not read the recording as PCM audio.";
+    let invalid = "SpeakeX could not read the recording as PCM audio.";
     let (file, size) = open_recording(&input.path).map_err(|_| invalid)?;
     let wav = PcmWav::read(BufReader::new(file), size).map_err(|_| invalid)?;
     let count = wav.mono_sample_count(SAMPLE_RATE);

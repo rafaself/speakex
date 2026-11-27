@@ -209,7 +209,7 @@ describe("createSettingsController", () => {
 
     expect(state.providerSetupActionState).toBe("error");
     expect(state.providerSetupStatusDetail).toBe(
-      "Secure storage is unavailable, so SpeakEx could not save the API key."
+      "Secure storage is unavailable, so SpeakeX could not save the API key."
     );
   });
 

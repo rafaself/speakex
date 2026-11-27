@@ -52,10 +52,10 @@ interface SettingsControllerContext {
 
 function summarizeProviderApiKeyFailure(detail: string, action: "check" | "save" | "clear") {
   if (/^secure storage is unavailable$/iu.test(detail.trim())) {
-    return `Secure storage is unavailable, so SpeakEx could not ${action} the API key.`;
+    return `Secure storage is unavailable, so SpeakeX could not ${action} the API key.`;
   }
 
-  return `SpeakEx could not ${action} the API key in the OS keychain.`;
+  return `SpeakeX could not ${action} the API key in the OS keychain.`;
 }
 
 export function createSettingsController(context: SettingsControllerContext) {
@@ -213,7 +213,7 @@ export function createSettingsController(context: SettingsControllerContext) {
     } catch (error) {
       if (check === latestReadinessCheck && context.getSettingsDraft().provider === provider) {
         const detail = provider === "local-whisper"
-          ? readErrorMessage(error) || "SpeakEx could not check the Whisper model."
+          ? readErrorMessage(error) || "SpeakeX could not check the Whisper model."
           : summarizeProviderApiKeyFailure(readErrorMessage(error), "check");
         context.setProviderReadinessState("error");
         context.setProviderSetupActionState("error");
@@ -275,7 +275,7 @@ export function createSettingsController(context: SettingsControllerContext) {
       acceptProgress = false;
       await refreshProviderReadiness();
     } catch (error) {
-      const detail = readErrorMessage(error) || "SpeakEx could not install the Whisper model.";
+      const detail = readErrorMessage(error) || "SpeakeX could not install the Whisper model.";
       context.setProviderSetupStatusDetail(detail);
       reportSettingsError("Whisper model could not be installed.", detail);
     } finally {

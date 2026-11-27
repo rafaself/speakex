@@ -37,8 +37,8 @@ const REQUEST: &str = "org.freedesktop.portal.Request";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 const SHORTCUT_ID: &str = "toggle-recording";
 const STATUS_EVENT: &str = "recording-shortcut-changed";
-const MANAGED_ENTRY_HEADER: &str =
-    "[Desktop Entry]\nType=Application\nName=SpeakEx\nX-SpeakEx-Managed=true\n";
+const DESKTOP_ENTRY_PREFIX: &str = "[Desktop Entry]\nType=Application\nName=";
+const MANAGED_ENTRY_BRAND: &str = "SpeakeX\nX-SpeakeX-Managed=true\n";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
@@ -307,7 +307,7 @@ async fn register<R: Runtime>(
         let options = HashMap::from([("handle_token", Value::from(token.as_str()))]);
         let mut description = HashMap::from([(
             "description",
-            Value::from("Start or stop SpeakEx recording"),
+            Value::from("Start or stop SpeakeX recording"),
         )]);
         let trigger = preferred_trigger(&canonical);
         if let Some(trigger) = trigger.as_deref() {
@@ -548,8 +548,8 @@ async fn register_app_identity<R: Runtime>(
     };
     let app_id = &app.config().identifier;
     ensure_desktop_entry(app, app_id).map_err(|error| {
-        eprintln!("failed to register SpeakEx desktop entry: {error}");
-        RegistrationError::Unavailable("SpeakEx could not register its desktop launcher. Check your local applications directory and try again.".into())
+        eprintln!("failed to register SpeakeX desktop entry: {error}");
+        RegistrationError::Unavailable("SpeakeX could not register its desktop launcher. Check your local applications directory and try again.".into())
     })?;
     let options: HashMap<&str, Value<'_>> = HashMap::new();
     registry
@@ -586,7 +586,9 @@ fn ensure_desktop_entry<R: Runtime>(app: &AppHandle<R>, app_id: &str) -> io::Res
         .map(Ok)
         .unwrap_or_else(std::env::current_exe)?;
     let exec = desktop_exec(&executable)?;
-    let entry = format!("{MANAGED_ENTRY_HEADER}Exec={exec}\nNoDisplay=true\nTerminal=false\n");
+    let entry = format!(
+        "{DESKTOP_ENTRY_PREFIX}{MANAGED_ENTRY_BRAND}Exec={exec}\nNoDisplay=true\nTerminal=false\n"
+    );
     write_desktop_entry(&local_path, &entry)
 }
 
@@ -602,7 +604,11 @@ fn write_desktop_entry(path: &Path, entry: &str) -> io::Result<()> {
                 .take(16 * 1024)
                 .read_to_string(&mut previous)
                 .is_err()
-                || !previous.starts_with(MANAGED_ENTRY_HEADER)
+                // Allow the app to refresh its own launcher after a branding case change.
+                || !previous
+                    .strip_prefix(DESKTOP_ENTRY_PREFIX)
+                    .and_then(|header| header.get(..MANAGED_ENTRY_BRAND.len()))
+                    .is_some_and(|brand| brand.eq_ignore_ascii_case(MANAGED_ENTRY_BRAND))
                 || previous == entry
             {
                 return Ok(());
@@ -789,8 +795,8 @@ mod tests {
     #[test]
     fn desktop_entry_escapes_fields_and_reserved_exec_characters() {
         assert_eq!(
-            desktop_exec(Path::new("/tmp/Speak Ex%25")).unwrap(),
-            "\"/tmp/Speak Ex%%25\""
+            desktop_exec(Path::new("/tmp/SpeakeX beta%25")).unwrap(),
+            "\"/tmp/SpeakeX beta%%25\""
         );
         assert!(desktop_exec(Path::new("/tmp/speakex\nName=Other")).is_err());
     }
@@ -802,9 +808,12 @@ mod tests {
             handle_token()
         ));
         let path = dir.join("com.rafaself.speakex.desktop");
-        let original = format!("{MANAGED_ENTRY_HEADER}Exec=\"/tmp/speakex\"\n");
-        let updated = format!("{MANAGED_ENTRY_HEADER}Exec=\"/new/speakex\"\n");
+        let original =
+            format!("{DESKTOP_ENTRY_PREFIX}{MANAGED_ENTRY_BRAND}Exec=\"/tmp/speakex\"\n");
+        let updated = format!("{DESKTOP_ENTRY_PREFIX}{MANAGED_ENTRY_BRAND}Exec=\"/new/speakex\"\n");
         write_desktop_entry(&path, &original).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        fs::write(&path, original.replace("SpeakeX", "speakex")).unwrap();
         write_desktop_entry(&path, &updated).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), updated);
         fs::write(&path, "Custom launcher").unwrap();

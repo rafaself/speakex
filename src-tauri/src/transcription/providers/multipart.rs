@@ -120,7 +120,7 @@ impl TranscriptionProvider for MultipartTranscriptionProvider {
             let _job = job;
             let key = secrets.read_provider_api_key(provider)?;
             let recording = audio::prepare(&input.path)
-                .map_err(|_| format!("SpeakEx could not prepare the recording for {label}."))?;
+                .map_err(|_| format!("SpeakeX could not prepare the recording for {label}."))?;
             let language = options.language.as_deref().and_then(language_code);
             let client = client
                 .get_or_init(|| build_client(label))
@@ -183,12 +183,12 @@ fn transcribe_openrouter(
     mut send: impl FnMut(Vec<u8>) -> Result<TranscriptionResponse, TranscriptionProviderError>,
 ) -> Result<TranscriptionResponse, TranscriptionProviderError> {
     let chunks = audio::wav_segments(recording, OPENROUTER_SEGMENT_SECONDS)
-        .map_err(|_| "SpeakEx could not prepare the recording for OpenRouter.")?;
+        .map_err(|_| "SpeakeX could not prepare the recording for OpenRouter.")?;
     let mut text = Vec::new();
     let mut language = None;
 
     for (index, chunk) in chunks.enumerate() {
-        let chunk = chunk.map_err(|_| "SpeakEx could not prepare the recording for OpenRouter.")?;
+        let chunk = chunk.map_err(|_| "SpeakeX could not prepare the recording for OpenRouter.")?;
         let response = send(chunk).map_err(|error| {
             if index == 0 {
                 error
@@ -262,7 +262,7 @@ fn build_request(
         .body(Body::sized(body, size))
         .timeout(endpoint.request_timeout())
         .build()
-        .map_err(|_| format!("SpeakEx could not build the {label} transcription request.").into())
+        .map_err(|_| format!("SpeakeX could not build the {label} transcription request.").into())
 }
 
 fn multipart(
@@ -273,7 +273,7 @@ fn multipart(
 ) -> Result<(String, u64, impl Read + Send + 'static), TranscriptionProviderError> {
     // The boundary uses request-local randomness and cannot occur in the file part.
     let boundary = format!(
-        "SpeakEx-{:016x}{:016x}",
+        "SpeakeX-{:016x}{:016x}",
         RandomState::new().hash_one(0u8),
         RandomState::new().hash_one(0u8),
     );
@@ -281,7 +281,7 @@ fn multipart(
         .windows(boundary.len())
         .any(|window| window == boundary.as_bytes())
     {
-        return Err("SpeakEx could not frame the audio upload.".into());
+        return Err("SpeakeX could not frame the audio upload.".into());
     }
 
     let mut prefix = format!(
@@ -338,7 +338,7 @@ fn read_response(
     response
         .take(MAX_JSON_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| format!("SpeakEx could not read the {label} transcription response."))?;
+        .map_err(|_| format!("SpeakeX could not read the {label} transcription response."))?;
     if bytes.len() as u64 > MAX_JSON_BYTES {
         return Err(format!("The {label} transcription response exceeded the size limit.").into());
     }

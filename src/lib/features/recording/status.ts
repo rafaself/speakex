@@ -84,7 +84,7 @@ export function buildActiveRecordingStatus(args: {
             : "Recording is in progress.",
     detail: `Audio capture will stop automatically at ${args.formatDuration(args.status.maxDurationMs)}.`,
     transcriptTitle: "Live capture in progress…",
-    transcriptPreview: "SpeakEx is recording to a temporary local audio file.",
+    transcriptPreview: "SpeakeX is recording to a temporary local audio file.",
     inputLabel: args.status.inputDeviceName ?? args.selectedMicrophoneLabel,
     durationLabel: buildDurationSummaryLabel(recordingTiming, args),
     recordingTiming,
@@ -173,7 +173,7 @@ export function describeManualClipboardOutcome(
   }
 
   if (result.clipboardError) {
-    return "Clipboard copy failed, so the transcript stayed in SpeakEx only.";
+    return "Clipboard copy failed, so the transcript stayed in SpeakeX only.";
   }
 
   return autoCopy

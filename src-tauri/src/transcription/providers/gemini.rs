@@ -519,7 +519,7 @@ mod tests {
         let payload = serde_json::to_value(GeminiUploadRequest {
             file: GeminiUploadMetadata {
                 name: "files/speakex-test".into(),
-                display_name: "SpeakEx recording",
+                display_name: "SpeakeX recording",
             },
         })
         .expect("upload request should serialize");
@@ -529,7 +529,7 @@ mod tests {
             json!({
                 "file": {
                     "name": "files/speakex-test",
-                    "displayName": "SpeakEx recording"
+                    "displayName": "SpeakeX recording"
                 }
             })
         );

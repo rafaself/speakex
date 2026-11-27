@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SpeakEx",
+  "productName": "SpeakeX",
   "version": "0.1.0",
   "identifier": "com.rafaself.speakex",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SpeakEx",
+        "title": "SpeakeX",
         "width": 960,
         "height": 720,
         "minWidth": 800,
@@ -63,7 +63,7 @@
     "license": "MIT",
     "category": "Productivity",
     "shortDescription": "Local-first desktop transcription app.",
-    "longDescription": "SpeakEx is a local-first desktop transcription app for recording audio, transcribing it, and keeping history on your machine. It supports manual recording from the main window, tray access, and a global shortcut while keeping detailed transcription state inside the app.",
+    "longDescription": "SpeakeX is a local-first desktop transcription app for recording audio, transcribing it, and keeping history on your machine. It supports manual recording from the main window, tray access, and a global shortcut while keeping detailed transcription state inside the app.",
     "linux": {
       "appimage": {
         "bundleMediaFramework": false

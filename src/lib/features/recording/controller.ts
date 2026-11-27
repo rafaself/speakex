@@ -60,15 +60,15 @@ function summarizeTranscriptionFailure(detail: string): string {
   const normalized = detail.replace(/\s+/gu, " ").trim();
 
   if (normalized === "") {
-    return "SpeakEx could not determine the transcription failure cause.";
+    return "SpeakeX could not determine the transcription failure cause.";
   }
 
   if (/^secure storage is unavailable$/iu.test(normalized)) {
-    return "Secure storage is unavailable, so SpeakEx could not read the provider API key.";
+    return "Secure storage is unavailable, so SpeakeX could not read the provider API key.";
   }
 
   if (/^failed to read audio input /iu.test(normalized)) {
-    return "SpeakEx could not read the recorded audio file from disk.";
+    return "SpeakeX could not read the recorded audio file from disk.";
   }
 
   const withoutBody = normalized.replace(/^Transcription failed:\s*/iu, "").replace(/\s*\([^)]*\)$/u, "").trim();
@@ -81,7 +81,7 @@ function summarizeRecordingFailure(detail: string): string {
   const normalized = detail.replace(/\s+/gu, " ").trim();
 
   if (normalized === "") {
-    return "SpeakEx could not determine the recording failure cause.";
+    return "SpeakeX could not determine the recording failure cause.";
   }
 
   const withoutPrefix = normalized
@@ -294,7 +294,7 @@ export function createRecordingController(context: RecordingControllerContext) {
           getAppStatusForPhase("error", {
             detail,
             transcriptPreview:
-              `SpeakEx could not refresh the current recording status: ${summary} No transcription ran automatically.`,
+              `SpeakeX could not refresh the current recording status: ${summary} No transcription ran automatically.`,
             inputLabel: context.getSelectedMicrophoneLabel(),
             recordingTiming: null,
             recordedAudio: context.getRecordedAudio()
@@ -421,8 +421,8 @@ export function createRecordingController(context: RecordingControllerContext) {
         getAppStatusForPhase("error", {
           detail,
           transcriptPreview: status.limitReached
-            ? `The recorder hit the hard time limit, and SpeakEx could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`
-            : `SpeakEx could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`,
+            ? `The recorder hit the hard time limit, and SpeakeX could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`
+            : `SpeakeX could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`,
           inputLabel: status.inputDeviceName ?? context.getSelectedMicrophoneLabel(),
           durationLabel: buildDurationSummaryLabel(recordingTiming, {
             formatDuration: context.formatDuration
@@ -541,8 +541,8 @@ export function createRecordingController(context: RecordingControllerContext) {
         headline: "Transcription is running.",
         inputLabel: recordedAudio.inputDeviceName,
         detail: submission.kind === "retryLocal"
-          ? "SpeakEx is finishing local save and cleanup."
-          : "SpeakEx is transcribing the recording.",
+          ? "SpeakeX is finishing local save and cleanup."
+          : "SpeakeX is transcribing the recording.",
         transcriptTitle: "Transcription in progress",
         transcriptPreview: context.formatFileName(recordedAudio.path),
         durationLabel: context.formatDuration(recordedAudio.durationMs),
@@ -622,7 +622,7 @@ export function createRecordingController(context: RecordingControllerContext) {
           transcriptPreview:
             retryableRecordedAudio === null
               ? `Transcription did not finish. ${manualFailureSummary} The recorded audio file is unavailable. ${context.hiddenManualNotificationFailedMessage}`
-              : `Transcription did not finish. ${manualFailureSummary} You can retry from SpeakEx. ${context.hiddenManualNotificationFailedMessage}`,
+              : `Transcription did not finish. ${manualFailureSummary} You can retry from SpeakeX. ${context.hiddenManualNotificationFailedMessage}`,
           durationLabel: context.formatDuration(recordedAudio.durationMs),
           recordingTiming: buildRecordingTimingFromRecordedAudio(recordedAudio),
           recordedAudio: retryableRecordedAudio
@@ -677,7 +677,7 @@ export function createRecordingController(context: RecordingControllerContext) {
         getAppStatusForPhase("error", {
           detail,
           transcriptPreview:
-            `SpeakEx could not finish the recording before starting transcription: ${summary} Retry after confirming the recorder returned to idle.`,
+            `SpeakeX could not finish the recording before starting transcription: ${summary} Retry after confirming the recorder returned to idle.`,
           inputLabel: context.getSelectedMicrophoneLabel(),
           recordedAudio: null
         })

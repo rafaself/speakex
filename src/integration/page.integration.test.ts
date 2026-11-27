@@ -258,13 +258,15 @@ describe("+page integration", () => {
     });
   });
 
-  it("renders the SpeakEx shell and navigates from recording to settings", async () => {
+  it("renders the SpeakeX shell and navigates from recording to settings", async () => {
     const user = userEvent.setup();
 
     render(Page);
 
     await screen.findByRole("heading", { name: "Recorder" });
 
+    expect(screen.getByText("SpeakeX")).toBeTruthy();
+    expect(document.title).toBe("SpeakeX — Local-first Transcription");
     expect(screen.queryByText("Ready to capture a local recording.")).toBeNull();
     expect(screen.queryByText("Status:")).toBeNull();
     expect(screen.queryByText("No recorded audio yet.")).toBeNull();
@@ -465,7 +467,7 @@ describe("+page integration", () => {
     expect(historyMocks.clearHistory).toHaveBeenCalledTimes(1);
   });
 
-  it("restores separate Whisper and cloud language choices after reopening SpeakEx", async () => {
+  it("restores separate Whisper and cloud language choices after reopening SpeakeX", async () => {
     const user = userEvent.setup();
     let stored = toStoredAppSettings(createDefaultAppSettings());
     settingsMocks.loadAppSettings.mockImplementation(async () => normalizeStoredAppSettings(stored));
@@ -895,7 +897,7 @@ describe("+page integration", () => {
     });
     expect(shortcutMocks.applyRecordingShortcut).toHaveBeenCalledWith("CommandOrControl+Alt+R");
 
-    await user.click(screen.getByRole("button", { name: "Toggle auto-paste outside SpeakEx" }));
+    await user.click(screen.getByRole("button", { name: "Toggle auto-paste outside SpeakeX" }));
 
     await waitFor(() => {
       expect(settingsMocks.saveAppSettings).toHaveBeenCalledWith({

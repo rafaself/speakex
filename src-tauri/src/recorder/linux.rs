@@ -99,7 +99,7 @@ fn capture_command(source: &str) -> Result<Command, RecorderError> {
             "--format=s16le",
             "--rate=48000",
             "--channels=1",
-            "--client-name=SpeakEx",
+            "--client-name=SpeakeX",
             "--stream-name=Microphone recording",
             "--latency-msec=100",
             "--property=node.dont-reconnect=true",

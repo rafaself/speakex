@@ -17,7 +17,7 @@ function(speakex_add_whisper_avx2)
         return()
     endif()
 
-    message(STATUS "SpeakEx: enabling runtime AVX2 dispatch for Whisper")
+    message(STATUS "SpeakeX: enabling runtime AVX2 dispatch for Whisper")
     # Use the exact CPU sources and build settings from the portable target.
     get_target_property(sources ggml-cpu SOURCES)
     get_target_property(source_dir ggml-cpu SOURCE_DIR)

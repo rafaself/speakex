@@ -1,6 +1,6 @@
 # Project Structure
 
-This document is the repository map for SpeakEx. It explains where code belongs today and which directories are the source of truth for architecture, UI, infrastructure, tests, and tooling.
+This document is the repository map for SpeakeX. It explains where code belongs today and which directories are the source of truth for architecture, UI, infrastructure, tests, and tooling.
 
 ## Top-Level Layout
 

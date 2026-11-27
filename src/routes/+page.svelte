@@ -106,7 +106,7 @@
         await logsController.loadErrorLogs();
       }
     } catch {
-      console.warn("SpeakEx could not save an error log.");
+      console.warn("SpeakeX could not save an error log.");
     }
   }
 
@@ -129,7 +129,7 @@
     const unlisten = settings.listenForShortcutChanges();
     windowChrome = connectWindowChrome(
       (maximized) => { isWindowMaximized = maximized; },
-      () => console.warn("SpeakEx could not update window controls.")
+      () => console.warn("SpeakeX could not update window controls.")
     );
 
     void settings.initialize().then(recorder.initialize);
@@ -151,10 +151,10 @@
 </script>
 
 <svelte:head>
-  <title>SpeakEx — Local-first Transcription</title>
+  <title>SpeakeX — Local-first Transcription</title>
   <meta
     name="description"
-    content="SpeakEx desktop app with local recording, selectable transcription providers, retry guidance, privacy-safe hidden-window notifications, history, and settings."
+    content="SpeakeX desktop app with local recording, selectable transcription providers, retry guidance, privacy-safe hidden-window notifications, history, and settings."
   />
 </svelte:head>
 
@@ -168,7 +168,7 @@
       on:dblclick={() => windowChrome?.toggleMaximize()}
     >
       <img class="window-icon" src="/app-icon.svg" alt="" />
-      <span class="window-title">SpeakEx</span>
+      <span class="window-title">SpeakeX</span>
     </button>
 
     <div class="window-controls">

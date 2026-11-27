@@ -102,13 +102,13 @@ pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .enabled(false)
         .build(app)?;
     let menu = MenuBuilder::new(app)
-        .text(SHOW_APP_MENU_ID, "Show SpeakEx")
+        .text(SHOW_APP_MENU_ID, "Show SpeakeX")
         .separator()
         .item(&start_item)
         .item(&stop_item)
         .item(&cancel_item)
         .separator()
-        .text(QUIT_APP_MENU_ID, "Quit SpeakEx")
+        .text(QUIT_APP_MENU_ID, "Quit SpeakeX")
         .build()?;
 
     let icon = app
@@ -124,7 +124,7 @@ pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("SpeakEx")
+        .tooltip("SpeakeX")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))

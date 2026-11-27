@@ -349,7 +349,7 @@ describe("createRecordingController", () => {
       detail:
         'Transcription failed: Gemini transcription request failed: Gemini API returned 400 Bad Request ({"error":{"message":"Bad request"}})',
       transcriptPreview:
-        "Transcription did not finish. Gemini transcription request failed: Gemini API returned 400 Bad Request. You can retry from SpeakEx. Failed notification."
+        "Transcription did not finish. Gemini transcription request failed: Gemini API returned 400 Bad Request. You can retry from SpeakeX. Failed notification."
     });
   });
 
@@ -383,7 +383,7 @@ describe("createRecordingController", () => {
       phase: "error",
       detail: requestFailure,
       transcriptPreview:
-        "Transcription did not finish. Gemini transcription request failed: Gemini API returned 429 Too Many Requests. You can retry from SpeakEx. Failed notification."
+        "Transcription did not finish. Gemini transcription request failed: Gemini API returned 429 Too Many Requests. You can retry from SpeakeX. Failed notification."
     });
     expect(reportErrorLog).toHaveBeenCalledWith({
       scope: "transcription",

@@ -22,7 +22,7 @@
         message = result === "received"
           ? "Shortcut received from another app."
           : result === "timedOut"
-            ? "SpeakEx didn’t receive the shortcut. Try the test again or start from the Recorder or tray."
+            ? "SpeakeX didn’t receive the shortcut. Try the test again or start from the Recorder or tray."
             : "Shortcut test cancelled.";
       });
       if (disposed && waiting) {
@@ -31,7 +31,7 @@
         armed = waiting;
       }
     } catch (error) {
-      message = typeof error === "string" ? error : "SpeakEx couldn’t test the shortcut. Try again.";
+      message = typeof error === "string" ? error : "SpeakeX couldn’t test the shortcut. Try again.";
       waiting = false;
     }
   }

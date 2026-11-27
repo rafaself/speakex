@@ -112,7 +112,7 @@ impl WhisperModels {
             .map_err(|_| "A Whisper model download is already in progress.")?;
         let directory = self
             .directory(true)?
-            .ok_or("SpeakEx could not create the Whisper model folder.")?;
+            .ok_or("SpeakeX could not create the Whisper model folder.")?;
         if installed(&directory, artifact)? {
             return Ok(());
         }
@@ -130,7 +130,7 @@ impl WhisperModels {
                 }
             }))
             .build()
-            .map_err(|_| "SpeakEx could not start the Whisper model download.")?;
+            .map_err(|_| "SpeakeX could not start the Whisper model download.")?;
         let response = client
             .get(format!(
                 "{MODEL_SOURCE}/{}?download=true",
@@ -152,7 +152,7 @@ impl WhisperModels {
         let app_data = self
             .app_data
             .canonicalize()
-            .map_err(|_| "SpeakEx could not open its application data folder.")?;
+            .map_err(|_| "SpeakeX could not open its application data folder.")?;
         let path = app_data.join(MODEL_DIRECTORY);
         if create {
             let mut builder = fs::DirBuilder::new();
@@ -164,7 +164,7 @@ impl WhisperModels {
             match builder.create(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(_) => return Err("SpeakEx could not create the Whisper model folder.".into()),
+                Err(_) => return Err("SpeakeX could not create the Whisper model folder.".into()),
             }
         }
         match fs::symlink_metadata(&path) {
@@ -204,7 +204,7 @@ fn installed(directory: &Path, artifact: &ModelArtifact) -> Result<bool, String>
 
 fn open_model(directory: &Path, artifact: &ModelArtifact) -> Result<Option<File>, String> {
     let path = directory.join(artifact.filename);
-    let inspect_error = "SpeakEx could not read the installed Whisper model.";
+    let inspect_error = "SpeakeX could not read the installed Whisper model.";
     let expected = match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() && metadata.len() == artifact.size => metadata,
         Ok(_) => return Ok(None),
@@ -264,7 +264,7 @@ fn install_file(
     let path = directory.join(file_name);
     let file = options
         .open(&path)
-        .map_err(|_| "SpeakEx could not create a temporary model file.")?;
+        .map_err(|_| "SpeakeX could not create a temporary model file.")?;
     let mut staged = StagedDownload(Some(path));
     {
         let mut file = file;
@@ -272,7 +272,7 @@ fn install_file(
             return Err("The Whisper model failed verification. Try the download again.".into());
         }
         file.sync_all()
-            .map_err(|_| "SpeakEx could not save the Whisper model.")?;
+            .map_err(|_| "SpeakeX could not save the Whisper model.")?;
     }
 
     if directory.canonicalize().ok().as_deref() != Some(directory) {
@@ -282,7 +282,7 @@ fn install_file(
         staged.0.as_ref().unwrap(),
         directory.join(artifact.filename),
     )
-    .map_err(|_| "SpeakEx could not install the verified Whisper model.")?;
+    .map_err(|_| "SpeakeX could not install the verified Whisper model.")?;
     staged.0 = None;
     Ok(())
 }
@@ -333,7 +333,7 @@ fn copy_and_verify(
     loop {
         let bytes = match input.read(&mut buffer) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            result => result.map_err(|_| "SpeakEx could not read the complete Whisper model.")?,
+            result => result.map_err(|_| "SpeakeX could not read the complete Whisper model.")?,
         };
         if bytes == 0 {
             break;
@@ -344,7 +344,7 @@ fn copy_and_verify(
         }
         output
             .write_all(&buffer[..bytes])
-            .map_err(|_| "SpeakEx could not write the Whisper model.")?;
+            .map_err(|_| "SpeakeX could not write the Whisper model.")?;
         hasher.update(&buffer[..bytes]);
         if total == artifact.size || total - reported >= 512 * 1024 {
             report(ModelDownloadProgress {

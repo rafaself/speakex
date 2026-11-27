@@ -19,7 +19,7 @@ describe("history presenters", () => {
   });
 
   it("normalizes whitespace when building excerpts", () => {
-    expect(createHistoryExcerpt("Hello   world\n\nfrom   SpeakEx")).toBe("Hello world from SpeakEx");
+    expect(createHistoryExcerpt("Hello   world\n\nfrom   SpeakeX")).toBe("Hello world from SpeakeX");
   });
 
   it("returns the original value when the created-at date is invalid", () => {
