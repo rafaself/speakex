@@ -380,13 +380,14 @@ mod tests {
     use std::{
         env, fs,
         path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
 
     #[test]
     fn saving_the_same_transcription_twice_keeps_one_intended_entry() {
-        let path = create_test_database_path();
-        let repository = HistoryRepository::new(HistoryDatabase::from_path(path.clone()));
+        let database = TestDatabase::new();
+        let repository = database.repository();
         repository
             .open_connection()
             .unwrap()
@@ -413,13 +414,12 @@ mod tests {
         let history = repository.get_history().unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].text, "Original transcript");
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn saves_lists_and_clears_error_logs() {
-        let repository =
-            HistoryRepository::new(HistoryDatabase::from_path(create_test_database_path()));
+        let database = TestDatabase::new();
+        let repository = database.repository();
 
         initialize_error_logs_table(&repository);
 
@@ -449,21 +449,33 @@ mod tests {
             .is_empty());
     }
 
-    fn create_test_database_path() -> PathBuf {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system time should be after epoch");
-        let path = env::temp_dir().join(format!(
-            "speakex-history-repository-test-{}-{}.sqlite3",
-            timestamp.as_secs(),
-            timestamp.subsec_nanos()
-        ));
+    struct TestDatabase(PathBuf);
 
-        if path.exists() {
-            fs::remove_file(&path).expect("stale test database should be removable");
+    impl TestDatabase {
+        fn new() -> Self {
+            static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos();
+            let sequence = NEXT_DATABASE.fetch_add(1, Ordering::Relaxed);
+            let directory = env::temp_dir().join(format!(
+                "speakex-history-repository-test-{}-{timestamp}-{sequence}",
+                std::process::id()
+            ));
+            fs::create_dir(&directory).expect("create a private test database directory");
+            Self(directory)
         }
 
-        path
+        fn repository(&self) -> HistoryRepository {
+            HistoryRepository::new(HistoryDatabase::from_path(self.0.join("history.sqlite3")))
+        }
+    }
+
+    impl Drop for TestDatabase {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     fn initialize_error_logs_table(repository: &HistoryRepository) {
