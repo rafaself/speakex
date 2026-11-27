@@ -9,3 +9,4 @@ GGML_AVX2 = "OFF"
 GGML_BMI2 = "OFF"
 GGML_FMA = "OFF"
 GGML_F16C = "OFF"
+CMAKE_PROJECT_INCLUDE = { value = "src-tauri/native/whisper-cpu.cmake", relative = true }

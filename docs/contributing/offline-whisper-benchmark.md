@@ -26,4 +26,15 @@ Use the FLEURS test splits `en_us` and `pt_br`. Read each Parquet split in row o
 
 English dictation clip IDs are `1904, 1675, 1950, 1728, 1972, 1938, 1876, 1914`. Portuguese dictation clip IDs are `1960, 1769, 1853, 1660, 1785, 1863, 1869, 1987`. Word error uses the dataset's raw references, Unicode NFC normalization, case folding, and punctuation-insensitive tokenization. Short-clip errors are summed before dividing by the total reference words.
 
-The test uses a small sample of read speech and a single synthetic noise condition. Spontaneous dictation, language detection, warm model reuse, and packaged desktop performance remain unmeasured.
+The CLI comparison uses a small sample of read speech and a single synthetic noise condition. It used an explicit language hint and a fresh process for every run.
+
+## Linux desktop AVX2 benchmark
+
+Timed **Stop and transcribe** through the appearance of the transcript in a debug desktop build with bundled frontend assets on Fedora Linux with an AMD Ryzen 7 6800H. An isolated PulseAudio server fed a FLEURS test recording into SpeakEx’s microphone for each run. Both backends used Whisper Base Q5_1, an explicit language hint, and four inference threads. Each pair used a first recording after launch and a second recording in the same process. Launch the same binary with `SPEAKEX_WHISPER_PORTABLE=1` to reproduce the portable run. [FLEURS dataset and license](https://huggingface.co/datasets/google/fleurs)
+
+| Test clip | Portable first | AVX2 first | Portable repeat | AVX2 repeat |
+| --- | ---: | ---: | ---: | ---: |
+| English, FLEURS 1904 (10.6 s) | 15.88 s | 2.92 s | 14.76 s | 1.61 s |
+| Brazilian Portuguese, FLEURS 1960 (17.8 s) | 16.79 s | 3.09 s | 16.03 s | 1.84 s |
+
+The transcript text matched across the two backends for both clips. These timings are single runs per condition on this machine.

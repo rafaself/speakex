@@ -28,6 +28,8 @@ For structural frontend changes, prefer this order:
 
 Install CMake and a native C++ compiler for the bundled Whisper CPU engine. Use `gcc-c++` and `cmake` in the Fedora Toolbox, `build-essential` and `cmake` on Debian-based Linux, Xcode command line tools and CMake on macOS, and MSVC Build Tools and CMake on Windows. Cargo uses the bindings bundled with whisper-rs-sys.
 
+The AVX2 backend on Linux x86-64 requires CMake 3.19 or newer and GNU binutils. When reusing a Cargo target directory after changes to `.cargo/config.toml` or `src-tauri/native/`, run `cargo clean --manifest-path src-tauri/Cargo.toml -p whisper-rs-sys` before rebuilding. The dependency build script does not track those inputs.
+
 - Format check: `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`
 - Type and dependency check: `cargo check --locked --manifest-path src-tauri/Cargo.toml`
 - Rust tests: `cargo test --locked --manifest-path src-tauri/Cargo.toml`
@@ -68,6 +70,8 @@ For Wayland shortcuts on GNOME, start SpeakEx in the desktop session and select 
 ## Offline Whisper benchmark
 
 Install a model from Settings in a clean profile. Relaunch the built app with external networking isolated and transcribe a recording using the installed model. Confirm that history, clipboard, and retention match the saved preferences, and exercise the hidden-window shortcut with paste enabled. Try selecting a model that has not been installed to confirm that recording still works and remains available. See the model comparison and CPU test conditions. [Model benchmark](offline-whisper-benchmark.md)
+
+On a Linux x86-64 machine with AVX2, measure from **Stop and transcribe** to the appearance of the transcript. Repeat with the same audio and language using `SPEAKEX_WHISPER_PORTABLE=1` when launching the same binary. Relaunch before comparing a cold run and take a second recording in each process to compare warm runs.
 
 ## Dependency audits
 
