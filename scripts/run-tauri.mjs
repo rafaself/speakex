@@ -37,6 +37,9 @@ function hasToolboxContainer() {
 }
 
 const tauriArgs = process.argv.slice(2);
+const useBundledWhisperBindings =
+  (process.platform === "linux" || process.platform === "darwin") &&
+  !tauriArgs.some((arg) => arg === "--target" || arg.startsWith("--target="));
 const shouldDisableStrip =
   process.platform === "linux" &&
   tauriArgs[0] === "build" &&
@@ -59,6 +62,7 @@ if (shouldUseToolbox) {
     `cd ${shellQuote(process.cwd())}`,
     "&&",
     "PATH=\"$PWD/node_modules/.bin:$PATH\"",
+    ...(useBundledWhisperBindings ? ["WHISPER_DONT_GENERATE_BINDINGS=1"] : []),
     ...(shouldDisableStrip ? ["NO_STRIP=1"] : []),
     "SPEAKEX_SKIP_TOOLBOX=1",
     "tauri",
@@ -75,6 +79,7 @@ process.exit(
   run(process.execPath, [tauriCli, ...tauriArgs], {
     env: {
       ...process.env,
+      ...(useBundledWhisperBindings ? { WHISPER_DONT_GENERATE_BINDINGS: "1" } : {}),
       ...(shouldDisableStrip ? { NO_STRIP: "1" } : {}),
     },
   }),

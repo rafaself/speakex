@@ -26,7 +26,9 @@ For structural frontend changes, prefer this order:
 
 ## Rust And Tauri Validation
 
-Install CMake and a native C++ compiler for the bundled Whisper CPU engine. Use `gcc-c++` and `cmake` in the Fedora Toolbox, `build-essential` and `cmake` on Debian-based Linux, Xcode command line tools and CMake on macOS, and MSVC Build Tools and CMake on Windows. Cargo uses the bindings bundled with whisper-rs-sys.
+Install CMake and a native C++ compiler for the bundled Whisper CPU engine. Use `gcc-c++` and `cmake` in the Fedora Toolbox, `build-essential` and `cmake` on Debian-based Linux, Xcode command line tools and CMake on macOS, and MSVC Build Tools and CMake on Windows.
+
+On Linux and macOS, the Tauri wrapper and CI use the bindings bundled with whisper-rs-sys. Set `WHISPER_DONT_GENERATE_BINDINGS=1` before invoking Cargo directly on those platforms to use the same bindings. Windows builds generate bindings for the Windows C ABI. Set `LIBCLANG_PATH` to the `bin` directory of an LLVM installation containing `libclang.dll`.
 
 The AVX2 backend on Linux x86-64 requires CMake 3.19 or newer and GNU binutils. When reusing a Cargo target directory after changes to `.cargo/config.toml` or `src-tauri/native/`, run `cargo clean --manifest-path src-tauri/Cargo.toml -p whisper-rs-sys` before rebuilding. The dependency build script does not track those inputs.
 

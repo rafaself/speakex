@@ -57,6 +57,17 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Use bundled Whisper bindings
+        if: runner.os != 'Windows'
+        run: echo "WHISPER_DONT_GENERATE_BINDINGS=1" >> "$GITHUB_ENV"
+
+      - name: Configure libclang for Whisper bindings
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvmBin = Join-Path $env:ProgramFiles 'LLVM\bin'
+          "LIBCLANG_PATH=$llvmBin" >> $env:GITHUB_ENV
+
       - name: Check frontend
         run: npm run check
 
