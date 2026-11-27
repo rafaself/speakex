@@ -1,14 +1,14 @@
 use super::effects::{ClipboardSink, FileSystem, HistorySink, InputPasteSink};
 use super::{RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings};
 use crate::history_repository::NewHistoryTranscription;
-use crate::multipart_transcription::OPENROUTER_MODELS;
 use crate::recorder::{CompletedRecording, StoppedRecording};
+use crate::transcription::providers::OPENROUTER_MODELS;
+use crate::transcription::providers::WHISPER_MODELS;
 use crate::transcription::TranscriptionModel;
 use crate::transcription::{
     AudioInput, ProviderId, Transcript, TranscriptionOptions, TranscriptionOutcome,
     TranscriptionProvider, TranscriptionProviderError, TranscriptionService,
 };
-use crate::whisper_models::WHISPER_MODELS;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},

@@ -47,7 +47,7 @@ src-tauri/
 │  ├─ commands/                  Grouped Tauri command handlers by domain
 │  ├─ recorder/                  Lifecycle, capture worker, WAV writer, and platform backends
 │  ├─ recording_transcription/   Effects and tests for the shared recording transcription workflow
-│  └─ gemini/                    Provider HTTP transport and cleanup recovery
+│  └─ transcription/providers/  Local Whisper, Gemini, and shared OpenAI/OpenRouter transport
 ├─ migrations/                   SQLite schema migrations
 ├─ capabilities/                 Tauri capability manifests
 ├─ icons/                        Desktop app icons

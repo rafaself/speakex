@@ -1,3 +1,6 @@
+pub(super) mod models;
+
+use self::models::{WhisperModels, DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
 use crate::recorder::MAX_RECORDING_DURATION;
 use crate::recording_audio::PcmWav;
 use crate::recording_files::open_recording;
@@ -6,7 +9,6 @@ use crate::transcription::{
     TranscriptionModel, TranscriptionOptions, TranscriptionOutcome, TranscriptionProvider,
     TranscriptionProviderError,
 };
-use crate::whisper_models::{WhisperModels, DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
 use std::io::BufReader;
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::thread;
@@ -173,7 +175,7 @@ fn whisper_languages() -> &'static [TranscriptionLanguage] {
     })
 }
 
-pub(crate) fn whisper_language_code(code: &str) -> Option<&'static str> {
+fn whisper_language_code(code: &str) -> Option<&'static str> {
     whisper_languages()
         .iter()
         .find(|language| language.code == code)

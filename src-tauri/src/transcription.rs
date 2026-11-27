@@ -1,3 +1,5 @@
+pub(crate) mod providers;
+
 use crate::secret_store::SecretStoreService;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
@@ -42,6 +44,41 @@ pub(crate) struct ProviderDescriptor {
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     language_hints: &'static [TranscriptionLanguage],
     setup: ProviderSetup,
+}
+
+impl ProviderDescriptor {
+    fn from_provider(id: ProviderId, provider: &dyn TranscriptionProvider) -> Self {
+        Self {
+            id,
+            label: id.label(),
+            default_model: provider.default_model(),
+            models: provider.models(),
+            language_hints: provider.language_hints(),
+            setup: if provider.capabilities().supports_local_execution {
+                ProviderSetup::LocalModel
+            } else {
+                ProviderSetup::ApiKey
+            },
+        }
+    }
+
+    pub(crate) fn default_model(&self) -> &'static str {
+        self.default_model
+    }
+
+    pub(crate) fn listed_model(&self, model: &str) -> Option<&'static str> {
+        self.models
+            .iter()
+            .find(|entry| entry.id == model)
+            .map(|entry| entry.id)
+    }
+
+    pub(crate) fn language_code(&self, code: &str) -> Option<&'static str> {
+        self.language_hints
+            .iter()
+            .find(|language| language.code == code)
+            .map(|language| language.code)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -201,36 +238,47 @@ pub trait TranscriptionProvider: Send + Sync {
     }
 }
 
+struct RegisteredProvider {
+    implementation: Arc<dyn TranscriptionProvider>,
+    descriptor: ProviderDescriptor,
+}
+
 #[derive(Clone)]
 pub struct TranscriptionService {
-    providers: Arc<BTreeMap<ProviderId, Arc<dyn TranscriptionProvider>>>,
+    providers: Arc<BTreeMap<ProviderId, RegisteredProvider>>,
 }
 
 impl TranscriptionService {
     pub fn new(
         providers: impl IntoIterator<Item = (ProviderId, Arc<dyn TranscriptionProvider>)>,
     ) -> Self {
+        let providers = providers
+            .into_iter()
+            .map(|(id, implementation)| {
+                let descriptor = ProviderDescriptor::from_provider(id, implementation.as_ref());
+                (
+                    id,
+                    RegisteredProvider {
+                        implementation,
+                        descriptor,
+                    },
+                )
+            })
+            .collect();
         Self {
-            providers: Arc::new(providers.into_iter().collect()),
+            providers: Arc::new(providers),
         }
     }
 
     pub(crate) fn descriptors(&self) -> Vec<ProviderDescriptor> {
         self.providers
-            .iter()
-            .map(|(&id, provider)| ProviderDescriptor {
-                id,
-                label: id.label(),
-                default_model: provider.default_model(),
-                models: provider.models(),
-                language_hints: provider.language_hints(),
-                setup: if provider.capabilities().supports_local_execution {
-                    ProviderSetup::LocalModel
-                } else {
-                    ProviderSetup::ApiKey
-                },
-            })
+            .values()
+            .map(|entry| entry.descriptor.clone())
             .collect()
+    }
+
+    pub(crate) fn descriptor(&self, id: ProviderId) -> Option<&ProviderDescriptor> {
+        self.providers.get(&id).map(|entry| &entry.descriptor)
     }
 
     pub(crate) fn target(
@@ -238,15 +286,12 @@ impl TranscriptionService {
         id: ProviderId,
         preferred_model: Option<&str>,
     ) -> Result<TranscriptionTarget, TranscriptionProviderError> {
-        let provider = self.provider(id)?;
+        let descriptor = &self.provider(id)?.descriptor;
         let model = match preferred_model {
-            Some(model) if model != provider.default_model() => provider
-                .models()
-                .iter()
-                .find(|entry| entry.id == model)
-                .map(|entry| entry.id)
+            Some(model) if model != descriptor.default_model() => descriptor
+                .listed_model(model)
                 .ok_or_else(|| format!("Unsupported {} transcription model.", id.label()))?,
-            _ => provider.default_model(),
+            _ => descriptor.default_model(),
         };
         Ok(TranscriptionTarget {
             provider: id,
@@ -262,12 +307,17 @@ impl TranscriptionService {
     ) -> Result<ProviderReadiness, TranscriptionProviderError> {
         let target = self.target(id, preferred_model)?;
         let provider = self.provider(id)?;
-        if provider.capabilities().supports_local_execution {
-            return Ok(if provider.local_model_installed(target.model)? {
-                ProviderReadiness::Ready
-            } else {
-                ProviderReadiness::MissingLocalModel
-            });
+        if provider.descriptor.setup == ProviderSetup::LocalModel {
+            return Ok(
+                if provider
+                    .implementation
+                    .local_model_installed(target.model)?
+                {
+                    ProviderReadiness::Ready
+                } else {
+                    ProviderReadiness::MissingLocalModel
+                },
+            );
         }
 
         Ok(if secrets.has_provider_api_key(id)? {
@@ -286,6 +336,7 @@ impl TranscriptionService {
         options.model = Some(target.model.into());
         let mut outcome = self
             .provider(target.provider)?
+            .implementation
             .transcribe(input, options)
             .await?;
         outcome.transcript.provider = target.provider.as_str().into();
@@ -293,10 +344,7 @@ impl TranscriptionService {
         Ok(outcome)
     }
 
-    fn provider(
-        &self,
-        id: ProviderId,
-    ) -> Result<&Arc<dyn TranscriptionProvider>, TranscriptionProviderError> {
+    fn provider(&self, id: ProviderId) -> Result<&RegisteredProvider, TranscriptionProviderError> {
         self.providers
             .get(&id)
             .ok_or_else(|| format!("{} is unavailable.", id.label()).into())
@@ -306,7 +354,7 @@ impl TranscriptionService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::whisper_models::{DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
+    use crate::transcription::providers::{DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
 
     struct LocalModelFixture;
 

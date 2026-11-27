@@ -158,9 +158,10 @@ mod tests {
         let database = HistoryDatabase::from_path(path.clone());
         let connection = Connection::open(&path).unwrap();
         connection
-            .execute_batch(include_str!(
-                "../../migrations/0003_create_gemini_cleanup.sql"
-            ))
+            .execute_batch(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/migrations/0003_create_gemini_cleanup.sql"
+            )))
             .unwrap();
         drop(connection);
 

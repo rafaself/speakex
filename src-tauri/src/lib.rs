@@ -1,10 +1,7 @@
 mod app_settings;
 mod commands;
-mod gemini;
 pub mod history_database;
 pub mod history_repository;
-mod local_whisper;
-mod multipart_transcription;
 mod notifications;
 pub mod recorder;
 mod recording_audio;
@@ -15,16 +12,14 @@ pub mod shortcut;
 mod shortcut_flow;
 pub mod transcription;
 pub mod tray;
-mod whisper_models;
 
-use multipart_transcription::{MultipartEndpoint, MultipartTranscriptionProvider};
 use recorder::RecorderService;
 use recording_transcription::RecordingTranscription;
 use secret_store::SecretStoreService;
 use shortcut::ShortcutService;
-use std::{io, sync::Arc};
+use std::io;
 use tauri::{Manager, WindowEvent};
-use transcription::{ProviderId, TranscriptionProvider, TranscriptionService};
+use transcription::providers::{register_providers, WhisperModels};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -54,38 +49,10 @@ pub fn run() {
             let pending_dir = recording_files::prepare_recording_directory(&recordings_dir)?;
             app.manage(RecorderService::new(pending_dir));
             let secret_store = SecretStoreService::new();
-            let provider = gemini::GeminiProvider::with_cleanup_recovery(
-                secret_store.clone(),
-                history_database.clone(),
-            );
-            provider.schedule_cleanup_recovery();
-            let models = whisper_models::WhisperModels::new(app_data);
-            let local_whisper = local_whisper::LocalWhisperProvider::new(models.clone());
+            let models = WhisperModels::new(app_data);
+            let transcription_service =
+                register_providers(&secret_store, history_database.clone(), models.clone());
             app.manage(models);
-            let transcription_service = TranscriptionService::new([
-                (
-                    ProviderId::LocalWhisper,
-                    Arc::new(local_whisper) as Arc<dyn TranscriptionProvider>,
-                ),
-                (
-                    ProviderId::Gemini,
-                    Arc::new(provider) as Arc<dyn TranscriptionProvider>,
-                ),
-                (
-                    ProviderId::OpenAi,
-                    Arc::new(MultipartTranscriptionProvider::new(
-                        MultipartEndpoint::OpenAi,
-                        secret_store.clone(),
-                    )) as Arc<dyn TranscriptionProvider>,
-                ),
-                (
-                    ProviderId::OpenRouter,
-                    Arc::new(MultipartTranscriptionProvider::new(
-                        MultipartEndpoint::OpenRouter,
-                        secret_store.clone(),
-                    )) as Arc<dyn TranscriptionProvider>,
-                ),
-            ]);
             app.manage(RecordingTranscription::new(
                 transcription_service.clone(),
                 history_repository::HistoryRepository::new(history_database),

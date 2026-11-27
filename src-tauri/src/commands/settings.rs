@@ -2,10 +2,10 @@ use crate::app_settings::{read_settings, write_settings};
 use crate::recorder::{RecorderPhase, RecorderService};
 use crate::secret_store::SecretStoreService;
 use crate::shortcut::{self, RecordingShortcutStatus, ShortcutService, ShortcutTestResult};
+use crate::transcription::providers::{ModelDownloadProgress, WhisperModels};
 use crate::transcription::{
     ProviderDescriptor, ProviderId, ProviderReadiness, TranscriptionService,
 };
-use crate::whisper_models::{ModelDownloadProgress, WhisperModels};
 use std::collections::BTreeMap;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -135,14 +135,18 @@ pub fn clear_provider_api_key(
 }
 
 #[tauri::command]
-pub fn load_app_settings(app: AppHandle) -> Result<BTreeMap<&'static str, JsonValue>, String> {
-    read_settings(&app)
+pub fn load_app_settings(
+    app: AppHandle,
+    service: State<'_, TranscriptionService>,
+) -> Result<BTreeMap<&'static str, JsonValue>, String> {
+    read_settings(&app, service.inner())
 }
 
 #[tauri::command]
 pub fn save_app_settings(
     app: AppHandle,
     settings: BTreeMap<String, JsonValue>,
+    service: State<'_, TranscriptionService>,
 ) -> Result<(), String> {
-    write_settings(&app, settings)
+    write_settings(&app, settings, service.inner())
 }
