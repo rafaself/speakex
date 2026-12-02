@@ -74,9 +74,8 @@
     margin-top: auto;
   }
 
-  button:hover {
-    background: var(--hover);
-    color: var(--ink);
+  button:hover:not(.active) {
+    background: var(--navigation-hover);
   }
 
   button.active {

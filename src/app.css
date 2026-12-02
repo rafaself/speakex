@@ -6,6 +6,7 @@
   --surface: #1b1b1b;
   --field: #242424;
   --hover: #303030;
+  --navigation-hover: #212121;
   --elevated: #252525;
   --selected: #282836;
   --ink: #f2f2f2;
@@ -31,6 +32,7 @@
   --surface: #f7f7f7;
   --field: #ffffff;
   --hover: #ebebeb;
+  --navigation-hover: #ececec;
   --elevated: #ffffff;
   --selected: #eeeffc;
   --ink: #202020;
