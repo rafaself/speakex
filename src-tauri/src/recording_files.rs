@@ -75,12 +75,13 @@ fn purge_expired_recordings(pending: &Path, now: SystemTime) -> io::Result<(usiz
 }
 
 pub(crate) fn check_pending_capacity(path: &Path) -> io::Result<()> {
-    if path.ends_with(PENDING_DIRECTORY) {
-        verify_recording_directory(path)?;
-        let (count, bytes) = purge_expired_recordings(path, SystemTime::now())?;
-        if count >= MAX_PENDING_RECORDINGS || bytes > MAX_PENDING_BYTES - MAX_AUDIO_BYTES {
-            return Err(io::Error::other("Too much recoverable audio is pending. Move or remove recordings in the pending directory to record again."));
-        }
+    if !path.ends_with(PENDING_DIRECTORY) {
+        return Err(io::Error::other("Invalid pending recording directory"));
+    }
+    verify_recording_directory(path)?;
+    let (count, bytes) = purge_expired_recordings(path, SystemTime::now())?;
+    if count >= MAX_PENDING_RECORDINGS || bytes > MAX_PENDING_BYTES - MAX_AUDIO_BYTES {
+        return Err(io::Error::other("Too much recoverable audio is pending. Move or remove recordings in the pending directory to record again."));
     }
     Ok(())
 }
@@ -109,6 +110,7 @@ pub(crate) fn retain_recording(path: &Path) -> io::Result<PathBuf> {
         .parent()
         .filter(|parent| parent.ends_with(PENDING_DIRECTORY))
     else {
+        // Switching providers can transcribe an already retained recording.
         return Ok(path.to_path_buf());
     };
     let name = path
@@ -250,6 +252,7 @@ mod tests {
         for index in 0..MAX_PENDING_RECORDINGS {
             File::create(pending.join(format!("recording-{index}.wav"))).unwrap();
         }
+        assert!(check_pending_capacity(&root).is_err());
         assert!(check_pending_capacity(&pending).is_err());
         assert!(pending.join("recording-0.wav").exists());
         fs::remove_dir_all(root).unwrap();

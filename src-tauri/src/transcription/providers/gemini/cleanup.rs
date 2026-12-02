@@ -147,6 +147,7 @@ fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history_database::initialize_schema;
     use std::fs;
 
     #[test]
@@ -156,14 +157,7 @@ mod tests {
             std::process::id()
         ));
         let database = HistoryDatabase::from_path(path.clone());
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/migrations/0003_create_gemini_cleanup.sql"
-            )))
-            .unwrap();
-        drop(connection);
+        initialize_schema(&mut Connection::open(&path).unwrap()).unwrap();
 
         let name = "files/speakex-0123456789abcdef0123456789abcdef";
         CleanupJournal::new(database.clone())

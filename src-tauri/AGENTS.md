@@ -8,14 +8,14 @@
 - `src/main.rs` stays as the thin desktop entrypoint.
 - `src/lib.rs` should stay focused on app bootstrap, shared state wiring, and command registration.
 - `src/` modules hold domain and platform logic such as recording, transcription, tray, shortcuts, persistence, and secrets.
-- `migrations/` is the source of truth for SQLite schema changes.
+- `schema.sql` defines the current SQLite schema.
 - `capabilities/` and `tauri.conf.json` define Tauri capabilities and app configuration.
 
 ## Guardrails
 - When changing Tauri commands, payloads, settings, or schemas, update the affected callers and tests together. Apply the root guide's pre-release compatibility policy.
 - Keep platform wiring thin; move business logic into focused modules or services when extracting code.
 - Do not mix structural refactors with plugin or OS-behavior changes unless required by the task.
-- Add or edit migrations only when behavior or persisted data actually changes.
+- Update `schema.sql` when the SQLite schema changes.
 
 ## Validation
 - Run `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check` after Rust edits.

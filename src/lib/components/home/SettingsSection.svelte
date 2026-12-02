@@ -3,6 +3,7 @@
   import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
   import type { Theme } from "$lib/features/settings/theme";
   import MenuList from "$lib/components/ui/MenuList.svelte";
+  import ProviderApiKeyInput from "$lib/components/ui/ProviderApiKeyInput.svelte";
   import ShortcutTest from "./ShortcutTest.svelte";
   import {
     captureShortcutFromKeyboardEvent,
@@ -214,24 +215,13 @@
             <p class="setting-description">SpeakeX stores this key in your system keychain.</p>
           </div>
           <div class="setting-control">
-            <div class="key-field">
-              <input
-                id={settingsControls.apiKey.controlId}
-                type="password"
-                autocomplete="off"
-                class="key-input"
-                value={providerApiKeyDraft}
-                on:input={(event) => onEditProviderApiKey(event.currentTarget.value)}
-                placeholder={providerReady ? "••••••••••••" : "Enter API Key"}
-              />
-              {#if providerReady}
-                <span class="field-indicator" role="img" aria-label={`${selectedProvider.label} API key saved`}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                </span>
-              {/if}
-            </div>
+            <ProviderApiKeyInput
+              id={settingsControls.apiKey.controlId}
+              providerLabel={selectedProvider.label}
+              value={providerApiKeyDraft}
+              saved={providerReady}
+              onEdit={onEditProviderApiKey}
+            />
             <div class="action-bar">
               <div class="action-group">
                 <button
@@ -510,8 +500,7 @@
     accent-color: var(--accent);
   }
 
-  .setting-select,
-  .key-field {
+  .setting-select {
     width: 100%;
     min-width: 0;
     min-height: 2.35rem;
@@ -533,56 +522,9 @@
     max-width: 100%;
   }
 
-  .key-field {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0 0.65rem;
-  }
-
-  .key-field:focus-within,
   .setting-select:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-  }
-
-  .key-input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    padding: 0.5rem 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    outline: none;
-  }
-
-  .key-input::placeholder {
-    color: var(--muted);
-  }
-
-  .key-input[type="password"] {
-    appearance: none;
-    -webkit-appearance: none;
-    background-image: none;
-  }
-
-  .key-input[type="password"]::-webkit-credentials-auto-fill-button,
-  .key-input[type="password"]::-webkit-caps-lock-indicator,
-  .key-input[type="password"]::-webkit-strong-password-auto-fill-button,
-  .key-input[type="password"]::-webkit-textfield-decoration-container,
-  .key-input[type="password"]::-ms-reveal,
-  .key-input[type="password"]::-ms-clear {
-    display: none;
-    visibility: hidden;
-    pointer-events: none;
-  }
-
-  .field-indicator {
-    display: flex;
-    align-items: center;
-    color: var(--success);
-    flex-shrink: 0;
   }
 
   .primary-pill,

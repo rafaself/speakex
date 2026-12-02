@@ -376,7 +376,7 @@ fn map_error_log(row: &Row<'_>) -> rusqlite::Result<ErrorLogEntry> {
 #[cfg(test)]
 mod tests {
     use super::{HistoryRepository, NewErrorLog, NewHistoryTranscription};
-    use crate::history_database::HistoryDatabase;
+    use crate::history_database::{initialize_schema, HistoryDatabase};
     use std::{
         env, fs,
         path::PathBuf,
@@ -388,11 +388,6 @@ mod tests {
     fn saving_the_same_transcription_twice_keeps_one_intended_entry() {
         let database = TestDatabase::new();
         let repository = database.repository();
-        repository
-            .open_connection()
-            .unwrap()
-            .execute_batch(include_str!("../migrations/0001_create_transcriptions.sql"))
-            .unwrap();
 
         let mut entry = NewHistoryTranscription {
             id: "recording-test".into(),
@@ -420,8 +415,6 @@ mod tests {
     fn saves_lists_and_clears_error_logs() {
         let database = TestDatabase::new();
         let repository = database.repository();
-
-        initialize_error_logs_table(&repository);
 
         repository
             .save_error_log(&NewErrorLog {
@@ -468,7 +461,10 @@ mod tests {
         }
 
         fn repository(&self) -> HistoryRepository {
-            HistoryRepository::new(HistoryDatabase::from_path(self.0.join("history.sqlite3")))
+            let repository =
+                HistoryRepository::new(HistoryDatabase::from_path(self.0.join("history.sqlite3")));
+            initialize_schema(&mut repository.open_connection().unwrap()).unwrap();
+            repository
         }
     }
 
@@ -476,21 +472,5 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
-    }
-
-    fn initialize_error_logs_table(repository: &HistoryRepository) {
-        let connection = repository.open_connection().expect("database should open");
-        connection
-            .execute_batch(
-                "CREATE TABLE error_logs (
-                    id TEXT PRIMARY KEY,
-                    scope TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    summary TEXT NOT NULL,
-                    detail TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );",
-            )
-            .expect("error logs table should be created");
     }
 }

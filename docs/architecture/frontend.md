@@ -12,9 +12,11 @@ SpeakeX uses SvelteKit with a static SPA build for the Tauri WebView. Native com
 
 The route creates one Settings model and one Recorder model per workspace. Settings owns the preferences draft, provider catalog and readiness, and shortcut setup. Recorder consumes read-only preferences and owns the active recording, microphone discovery, completed transcription, and editable transcript. Views receive derived props and events for changes. Download progress and transcript edits stay with their models across navigation.
 
+Settings applies defaults when loading missing preferences. Changes are saved through the native Settings adapter.
+
 Settings gets the provider catalog and readiness from Rust. The selected provider determines which setup controls Settings displays. The recording controller sends session IDs with explicit actions for transcribing, switching providers, or retrying local steps. Audio paths are display metadata. The recording pane shows provider cleanup and local persistence warnings alongside the transcript. Its local retry uses the existing recording ID so the backend can finish saving or cleaning up without another upload. Keyboard focus gives users access to the capture control. Activating the control starts recording.
 
-The Settings microphone picker shows connected inputs and selects the one SpeakeX will use for the next recording. When the saved input is disconnected, Settings names the temporary replacement. SpeakeX returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
+The Settings microphone picker displays the inputs published by Rust and saves the user's preference. Rust resolves that preference on every recording start. When the saved input is disconnected, Settings names the temporary replacement. SpeakeX returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
 
 The app rail opens Recorder, History, and Settings. Settings keeps its section list visible at the 800 × 600 minimum window size and scrolls the selected detail pane independently. Settings opens on Transcription on the first visit and remembers the last section for the current session. The Recorder’s provider setup link opens Transcription directly. Diagnostics is a Settings section.
 
@@ -22,7 +24,9 @@ Settings search uses static section labels, control labels, help text, and keywo
 
 Settings → Appearance switches the whole workspace between Light and Dark. Dark is the default. The WebView remembers the selection locally, and components share palette variables from `src/app.css`.
 
-The recorder keeps the start and stop control in the same position and displays elapsed time and peak levels reported by the native recorder. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
+The Recorder puts setup in the action area until the selected provider is ready. It can install the selected Whisper model directly or open a provider-specific API key dialog. Both use the Settings workspace's existing installer and keychain actions. Rust checks the saved provider and microphone when capture starts. If provider setup changes, the UI refreshes its readiness display. An active recording can still be stopped if provider readiness changes.
+
+The Recorder subscribes to native session, device, and shortcut-transcription updates and loads an initial snapshot. While the Recorder is visible, it uses native elapsed time and input peaks to render the small timer and background wave. The wave settles during silence and stays still when reduced motion is enabled. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
 
 Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Shortcuts cancels the test.
 

@@ -287,10 +287,17 @@ impl RecorderService {
     }
 
     pub fn snapshot(&self) -> Result<RecorderSnapshot, RecorderError> {
+        self.snapshot_with_meter(false)
+    }
+
+    pub(crate) fn snapshot_with_meter(
+        &self,
+        sample_meter: bool,
+    ) -> Result<RecorderSnapshot, RecorderError> {
         let mut lifecycle = self.lifecycle()?;
         let _ = lifecycle.refresh_recording()?;
 
-        Ok(lifecycle.snapshot())
+        Ok(lifecycle.snapshot_with_meter(sample_meter))
     }
 
     pub fn list_input_devices(&self) -> Result<Vec<RecordingInputDevice>, RecorderError> {

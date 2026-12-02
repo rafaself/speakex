@@ -2,13 +2,16 @@ import { getAppStatusForPhase } from "$lib/features/recording/app-status";
 import {
   cancelRecording,
   discardCompletedRecording,
+  getCompletedRecording,
   getRecordingStatus,
+  listenForRecordingUpdates,
   listRecordingInputDevices,
   startRecording,
   stopRecording,
   type ActiveRecordingSession,
   type RecordingInputDevice,
-  type RecordingStatus
+  type RecordingStatus,
+  type RecordingUpdate
 } from "$lib/native/recording";
 import {
   getCompletedTranscriptionStatus,
@@ -32,9 +35,6 @@ import {
   buildRecordingTimingFromStatus,
   buildRetainedRecordedAudio
 } from "./status";
-
-const recordingStatusPollIntervalMs = 160;
-const recordingDevicesPollIntervalMs = 3000;
 
 function extractErrorDetail(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim() !== "") {
@@ -101,7 +101,6 @@ export interface LatestManualOutcomeSettings {
 }
 
 interface RecordingControllerContext {
-  getAvailableRecordingDevices: () => RecordingInputDevice[];
   setAvailableRecordingDevices: (devices: RecordingInputDevice[]) => void;
   setRecordingDevicesState: (state: "loading" | "ready" | "error") => void;
   setRecordingDevicesError: (message: string) => void;
@@ -121,7 +120,7 @@ interface RecordingControllerContext {
   getManualSubmission: () => RecordingSubmission | null;
   getReadyProvider: () => TranscriptionProvider | null;
   setCompletedTranscriptionStatus: (value: CompletedTranscriptionStatus | null) => void;
-  resolveSelectedDeviceName: () => string | null;
+  refreshProviderReadiness: () => Promise<void>;
   resolveRecordingLimitMs: () => number;
   setLatestRecordingStatus: (status: RecordingStatus | null) => void;
   resetTranscriptionRun: (options?: { clearCompletedRecordingMetadata?: boolean }) => void;
@@ -143,12 +142,10 @@ interface RecordingControllerContext {
 
 export function createRecordingController(context: RecordingControllerContext) {
   let disposed = false;
-  let recordingStatusPoller: number | null = null;
-  let recordingDevicesPoller: number | null = null;
-  let isRefreshingRecordingDevices = false;
-  let isRefreshingRecordingStatus = false;
+  let unlisten: (() => void) | undefined;
+  let deviceRevision = 0;
+  let statusRevision = 0;
   let lastCompletedSessionId: string | null = null;
-  let awaitingCompletedStatus: string | null = null;
 
   function reportRecordingError(scope: string, summary: string, detail: string) {
     void context.reportErrorLog({
@@ -158,153 +155,103 @@ export function createRecordingController(context: RecordingControllerContext) {
     });
   }
 
-  function areRecordingDevicesEqual(
-    currentDevices: RecordingInputDevice[],
-    nextDevices: RecordingInputDevice[]
-  ) {
-    return (
-      currentDevices.length === nextDevices.length &&
-      currentDevices.every(
-        (device, index) =>
-          device.name === nextDevices[index]?.name &&
-          device.label === nextDevices[index]?.label &&
-          device.isDefault === nextDevices[index]?.isDefault
-      )
-    );
-  }
-
-  function stopRecordingStatusPolling() {
-    if (recordingStatusPoller === null) {
-      return;
-    }
-
-    window.clearInterval(recordingStatusPoller);
-    recordingStatusPoller = null;
-  }
-
-  function startRecordingStatusPolling() {
-    if (disposed || recordingStatusPoller !== null) {
-      return;
-    }
-
-    recordingStatusPoller = window.setInterval(() => {
-      void syncRecorderFromNative();
-    }, recordingStatusPollIntervalMs);
-  }
-
-  function stopRecordingDevicePolling() {
-    if (recordingDevicesPoller === null) {
-      return;
-    }
-
-    window.clearInterval(recordingDevicesPoller);
-    recordingDevicesPoller = null;
-  }
-
-  function startRecordingDevicePolling() {
-    if (disposed || recordingDevicesPoller !== null) {
-      return;
-    }
-
-    recordingDevicesPoller = window.setInterval(() => {
-      if (
-        context.getActiveRecordingSession() !== null ||
-        context.getRecordingCommandState() !== null
-      ) {
-        return;
-      }
-
-      void refreshRecordingDevices({ showLoading: false, suppressErrors: true });
-      void syncRecorderFromNative(true);
-    }, recordingDevicesPollIntervalMs);
-  }
-
-  async function refreshRecordingDevices(options?: {
-    showLoading?: boolean;
-    suppressErrors?: boolean;
-  }) {
-    if (isRefreshingRecordingDevices) {
-      return;
-    }
-
-    isRefreshingRecordingDevices = true;
-    const showLoading = options?.showLoading ?? true;
-    const suppressErrors = options?.suppressErrors ?? false;
-
-    if (showLoading) {
-      context.setRecordingDevicesState("loading");
-    }
-
-    try {
-      const devices = await listRecordingInputDevices();
-      const currentDevices = context.getAvailableRecordingDevices();
-
-      if (showLoading || !areRecordingDevicesEqual(currentDevices, devices)) {
-        context.setAvailableRecordingDevices(devices);
-      }
-
-      context.setRecordingDevicesError("");
-      context.setRecordingDevicesState("ready");
-    } catch (error) {
-      const detail = extractErrorDetail(error, "Unable to load recording input devices");
-
-      context.setAvailableRecordingDevices([]);
-      context.setRecordingDevicesError(detail);
-      context.setRecordingDevicesState("error");
-      if (!suppressErrors) {
-        reportRecordingError("recording", "Recording devices could not be loaded.", detail);
-      }
-    } finally {
-      isRefreshingRecordingDevices = false;
-    }
-
+  function showRecordingDevices(devices: RecordingInputDevice[]) {
+    context.setAvailableRecordingDevices(devices);
+    context.setRecordingDevicesError("");
+    context.setRecordingDevicesState("ready");
     if (context.getActiveRecordingSession() === null && context.getAppStatusPhase() === "idle") {
       context.syncIdleStatus();
     }
   }
 
-  async function loadRecordingDevices() {
-    await refreshRecordingDevices();
-    startRecordingDevicePolling();
+  function showDeviceError(detail: string) {
+    context.setAvailableRecordingDevices([]);
+    context.setRecordingDevicesError(detail);
+    context.setRecordingDevicesState("error");
+    reportRecordingError("recording", "Recording devices could not be loaded.", detail);
   }
 
-  async function syncRecorderFromNative(suppressErrors = false) {
-    if (isRefreshingRecordingStatus) {
-      return;
+  async function loadRecordingDevices() {
+    const revision = deviceRevision;
+    try {
+      const devices = await listRecordingInputDevices();
+      if (!disposed && revision === deviceRevision) showRecordingDevices(devices);
+    } catch (error) {
+      if (!disposed && revision === deviceRevision) {
+        showDeviceError(extractErrorDetail(error, "Unable to load recording input devices"));
+      }
     }
+  }
 
-    isRefreshingRecordingStatus = true;
-
+  async function loadRecordingStatus() {
+    const revision = statusRevision;
     try {
       const status = await getRecordingStatus();
-      context.setLatestRecordingStatus(status);
-      await applyNativeRecordingStatus(status);
-    } catch (error) {
-      const detail = extractErrorDetail(error, "Unable to refresh the native recording status.");
-      const summary = summarizeRecordingFailure(detail);
-
-      if (
-        !suppressErrors &&
-        context.getActiveRecordingSession() !== null &&
-        context.getRecordingCommandState() === null
-      ) {
-        stopRecordingStatusPolling();
-        context.setActiveRecordingSession(null);
-        context.setAppStatus(
-          getAppStatusForPhase("error", {
-            detail,
-            transcriptPreview:
-              `SpeakeX could not refresh the current recording status: ${summary} No transcription ran automatically.`,
-            inputLabel: context.getSelectedMicrophoneLabel(),
-            recordingTiming: null,
-            recordedAudio: context.getRecordedAudio()
-          })
-        );
-        reportRecordingError("recording", "Recording status could not be refreshed.", detail);
+      if (!disposed && revision === statusRevision) {
+        context.setLatestRecordingStatus(status);
+        await applyNativeRecordingStatus(status);
       }
-    } finally {
-      isRefreshingRecordingStatus = false;
+    } catch (error) {
+      if (!disposed && revision === statusRevision) {
+        reportRecordingError("recording", "Recording status could not be loaded.",
+          extractErrorDetail(error, "Unable to load the native recording status."));
+      }
     }
+  }
+
+  function applyRecordingUpdate(update: RecordingUpdate) {
+    if (disposed) return;
+
+    switch (update.kind) {
+      case "inputDevices":
+        deviceRevision += 1;
+        showRecordingDevices(update.value);
+        break;
+      case "inputDevicesError":
+        deviceRevision += 1;
+        showDeviceError(update.value);
+        break;
+      case "status":
+        statusRevision += 1;
+        context.setLatestRecordingStatus(update.value);
+        void applyNativeRecordingStatus(update.value);
+        break;
+      case "captureError":
+        statusRevision += 1;
+        if (context.getActiveRecordingSession() !== null && context.getRecordingCommandState() === null) {
+          context.setLatestRecordingStatus(null);
+          context.setActiveRecordingSession(null);
+          context.setAppStatus(getAppStatusForPhase("error", {
+            detail: update.value,
+            transcriptPreview: summarizeRecordingFailure(update.value),
+            inputLabel: context.getSelectedMicrophoneLabel(),
+            recordedAudio: context.getRecordedAudio()
+          }));
+          reportRecordingError("recording", "Recording was interrupted.", update.value);
+        }
+        break;
+      case "shortcutTranscriptionFinished":
+        if (context.getRecordedAudio()?.sessionId === update.value) {
+          void refreshCompletedStatus(update.value);
+        }
+        break;
+    }
+  }
+
+  async function initialize() {
+    try {
+      const cleanup = await listenForRecordingUpdates(applyRecordingUpdate);
+      if (disposed) {
+        cleanup();
+        return;
+      }
+      unlisten = cleanup;
+    } catch (error) {
+      if (disposed) return;
+      reportRecordingError("recording", "Recorder updates could not be subscribed.",
+        extractErrorDetail(error, "Unable to subscribe to native recording updates."));
+    }
+    await Promise.all([loadRecordingDevices(), loadRecordingStatus()]);
   }
 
   async function applyNativeRecordingStatus(status: RecordingStatus) {
@@ -319,6 +266,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       status.phase === "cancelling";
 
     if (isActivePhase && status.activeSessionId && status.inputDeviceName) {
+      if (status.activeSessionId === lastCompletedSessionId) return;
       context.setActiveRecordingSession({
         id: status.activeSessionId,
         inputDeviceName: status.inputDeviceName
@@ -330,11 +278,9 @@ export function createRecordingController(context: RecordingControllerContext) {
           formatDuration: context.formatDuration
         })
       );
-      startRecordingStatusPolling();
       return;
     }
 
-    stopRecordingStatusPolling();
 
     const activeRecordingSession = context.getActiveRecordingSession();
 
@@ -344,15 +290,11 @@ export function createRecordingController(context: RecordingControllerContext) {
       (activeRecordingSession === null || status.lastCompletedSessionId === activeRecordingSession.id) &&
       context.getRecordingCommandState() === null
     ) {
-      await finalizeCompletedRecording(status);
+      await finalizeCompletedRecording(status, status.lastCompletedSessionId);
       return;
     }
 
     if (status.phase === "idle" && context.getRecordingCommandState() === null) {
-      const sessionId = awaitingCompletedStatus;
-      if (sessionId !== null && context.getRecordedAudio()?.sessionId === sessionId) {
-        await refreshCompletedStatus(sessionId);
-      }
       if (activeRecordingSession !== null) {
         context.setActiveRecordingSession(null);
         context.syncIdleStatus("Recording ended before an audio file was available.");
@@ -368,14 +310,12 @@ export function createRecordingController(context: RecordingControllerContext) {
       if (context.getRecordedAudio()?.sessionId === sessionId) {
         context.setCompletedTranscriptionStatus(status);
       }
-      awaitingCompletedStatus = null;
     } catch {
-      // A shortcut transcription may still hold the session lock.
-      awaitingCompletedStatus = sessionId;
+      // The shortcut publishes an update after releasing the transcription lock.
     }
   }
 
-  async function finalizeCompletedRecording(status: RecordingStatus) {
+  async function finalizeCompletedRecording(status: RecordingStatus, sessionId: string) {
     const recordingTiming = buildRecordingTimingFromStatus(status);
 
     context.setRecordingCommandState("stopping");
@@ -398,7 +338,8 @@ export function createRecordingController(context: RecordingControllerContext) {
     );
 
     try {
-      const stoppedRecording = await stopRecording();
+      const stoppedRecording = await getCompletedRecording(sessionId);
+      if (disposed || (context.getActiveRecordingSession()?.id ?? sessionId) !== sessionId) return;
       context.setActiveRecordingSession(null);
       context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
       lastCompletedSessionId = stoppedRecording.sessionId;
@@ -412,6 +353,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       context.setAppStatus(completedStatus);
       await refreshCompletedStatus(stoppedRecording.sessionId);
     } catch (error) {
+      if (disposed || (context.getActiveRecordingSession()?.id ?? sessionId) !== sessionId) return;
       const detail =
         error instanceof Error ? error.message : "Unable to finalize the completed recording.";
       const summary = summarizeRecordingFailure(detail);
@@ -445,9 +387,8 @@ export function createRecordingController(context: RecordingControllerContext) {
     context.setRecordingCommandState("starting");
 
     try {
-      const session = await startRecording(context.resolveSelectedDeviceName());
+      const session = await startRecording();
       context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
-      awaitingCompletedStatus = null;
       context.setActiveRecordingSession(session);
       context.setAppStatus(
         buildActiveRecordingStatus({
@@ -456,10 +397,13 @@ export function createRecordingController(context: RecordingControllerContext) {
           formatDuration: context.formatDuration
         })
       );
-      await syncRecorderFromNative(true);
-      startRecordingStatusPolling();
     } catch (error) {
       const detail = extractErrorDetail(error, "Unable to start the recorder.");
+      if (typeof error === "object" && error !== null && "kind" in error && error.kind === "providerSetup") {
+        context.syncIdleStatus(detail);
+        void context.refreshProviderReadiness();
+        return;
+      }
       const summary = summarizeRecordingFailure(detail);
 
       context.setAppStatus(
@@ -483,7 +427,6 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
 
     context.setRecordingCommandState("cancelling");
-    stopRecordingStatusPolling();
     const activeRecordingSession = context.getActiveRecordingSession();
 
     try {
@@ -499,6 +442,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       if (cancelled !== null) {
         cancelledSessionId = cancelled.sessionId;
         deletedAudioPath = cancelled.deletedAudioPath;
+        lastCompletedSessionId = cancelled.sessionId;
       }
 
       context.setLatestRecordingStatus(null);
@@ -641,7 +585,6 @@ export function createRecordingController(context: RecordingControllerContext) {
 
     const provider = context.getReadyProvider();
     context.setRecordingCommandState("stopping");
-    stopRecordingStatusPolling();
 
     try {
       const stoppedRecording = await stopRecording();
@@ -701,8 +644,7 @@ export function createRecordingController(context: RecordingControllerContext) {
 
   function dispose() {
     disposed = true;
-    stopRecordingDevicePolling();
-    stopRecordingStatusPolling();
+    unlisten?.();
   }
 
   return {
@@ -710,10 +652,7 @@ export function createRecordingController(context: RecordingControllerContext) {
     beginRecording,
     confirmRecordingAndTranscribe,
     discardRecording,
-    loadRecordingDevices,
-    startManualTranscription,
-    stopRecordingDevicePolling,
-    stopRecordingStatusPolling,
-    syncRecorderFromNative
+    initialize,
+    startManualTranscription
   };
 }

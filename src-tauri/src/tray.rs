@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::app_settings::load_selected_microphone_name;
 use crate::recorder::{RecorderPhase, RecorderService, RecorderSnapshot};
+use crate::recording_control;
+use crate::recording_monitor::RecordingMonitor;
 use tauri::{
     menu::{MenuBuilder, MenuItem, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -93,7 +94,7 @@ impl RecordingTrayMenuState {
 
 pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let start_item = MenuItemBuilder::with_id(START_RECORDING_MENU_ID, "Start Recording")
-        .enabled(true)
+        .enabled(false)
         .build(app)?;
     let stop_item = MenuItemBuilder::with_id(STOP_RECORDING_MENU_ID, "Stop Recording")
         .enabled(false)
@@ -129,14 +130,11 @@ pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            let _ = sync_recording_menu(tray.app_handle());
             if should_restore_for_tray_event(&event) {
                 let _ = show_main_window(tray.app_handle());
             }
         })
         .build(app)?;
-
-    let _ = sync_recording_menu(app);
 
     Ok(())
 }
@@ -152,37 +150,11 @@ pub fn should_hide_on_close(window_label: &str, is_quitting: bool) -> bool {
     window_label == MAIN_WINDOW_LABEL && !is_quitting
 }
 
-pub fn sync_recording_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let Some(recorder_service) = app.try_state::<RecorderService>() else {
-        return Ok(());
-    };
-
-    let snapshot = recorder_service
-        .snapshot()
-        .map_err(|error| format!("failed to read recording status for tray: {error}"))?;
-    sync_recording_menu_for_snapshot(app, &snapshot)
-}
-
-pub fn sync_recording_menu_for_snapshot<R: Runtime>(
+pub(crate) fn sync_recording_menu<R: Runtime>(
     app: &AppHandle<R>,
     snapshot: &RecorderSnapshot,
+    input_available: bool,
 ) -> Result<(), String> {
-    let input_available = if snapshot.phase == RecorderPhase::Idle {
-        let Some(recorder_service) = app.try_state::<RecorderService>() else {
-            return Ok(());
-        };
-
-        recorder_service
-            .list_input_devices()
-            .map(|devices| !devices.is_empty())
-            .unwrap_or_else(|error| {
-                eprintln!("failed to refresh tray microphone availability: {error}");
-                false
-            })
-    } else {
-        true
-    };
-
     apply_recording_menu_state(
         app,
         RecordingTrayMenuState::from_snapshot(snapshot, input_available),
@@ -206,7 +178,7 @@ pub fn toggle_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         ToggleRecordingAction::Start => handle_start_recording(app),
         ToggleRecordingAction::Stop => handle_stop_recording(app),
     };
-    let _ = sync_recording_menu(app);
+    app.state::<RecordingMonitor>().wake();
 
     result
 }
@@ -232,23 +204,24 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
         Some(TrayMenuAction::ShowMainWindow) => {
             let _ = show_main_window(app);
         }
-        Some(TrayMenuAction::StartRecording) => {
-            if handle_start_recording(app).is_err() {
-                eprintln!("failed to start recording from the tray");
-            }
-            let _ = sync_recording_menu(app);
-        }
-        Some(TrayMenuAction::StopRecording) => {
-            if handle_stop_recording(app).is_err() {
-                eprintln!("failed to stop recording from the tray");
-            }
-            let _ = sync_recording_menu(app);
-        }
-        Some(TrayMenuAction::CancelRecording) => {
-            if handle_cancel_recording(app).is_err() {
-                eprintln!("failed to cancel recording from the tray");
-            }
-            let _ = sync_recording_menu(app);
+        Some(
+            action @ (TrayMenuAction::StartRecording
+            | TrayMenuAction::StopRecording
+            | TrayMenuAction::CancelRecording),
+        ) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = match action {
+                    TrayMenuAction::StartRecording => handle_start_recording(&app),
+                    TrayMenuAction::StopRecording => handle_stop_recording(&app),
+                    TrayMenuAction::CancelRecording => handle_cancel_recording(&app),
+                    _ => unreachable!(),
+                };
+                if let Err(error) = result {
+                    eprintln!("tray recording action failed: {error}");
+                }
+                app.state::<RecordingMonitor>().wake();
+            });
         }
         Some(TrayMenuAction::QuitApp) => {
             if let Some(exit_state) = app.try_state::<AppExitState>() {
@@ -292,14 +265,12 @@ fn should_restore_on_double_click(button: MouseButton) -> bool {
 }
 
 fn handle_start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let Some(recorder_service) = app.try_state::<RecorderService>() else {
-        return Err("recorder service is unavailable for tray start".to_string());
-    };
-
-    recorder_service
-        .start(load_selected_microphone_name(app))
-        .map(|_| ())
-        .map_err(|error| format!("failed to start recording from tray: {error}"))
+    recording_control::start(app).map(|_| ()).map_err(|error| {
+        if error.needs_provider_setup() {
+            let _ = show_main_window(app);
+        }
+        error.to_string()
+    })
 }
 
 fn handle_stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {

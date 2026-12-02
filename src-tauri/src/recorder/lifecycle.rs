@@ -49,13 +49,13 @@ impl RecordingSession {
         }
     }
 
-    fn snapshot(&self, phase: RecorderPhase) -> RecorderSnapshot {
+    fn snapshot(&self, phase: RecorderPhase, sample_meter: bool) -> RecorderSnapshot {
         RecorderSnapshot {
             phase,
             active_session_id: Some(self.id.clone()),
             input_device_name: Some(self.input_device_name.clone()),
             elapsed_ms: Some(self.elapsed_ms()),
-            input_peak: Some(self.runtime.take_input_peak()),
+            input_peak: sample_meter.then(|| self.runtime.take_input_peak()),
             remaining_ms: Some(self.remaining_ms()),
             max_duration_ms: self.max_duration_ms(),
             limit_reached: false,
@@ -219,7 +219,7 @@ enum RecorderLifecycleState {
 }
 
 impl RecorderLifecycleState {
-    fn snapshot(&self) -> RecorderSnapshot {
+    fn snapshot(&self, sample_meter: bool) -> RecorderSnapshot {
         match self {
             Self::Idle => RecorderSnapshot {
                 phase: RecorderPhase::Idle,
@@ -232,10 +232,10 @@ impl RecorderLifecycleState {
                 limit_reached: false,
                 last_completed_session_id: None,
             },
-            Self::Starting(session) => session.snapshot(RecorderPhase::Starting),
-            Self::Recording(session) => session.snapshot(RecorderPhase::Recording),
-            Self::Stopping(session) => session.snapshot(RecorderPhase::Stopping),
-            Self::Cancelling(session) => session.snapshot(RecorderPhase::Cancelling),
+            Self::Starting(session) => session.snapshot(RecorderPhase::Starting, sample_meter),
+            Self::Recording(session) => session.snapshot(RecorderPhase::Recording, sample_meter),
+            Self::Stopping(session) => session.snapshot(RecorderPhase::Stopping, sample_meter),
+            Self::Cancelling(session) => session.snapshot(RecorderPhase::Cancelling, sample_meter),
         }
     }
 }
@@ -256,9 +256,13 @@ impl Default for RecorderLifecycle {
 
 impl RecorderLifecycle {
     pub(super) fn snapshot(&self) -> RecorderSnapshot {
+        self.snapshot_with_meter(false)
+    }
+
+    pub(super) fn snapshot_with_meter(&self, sample_meter: bool) -> RecorderSnapshot {
         match &self.state {
             RecorderLifecycleState::Idle => {
-                let mut snapshot = self.state.snapshot();
+                let mut snapshot = self.state.snapshot(false);
                 if let Some(last_stopped_recording) = &self.last_stopped_recording {
                     snapshot.input_device_name =
                         Some(last_stopped_recording.input_device_name.clone());
@@ -272,7 +276,7 @@ impl RecorderLifecycle {
 
                 snapshot
             }
-            _ => self.state.snapshot(),
+            _ => self.state.snapshot(sample_meter),
         }
     }
 
@@ -310,7 +314,7 @@ impl RecorderLifecycle {
             }
             _ => Err(RecorderError::TransitionRejected {
                 attempted: RecorderTransition::Start,
-                current_phase: self.state.snapshot().phase,
+                current_phase: self.state.snapshot(false).phase,
             }),
         }
     }
@@ -323,7 +327,7 @@ impl RecorderLifecycle {
                 Ok(active_session)
             }
             state => {
-                let current_phase = state.snapshot().phase;
+                let current_phase = state.snapshot(false).phase;
                 self.state = state;
                 Err(RecorderError::TransitionRejected {
                     attempted: RecorderTransition::Start,
@@ -340,7 +344,7 @@ impl RecorderLifecycle {
                 Ok(())
             }
             state => {
-                let current_phase = state.snapshot().phase;
+                let current_phase = state.snapshot(false).phase;
                 self.state = state;
                 Err(RecorderError::TransitionRejected {
                     attempted: RecorderTransition::Stop,
@@ -363,7 +367,7 @@ impl RecorderLifecycle {
                 Ok(stopped)
             }
             state => {
-                let current_phase = state.snapshot().phase;
+                let current_phase = state.snapshot(false).phase;
                 self.state = state;
                 Err(RecorderError::TransitionRejected {
                     attempted: RecorderTransition::Stop,
@@ -380,7 +384,7 @@ impl RecorderLifecycle {
                 Ok(())
             }
             state => {
-                let current_phase = state.snapshot().phase;
+                let current_phase = state.snapshot(false).phase;
                 self.state = state;
                 Err(RecorderError::TransitionRejected {
                     attempted: RecorderTransition::Cancel,
@@ -397,7 +401,7 @@ impl RecorderLifecycle {
                 session.cancel_result()
             }
             state => {
-                let current_phase = state.snapshot().phase;
+                let current_phase = state.snapshot(false).phase;
                 self.state = state;
                 Err(RecorderError::TransitionRejected {
                     attempted: RecorderTransition::Cancel,

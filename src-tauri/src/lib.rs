@@ -5,7 +5,9 @@ pub mod history_repository;
 mod notifications;
 pub mod recorder;
 mod recording_audio;
+mod recording_control;
 mod recording_files;
+mod recording_monitor;
 mod recording_transcription;
 pub mod secret_store;
 pub mod shortcut;
@@ -14,6 +16,7 @@ pub mod transcription;
 pub mod tray;
 
 use recorder::RecorderService;
+use recording_monitor::RecordingMonitor;
 use recording_transcription::RecordingTranscription;
 use secret_store::SecretStoreService;
 use shortcut::ShortcutService;
@@ -62,8 +65,10 @@ pub fn run() {
             app.manage(secret_store);
             app.manage(tray::AppExitState::default());
             app.manage(ShortcutService::default());
+            app.manage(RecordingMonitor::default());
             tray::initialize(app.handle()).map_err(io::Error::other)?;
             shortcut::initialize(app.handle()).map_err(io::Error::other)?;
+            RecordingMonitor::start(app.handle())?;
 
             Ok(())
         })
@@ -81,6 +86,8 @@ pub fn run() {
             commands::recording::list_recording_input_devices,
             commands::recording::start_recording,
             commands::recording::get_recording_status,
+            commands::recording::set_recording_meter_enabled,
+            commands::recording::get_completed_recording,
             commands::recording::stop_recording,
             commands::recording::cancel_recording,
             commands::recording::discard_completed_recording,
@@ -99,6 +106,11 @@ pub fn run() {
             commands::transcription::run_completed_recording_transcription,
             commands::transcription::get_completed_transcription_status
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<RecordingMonitor>().stop();
+            }
+        });
 }

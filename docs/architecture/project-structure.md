@@ -48,7 +48,7 @@ src-tauri/
 │  ├─ recorder/                  Lifecycle, capture worker, WAV writer, and platform backends
 │  ├─ recording_transcription/   Effects and tests for the shared recording transcription workflow
 │  └─ transcription/providers/  Local Whisper, Gemini, and shared OpenAI/OpenRouter transport
-├─ migrations/                   SQLite schema migrations
+├─ schema.sql                    Current SQLite schema
 ├─ capabilities/                 Tauri capability manifests
 ├─ icons/                        Desktop app icons
 ├─ tauri.conf.json               Tauri application configuration

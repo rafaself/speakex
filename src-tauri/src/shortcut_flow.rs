@@ -1,14 +1,13 @@
-use crate::app_settings::{
-    load_selected_microphone_name, load_transcription_settings, TranscriptionSettings,
-};
+use crate::app_settings::{load_transcription_settings, TranscriptionSettings};
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
+use crate::recording_control;
+use crate::recording_monitor::{notify_shortcut_transcription_finished, RecordingMonitor};
 use crate::recording_transcription::{
     RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings,
 };
 use crate::secret_store::SecretStoreService;
 use crate::transcription::{ProviderId, ProviderReadiness, TranscriptionService};
-use crate::tray;
 use tauri::{AppHandle, Manager, Runtime};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,18 +33,13 @@ pub fn toggle_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         ShortcutToggleAction::Start => start_recording(app),
         ShortcutToggleAction::Stop => stop_recording(app),
     };
-    let _ = tray::sync_recording_menu(app);
+    app.state::<RecordingMonitor>().wake();
 
     result
 }
 
 fn start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let Some(recorder_service) = app.try_state::<RecorderService>() else {
-        return Err("recorder service is unavailable for shortcut start".to_string());
-    };
-
-    let result = recorder_service
-        .start(load_selected_microphone_name(app))
+    let result = recording_control::start(app)
         .map(|_| ())
         .map_err(|error| format!("failed to start recording from shortcut: {error}"));
     if result.is_ok() {
@@ -86,6 +80,7 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             notifications::notify_shortcut_transcription_failed(&app_handle);
             eprintln!("failed to finish shortcut transcription flow: {error}");
         }
+        notify_shortcut_transcription_finished(&app_handle, stopped_recording.session_id);
     });
 
     Ok(())

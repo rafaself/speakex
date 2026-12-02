@@ -2,7 +2,7 @@ import { derived, get, writable, type Readable } from "svelte/store";
 import { buildIdleAppStatus } from "$lib/features/home/idle-status";
 import { formatDuration, formatFileName, resolveLanguageOptionLabel } from "$lib/features/home/presenters";
 import type { RecordingPreferences } from "$lib/features/settings/workspace";
-import type { ActiveRecordingSession, RecordingInputDevice, RecordingStatus } from "$lib/native/recording";
+import { setRecordingMeterEnabled, type ActiveRecordingSession, type RecordingInputDevice, type RecordingStatus } from "$lib/native/recording";
 import type {
   CompletedTranscriptionStatus, RecordingSubmission, RunCompletedRecordingTranscriptionResult, Transcript
 } from "$lib/native/transcription";
@@ -41,7 +41,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
   const isRunningTranscription = state.activeTranscription !== null;
   const recorderIdle = state.session === null && !isRunningTranscription;
   const canStartRecording = state.deviceStatus === "ready" && state.command === null &&
-    recorderIdle && selectedMicrophone !== undefined;
+    recorderIdle && selectedMicrophone !== undefined && readyProvider !== null;
   const canDiscardRecording = (state.session !== null || transcribableAudio !== null) &&
     state.command === null && !isRunningTranscription;
   const canConfirmRecordingAndTranscribe = state.session !== null && state.command === null && !isRunningTranscription;
@@ -118,8 +118,6 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
           ? "Connect a microphone to start recording."
           : microphoneFallbackMessage,
       providerLabel: selectedProvider?.label ?? null,
-      providerMessage: preferences.providerMessage,
-      providerError: preferences.providerCatalogError,
       recordingShortcut: preferences.activeShortcut
     }
   };
@@ -127,6 +125,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
 
 interface RecorderWorkspaceContext {
   preferences: Readable<RecordingPreferences>;
+  refreshProviderReadiness: () => Promise<void>;
   loadHistoryEntries: (preferredSelectionId: string | null) => Promise<void>;
   reportErrorLog: (entry: { scope: string; summary: string; detail: string }) => Promise<void>;
 }
@@ -178,7 +177,6 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
   }
 
   const controller = createRecordingController({
-    getAvailableRecordingDevices: () => read().devices,
     setAvailableRecordingDevices: (devices) => patch({ devices }),
     setRecordingDevicesState: (deviceStatus) => patch({ deviceStatus }),
     setRecordingDevicesError: (deviceError) => patch({ deviceError }),
@@ -198,10 +196,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     getManualSubmission: () => get(view).manualSubmission,
     getReadyProvider: () => preferences().readyProvider,
     setCompletedTranscriptionStatus: (completedTranscription) => patch({ completedTranscription }),
-    resolveSelectedDeviceName: () => {
-      const preferred = preferences().draft.selectedMicrophone;
-      return preferred === "default" ? null : preferred;
-    },
+    refreshProviderReadiness: context.refreshProviderReadiness,
     resolveRecordingLimitMs: () => {
       const { nativeStatus, status } = read();
       return nativeStatus?.maxDurationMs ?? status.recordingTiming?.maxDurationMs ??
@@ -245,9 +240,11 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     view,
     syncIfIdle,
     async initialize() {
-      await controller.loadRecordingDevices();
-      await controller.syncRecorderFromNative(true);
+      await controller.initialize();
       syncIfIdle();
+    },
+    setMeterEnabled(enabled: boolean) {
+      void setRecordingMeterEnabled(enabled).catch(() => undefined);
     },
     dispose: controller.dispose,
     actions: {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export interface RecordingInputDevice {
   name: string;
@@ -48,12 +49,29 @@ export async function listRecordingInputDevices(): Promise<RecordingInputDevice[
   return invoke<RecordingInputDevice[]>("list_recording_input_devices");
 }
 
-export async function startRecording(deviceName: string | null): Promise<ActiveRecordingSession> {
-  return invoke<ActiveRecordingSession>("start_recording", { deviceName });
+export async function startRecording(): Promise<ActiveRecordingSession> {
+  return invoke<ActiveRecordingSession>("start_recording");
 }
 
 export async function getRecordingStatus(): Promise<RecordingStatus> {
   return invoke<RecordingStatus>("get_recording_status");
+}
+
+export type RecordingUpdate =
+  | { kind: "status"; value: RecordingStatus }
+  | { kind: "inputDevices"; value: RecordingInputDevice[] }
+  | { kind: "inputDevicesError" | "captureError" | "shortcutTranscriptionFinished"; value: string };
+
+export function listenForRecordingUpdates(onUpdate: (update: RecordingUpdate) => void) {
+  return listen<RecordingUpdate>("recording-updated", (event) => onUpdate(event.payload));
+}
+
+export function setRecordingMeterEnabled(enabled: boolean): Promise<void> {
+  return invoke<void>("set_recording_meter_enabled", { enabled });
+}
+
+export function getCompletedRecording(sessionId: string): Promise<StoppedRecording> {
+  return invoke<StoppedRecording>("get_completed_recording", { sessionId });
 }
 
 export async function stopRecording(): Promise<StoppedRecording> {

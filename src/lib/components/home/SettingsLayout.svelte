@@ -193,14 +193,13 @@
     overflow-wrap: anywhere;
   }
 
-  button:hover:not(.active) {
+  button:hover,
+  button.active {
     background: var(--navigation-hover);
   }
 
   button.active {
-    background: var(--selected);
-    box-shadow: inset 2px 0 var(--accent);
-    color: var(--accent);
+    color: var(--ink);
     font-weight: 600;
   }
 

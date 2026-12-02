@@ -122,6 +122,7 @@
   });
   const recorder = createRecorderWorkspace({
     preferences: settings.recordingPreferences,
+    refreshProviderReadiness: settings.refreshProviderReadiness,
     loadHistoryEntries: historyController.loadHistoryEntries,
     reportErrorLog
   });
@@ -139,17 +140,21 @@
       () => console.warn("SpeakeX could not update window controls.")
     );
 
-    void settings.initialize().then(recorder.initialize);
+    void settings.initialize();
+    void recorder.initialize();
+    recorder.setMeterEnabled(activeSection === "recording");
     void historyController.loadHistoryEntries();
 
     return () => {
       windowChrome?.disconnect();
       unlisten();
+      recorder.setMeterEnabled(false);
       recorder.dispose();
     };
   });
 
   function showSection(section: AppSection) {
+    if (activeSection !== section) recorder.setMeterEnabled(section === "recording");
     activeSection = section;
     if (section === "settings" && activeSettingsSection === "diagnostics") {
       void logsController.loadErrorLogs();
@@ -213,6 +218,12 @@
       <RecordingSection
         {...$recorderView.props}
         {...recorder.actions}
+        setup={$settingsView.recorderSetup}
+        providerError={$settingsView.props.providerCatalogError}
+        providerKey={$settingsView.providerKey}
+        onInstallWhisperModel={settings.actions.onInstallWhisperModel}
+        onEditProviderApiKey={settings.actions.onEditProviderApiKey}
+        onSubmitProviderApiKey={settings.actions.onSubmitProviderApiKey}
         onOpenSettings={() => showSettingsSection("transcription")}
       />
     {:else if activeSection === "history"}

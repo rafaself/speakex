@@ -266,27 +266,3 @@ export function buildMissingManualRecordingStatus(args: {
     recordedAudio: null
   });
 }
-
-export function describeStoredClipboardOutcome(
-  copiedToClipboard: boolean,
-  storedIssue: string
-): string {
-  if (copiedToClipboard) {
-    return "Copied to clipboard";
-  }
-
-  return storedIssue === ""
-    ? "Not copied to clipboard"
-    : "Not copied to clipboard (see warnings)";
-}
-
-export function describeStoredAudioOutcome(
-  audioDeleted: boolean,
-  audioPath: string | null
-): string {
-  if (audioDeleted) {
-    return "Deleted after transcription";
-  }
-
-  return audioPath ? "Retained locally" : "No retained audio";
-}

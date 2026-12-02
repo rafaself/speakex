@@ -50,27 +50,7 @@ export interface StoredAppSettings {
   selected_microphone: string;
 }
 
-export const appSettingsStorePath = "settings.json";
-
-export const appSettingsStoreKeys = {
-  provider: "transcription_provider",
-  openRouterModel: "openrouter_model",
-  whisperModel: "whisper_model",
-  defaultLanguage: "default_language",
-  whisperLanguage: "whisper_language",
-  shortcut: "shortcut",
-  pasteAfterShortcutRecording: "paste_after_shortcut_recording",
-  autoCopy: "auto_copy",
-  saveAudioFiles: "save_audio_files",
-  saveTranscriptionHistory: "save_transcription_history",
-  selectedMicrophone: "selected_microphone"
-} as const;
-
-export type AppSettingsStoreKey = (typeof appSettingsStoreKeys)[keyof typeof appSettingsStoreKeys];
-
-export const appSettingsStoreKeyList = Object.values(appSettingsStoreKeys);
-
-export const defaultAppSettings: AppSettings = Object.freeze({
+const defaultAppSettings: AppSettings = Object.freeze({
   provider: "local-whisper",
   openRouterModel: null,
   whisperModel: null,
@@ -88,9 +68,7 @@ export function createDefaultAppSettings(): AppSettings {
   return { ...defaultAppSettings };
 }
 
-export function normalizeAppSettings(settings: Partial<AppSettings> | null | undefined): AppSettings {
-  const value = settings ?? {};
-
+export function normalizeAppSettings(value: Partial<Record<keyof AppSettings, unknown>>): AppSettings {
   return {
     provider: normalizeProviderSetting(value.provider),
     openRouterModel: normalizeOptionalStringSetting(value.openRouterModel),
@@ -116,49 +94,36 @@ export function normalizeAppSettings(settings: Partial<AppSettings> | null | und
 }
 
 export function normalizeStoredAppSettings(
-  settings: Partial<Record<AppSettingsStoreKey, unknown>> | null | undefined
+  value: Partial<Record<keyof StoredAppSettings, unknown>>
 ): AppSettings {
-  const value = settings ?? {};
-
-  return {
-    provider: normalizeProviderSetting(value.transcription_provider),
-    openRouterModel: normalizeOptionalStringSetting(value.openrouter_model),
-    whisperModel: normalizeOptionalStringSetting(value.whisper_model),
-    defaultLanguage: normalizeStringSetting(value.default_language, defaultAppSettings.defaultLanguage),
-    whisperLanguage: normalizeStringSetting(value.whisper_language, defaultAppSettings.whisperLanguage),
-    shortcut: normalizeOptionalStringSetting(value.shortcut),
-    pasteAfterShortcutRecording: normalizeBooleanSetting(
-      value.paste_after_shortcut_recording,
-      defaultAppSettings.pasteAfterShortcutRecording
-    ),
-    autoCopy: normalizeBooleanSetting(value.auto_copy, defaultAppSettings.autoCopy),
-    saveAudioFiles: normalizeBooleanSetting(value.save_audio_files, defaultAppSettings.saveAudioFiles),
-    saveTranscriptionHistory: normalizeBooleanSetting(
-      value.save_transcription_history,
-      defaultAppSettings.saveTranscriptionHistory
-    ),
-    selectedMicrophone: normalizeStringSetting(
-      value.selected_microphone,
-      defaultAppSettings.selectedMicrophone
-    )
-  };
+  return normalizeAppSettings({
+    provider: value.transcription_provider,
+    openRouterModel: value.openrouter_model,
+    whisperModel: value.whisper_model,
+    defaultLanguage: value.default_language,
+    whisperLanguage: value.whisper_language,
+    shortcut: value.shortcut,
+    pasteAfterShortcutRecording: value.paste_after_shortcut_recording,
+    autoCopy: value.auto_copy,
+    saveAudioFiles: value.save_audio_files,
+    saveTranscriptionHistory: value.save_transcription_history,
+    selectedMicrophone: value.selected_microphone
+  });
 }
 
 export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
-  const normalized = normalizeAppSettings(settings);
-
   return {
-    transcription_provider: normalized.provider,
-    openrouter_model: normalized.openRouterModel,
-    whisper_model: normalized.whisperModel,
-    default_language: normalized.defaultLanguage,
-    whisper_language: normalized.whisperLanguage,
-    shortcut: normalized.shortcut,
-    paste_after_shortcut_recording: normalized.pasteAfterShortcutRecording,
-    auto_copy: normalized.autoCopy,
-    save_audio_files: normalized.saveAudioFiles,
-    save_transcription_history: normalized.saveTranscriptionHistory,
-    selected_microphone: normalized.selectedMicrophone
+    transcription_provider: settings.provider,
+    openrouter_model: settings.openRouterModel,
+    whisper_model: settings.whisperModel,
+    default_language: settings.defaultLanguage,
+    whisper_language: settings.whisperLanguage,
+    shortcut: settings.shortcut,
+    paste_after_shortcut_recording: settings.pasteAfterShortcutRecording,
+    auto_copy: settings.autoCopy,
+    save_audio_files: settings.saveAudioFiles,
+    save_transcription_history: settings.saveTranscriptionHistory,
+    selected_microphone: settings.selectedMicrophone
   };
 }
 

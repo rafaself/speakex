@@ -2,7 +2,7 @@
   "name": "speakex",
   "version": "0.1.0",
   "private": true,
-  "description": "Local-first desktop transcription app for recording audio, transcribing it with Gemini, and keeping local history.",
+  "description": "Local-first desktop transcription app with local and cloud providers.",
   "type": "module",
   "scripts": {
     "dev": "vite dev",

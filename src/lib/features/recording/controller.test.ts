@@ -1,12 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDefaultAppSettings } from "$lib/settings/schema";
+import type { RecordingUpdate } from "$lib/native/recording";
 import type { RecordedAudioMetadata } from "$lib/types/app-shell";
 import type { RunCompletedRecordingTranscriptionResult, Transcript } from "$lib/native/transcription";
 
 const recordingMocks = vi.hoisted(() => ({
   cancelRecording: vi.fn(),
   getRecordingStatus: vi.fn(),
+  listenForRecordingUpdates: vi.fn(),
   listRecordingInputDevices: vi.fn(),
   startRecording: vi.fn(),
   stopRecording: vi.fn()
@@ -20,6 +22,7 @@ const transcriptionMocks = vi.hoisted(() => ({
 vi.mock("$lib/native/recording", () => ({
   cancelRecording: recordingMocks.cancelRecording,
   getRecordingStatus: recordingMocks.getRecordingStatus,
+  listenForRecordingUpdates: recordingMocks.listenForRecordingUpdates,
   listRecordingInputDevices: recordingMocks.listRecordingInputDevices,
   startRecording: recordingMocks.startRecording,
   stopRecording: recordingMocks.stopRecording
@@ -68,7 +71,6 @@ function createControllerHarness() {
   };
 
   const controller = createRecordingController({
-    getAvailableRecordingDevices: () => state.availableRecordingDevices,
     setAvailableRecordingDevices: (value) => {
       state.availableRecordingDevices = value;
     },
@@ -102,7 +104,7 @@ function createControllerHarness() {
     getManualSubmission: () => ({ kind: "transcribe", expectedProvider: "gemini" }),
     getReadyProvider: () => ({ id: "gemini", label: "Gemini", defaultModel: "test-model", setup: "apiKey", models: [] }),
     setCompletedTranscriptionStatus: () => undefined,
-    resolveSelectedDeviceName: () => null,
+    refreshProviderReadiness: async () => undefined,
     resolveRecordingLimitMs: () => 900_000,
     setLatestRecordingStatus: (value) => {
       state.latestRecordingStatus = value;
@@ -144,10 +146,11 @@ function createControllerHarness() {
 describe("createRecordingController", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
+    recordingMocks.listenForRecordingUpdates.mockResolvedValue(() => undefined);
+    recordingMocks.getRecordingStatus.mockResolvedValue({
+      phase: "idle",
+      lastCompletedSessionId: null
+    });
   });
 
   it("loads recording devices and refreshes idle status when ready", async () => {
@@ -157,7 +160,7 @@ describe("createRecordingController", () => {
 
     const { controller, state } = createControllerHarness();
 
-    await controller.loadRecordingDevices();
+    await controller.initialize();
 
     expect(state.availableRecordingDevices).toEqual([
       { name: "USB Mic", label: "USB Mic", isDefault: true }
@@ -166,42 +169,40 @@ describe("createRecordingController", () => {
     expect(state.idleStatusMessage).toBe("");
   });
 
-  it("does not restart device polling when initialization finishes after disposal", async () => {
-    vi.useFakeTimers();
-    let finishLoading!: (devices: []) => void;
-    recordingMocks.listRecordingInputDevices.mockReturnValueOnce(new Promise<[]>((resolve) => {
-      finishLoading = resolve;
+  it("releases the native listener if registration finishes after disposal", async () => {
+    let finishListening!: (cleanup: () => void) => void;
+    recordingMocks.listenForRecordingUpdates.mockReturnValueOnce(new Promise((resolve) => {
+      finishListening = resolve;
     }));
     const { controller } = createControllerHarness();
+    const cleanup = vi.fn();
 
-    const pending = controller.loadRecordingDevices();
+    const pending = controller.initialize();
     controller.dispose();
-    finishLoading([]);
+    finishListening(cleanup);
     await pending;
-    await vi.advanceTimersByTimeAsync(60_000);
 
-    expect(recordingMocks.listRecordingInputDevices).toHaveBeenCalledTimes(1);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(recordingMocks.listRecordingInputDevices).not.toHaveBeenCalled();
   });
 
-  it("refreshes recording devices in the background when a new microphone is connected", async () => {
-    vi.useFakeTimers();
-    recordingMocks.listRecordingInputDevices
-      .mockResolvedValueOnce([{ name: "Built-in Mic", label: "Built-in Mic", isDefault: true }])
-      .mockResolvedValueOnce([
-        { name: "Built-in Mic", label: "Built-in Mic", isDefault: true },
-        { name: "USB Mic", label: "USB Mic", isDefault: false }
-      ]);
+  it("retains a native device update that arrives during the initial query", async () => {
+    const builtIn = { name: "Built-in Mic", label: "Built-in Mic", isDefault: true };
+    const usb = { name: "USB Mic", label: "USB Mic", isDefault: false };
+    recordingMocks.listenForRecordingUpdates.mockImplementationOnce(async (onUpdate: (update: RecordingUpdate) => void) => {
+      recordingMocks.listRecordingInputDevices.mockImplementationOnce(async () => {
+        onUpdate({ kind: "inputDevices", value: [builtIn, usb] });
+        return [builtIn];
+      });
+      return () => undefined;
+    });
 
     const { controller, state } = createControllerHarness();
+    await controller.initialize();
 
-    await controller.loadRecordingDevices();
-    await vi.advanceTimersByTimeAsync(3000);
-
-    expect(state.availableRecordingDevices).toEqual([
-      { name: "Built-in Mic", label: "Built-in Mic", isDefault: true },
-      { name: "USB Mic", label: "USB Mic", isDefault: false }
-    ]);
-    controller.stopRecordingDevicePolling();
+    expect(state.availableRecordingDevices).toEqual([builtIn, usb]);
+    expect(recordingMocks.listRecordingInputDevices).toHaveBeenCalledOnce();
+    controller.dispose();
   });
 
   it("does not start recording when no input is available", async () => {

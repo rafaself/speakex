@@ -13,7 +13,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU16, AtomicU64, Ordering},
     Arc, Mutex,
 };
 
@@ -35,6 +35,10 @@ impl TestDirectory {
         let path = path.canonicalize().expect("canonical test directory path");
 
         Self { path }
+    }
+
+    fn pending_recordings(&self) -> PathBuf {
+        crate::recording_files::prepare_recording_directory(&self.path).unwrap()
     }
 }
 
@@ -101,6 +105,7 @@ impl super::RecordingBackend for FakeRecordingBackend {
             channels: 1,
             runtime: Box::new(FakeRecordingRuntime {
                 audio_path,
+                input_peak: AtomicU16::new(1200),
                 file_size_bytes: 9,
                 limit_reached_on_poll: self.limit_reached_on_poll,
                 completion_reported: false,
@@ -111,6 +116,7 @@ impl super::RecordingBackend for FakeRecordingBackend {
 
 struct FakeRecordingRuntime {
     audio_path: PathBuf,
+    input_peak: AtomicU16,
     file_size_bytes: u64,
     limit_reached_on_poll: bool,
     completion_reported: bool,
@@ -118,7 +124,7 @@ struct FakeRecordingRuntime {
 
 impl RecordingRuntime for FakeRecordingRuntime {
     fn take_input_peak(&self) -> u16 {
-        0
+        self.input_peak.swap(0, Ordering::Relaxed)
     }
 
     fn finish(self: Box<Self>) -> Result<super::capture::FinishedRecordingArtifact, RecorderError> {
@@ -178,7 +184,7 @@ fn recorder_service_for_tests_with_backend(
 ) -> (RecorderService, TestDirectory) {
     let test_directory = TestDirectory::new(test_name);
     let service = RecorderService::with_backend_and_max_duration(
-        test_directory.path.clone(),
+        test_directory.pending_recordings(),
         Arc::new(backend),
         max_recording_duration,
     );
@@ -224,7 +230,7 @@ fn recording_prefers_the_saved_input_and_falls_back_in_device_order() {
     ]));
     let directory = TestDirectory::new("device-fallback");
     let service = RecorderService::with_backend_and_max_duration(
-        directory.path.clone(),
+        directory.pending_recordings(),
         backend.clone(),
         MAX_RECORDING_DURATION,
     );
@@ -246,7 +252,7 @@ fn recording_prefers_the_saved_input_and_falls_back_in_device_order() {
 
 #[test]
 fn recording_without_any_inputs_stays_idle() {
-    let (service, directory) = recorder_service_for_tests_with_backend(
+    let (service, _directory) = recorder_service_for_tests_with_backend(
         "no-inputs",
         FakeRecordingBackend::with_devices(vec![]),
         MAX_RECORDING_DURATION,
@@ -257,7 +263,7 @@ fn recording_without_any_inputs_stays_idle() {
         RecorderError::NoInputDevicesAvailable
     );
     assert_eq!(service.snapshot().unwrap().phase, RecorderPhase::Idle);
-    assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&service.recordings_dir).unwrap().count(), 0);
 }
 
 #[test]
@@ -273,7 +279,7 @@ fn recording_retries_a_disconnected_input_after_cleaning_its_file() {
         },
         true,
     ));
-    let (service, directory) = recorder_service_for_tests_with_backend(
+    let (service, _directory) = recorder_service_for_tests_with_backend(
         "disconnect-on-start",
         backend,
         MAX_RECORDING_DURATION,
@@ -283,9 +289,9 @@ fn recording_retries_a_disconnected_input_after_cleaning_its_file() {
         service.start(Some("USB".into())).unwrap().input_device_name,
         "Built-in"
     );
-    assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&service.recordings_dir).unwrap().count(), 1);
     service.cancel().unwrap();
-    assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&service.recordings_dir).unwrap().count(), 0);
 }
 
 #[test]
@@ -299,7 +305,7 @@ fn recording_returns_the_startup_error_when_its_input_is_still_present() {
         message: "device is busy".into(),
     };
     *backend.start_failure.lock().unwrap() = Some((error.clone(), false));
-    let (service, directory) = recorder_service_for_tests_with_backend(
+    let (service, _directory) = recorder_service_for_tests_with_backend(
         "device-still-present",
         backend,
         MAX_RECORDING_DURATION,
@@ -307,7 +313,7 @@ fn recording_returns_the_startup_error_when_its_input_is_still_present() {
 
     assert_eq!(service.start(Some("USB".into())).unwrap_err(), error);
     assert_eq!(service.snapshot().unwrap().phase, RecorderPhase::Idle);
-    assert_eq!(fs::read_dir(directory.path.as_path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&service.recordings_dir).unwrap().count(), 0);
 }
 
 #[test]
@@ -333,6 +339,22 @@ fn recorder_service_starts_and_reports_recording_state() {
     assert_eq!(snapshot.last_completed_session_id, None);
     assert!(snapshot.elapsed_ms.is_some());
     assert!(snapshot.remaining_ms.is_some());
+}
+
+#[test]
+fn lifecycle_snapshots_do_not_consume_the_audio_meter() {
+    let (service, _test_directory) = recorder_service_for_tests("meter-snapshot");
+
+    service.start(None).unwrap();
+    assert_eq!(service.snapshot().unwrap().input_peak, None);
+    assert_eq!(
+        service.snapshot_with_meter(true).unwrap().input_peak,
+        Some(1200)
+    );
+    assert_eq!(
+        service.snapshot_with_meter(true).unwrap().input_peak,
+        Some(0)
+    );
 }
 
 #[test]
@@ -596,6 +618,7 @@ fn build_recording_session(
             channels: 1,
             runtime: Box::new(FakeRecordingRuntime {
                 audio_path: recordings_dir.join(format!("{id}.wav")),
+                input_peak: AtomicU16::new(0),
                 file_size_bytes: 5,
                 limit_reached_on_poll: false,
                 completion_reported: false,
