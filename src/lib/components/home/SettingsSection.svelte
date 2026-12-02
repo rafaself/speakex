@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { ModelDownloadProgress } from "$lib/native/settings";
+  import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
+  import type { Theme } from "$lib/features/settings/theme";
   import MenuList from "$lib/components/ui/MenuList.svelte";
   import ShortcutTest from "./ShortcutTest.svelte";
   import {
@@ -10,6 +12,9 @@
   import { selectedTranscriptionModel, type ProviderId, type TranscriptionProvider } from "$lib/settings/schema";
   import type { DraftToggleKey } from "$lib/settings/schema";
 
+  export let section: Exclude<SettingsSectionId, "diagnostics">;
+  export let theme: Theme;
+  export let onUpdateTheme: (theme: Theme) => void;
   export let transcriptionProviders: TranscriptionProvider[] = [];
   export let selectedProvider: TranscriptionProvider | undefined = undefined;
   export let providerCatalogError = "";
@@ -32,7 +37,6 @@
   export let selectedLanguage = "auto";
   export let providerReady = false;
   export let providerApiKeyStatusMessage = "";
-  export let settingsStatusMessage = "";
   export let recordingDevicesStatusMessage = "";
   export let isProviderSetupBusy = false;
   export let providerApiKeyPrimaryActionLabel = "Save key";
@@ -53,7 +57,12 @@
   export let onSubmitRecordingShortcut: () => void;
   export let onReapplyRecordingShortcut: () => void;
   export let onClearRecordingShortcut: () => void;
-  export let onOpenDiagnostics: () => void;
+
+  const preferences = [
+    { control: settingsControls.autoCopy, key: "autoCopy" },
+    { control: settingsControls.saveHistory, key: "saveTranscriptionHistory" },
+    { control: settingsControls.saveAudio, key: "saveAudioFiles" }
+  ] as const;
 
   $: selectedModelId = selectedTranscriptionModel(settingsDraft) ?? selectedProvider?.defaultModel;
   $: selectedModel = selectedProvider?.models.find((model) => model.id === selectedModelId);
@@ -86,7 +95,7 @@
   }
 
   function handleRecordingShortcutKeydown(event: KeyboardEvent) {
-    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
       return;
     }
 
@@ -106,23 +115,17 @@
   }
 </script>
 
-<div class="main-content settings-layout">
-  <div class="content">
-    <div class="settings-header">
+{#if section === "transcription"}
+  <div class="settings-rows">
+    <div class="setting-row">
       <div>
-        <h1 class="heading">Settings</h1>
-        <p class="section-note">{settingsStatusMessage}</p>
+        <label class="setting-title" for={settingsControls.provider.controlId}>{settingsControls.provider.label}</label>
+        <p class="setting-description">Use local Whisper, a cloud provider, or local recording only.</p>
       </div>
-      <button class="secondary-pill" type="button" on:click={onOpenDiagnostics}>Diagnostics</button>
-    </div>
-
-    <div class="settings-groups">
-      <section class="settings-section">
-        <h3>Transcription</h3>
-        <label for="transcription-provider">Provider</label>
+      <div class="setting-control">
         <select
-          id="transcription-provider"
-          class="provider-select"
+          id={settingsControls.provider.controlId}
+          class="setting-select"
           value={settingsDraft.provider ?? ""}
           disabled={disableProviderSelection || transcriptionProviders.length === 0}
           on:change={(event) => onUpdateProvider(
@@ -137,12 +140,20 @@
         {#if providerCatalogError}
           <p class="status-copy">{providerCatalogError}</p>
         {/if}
-        {#if selectedProvider}
-          {#if selectedProvider.models.length > 0}
-            <label for="transcription-model">Model</label>
+      </div>
+    </div>
+
+    {#if selectedProvider}
+      {#if selectedProvider.models.length > 0}
+        <div class="setting-row">
+          <div>
+            <label class="setting-title" for={settingsControls.model.controlId}>{settingsControls.model.label}</label>
+            <p class="setting-description">Choose a model for {selectedProvider.label}.</p>
+          </div>
+          <div class="setting-control">
             <select
-              id="transcription-model"
-              class="provider-select"
+              id={settingsControls.model.controlId}
+              class="setting-select"
               value={selectedModelId}
               disabled={whisperModelDownload !== null}
               on:change={(event) => (selectedProvider?.setup === "localModel"
@@ -153,11 +164,22 @@
                 <option value={model.id}>{model.label}</option>
               {/each}
             </select>
-          {:else}
-            <p class="status-copy muted-copy">Model {selectedProvider.defaultModel}</p>
-          {/if}
-          {#if selectedProvider.setup === "localModel"}
-            <p class="status-copy muted-copy">Audio stays on this device. Once installed, this model works offline.</p>
+          </div>
+        </div>
+      {:else}
+        <div class="setting-row">
+          <div class="setting-title">{settingsControls.model.label}</div>
+          <p class="setting-description model-value">{selectedProvider.defaultModel}</p>
+        </div>
+      {/if}
+
+      {#if selectedProvider.setup === "localModel"}
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Offline model</div>
+            <p class="setting-description">Audio stays on this device. Once installed, this model works offline.</p>
+          </div>
+          <div class="setting-control">
             {#if whisperModelDownload}
               <progress aria-label="Whisper model download" value={modelDownloadPercent} max="100"></progress>
               <p class="status-copy" role="status">
@@ -171,6 +193,7 @@
               {@const model = selectedModel}
               {@const sizeBytes = selectedModel.downloadSizeBytes}
               <button
+                id={settingsControls.installModel.controlId}
                 class="primary-pill"
                 type="button"
                 disabled={isProviderSetupBusy}
@@ -182,14 +205,21 @@
             {#if whisperModelStatusDetail}
               <p class="status-copy" role="status">{whisperModelStatusDetail}</p>
             {/if}
-          {:else}
-            <label for="provider-api-key">{selectedProvider.label} API key</label>
-            <div class="chat-input-wrapper compact-field">
+          </div>
+        </div>
+      {:else}
+        <div class="setting-row">
+          <div>
+            <label class="setting-title" for={settingsControls.apiKey.controlId}>{selectedProvider.label} API key</label>
+            <p class="setting-description">SpeakeX stores this key in your system keychain.</p>
+          </div>
+          <div class="setting-control">
+            <div class="key-field">
               <input
-                id="provider-api-key"
+                id={settingsControls.apiKey.controlId}
                 type="password"
                 autocomplete="off"
-                class="chat-input"
+                class="key-input"
                 value={providerApiKeyDraft}
                 on:input={(event) => onEditProviderApiKey(event.currentTarget.value)}
                 placeholder={providerReady ? "••••••••••••" : "Enter API Key"}
@@ -213,7 +243,7 @@
                   Remove saved key
                 </button>
               </div>
-              <div class="action-group action-group-end">
+              <div class="action-group">
                 <button
                   class="primary-pill"
                   type="button"
@@ -227,28 +257,20 @@
             {#if providerApiKeyStatusMessage}
               <p class:status-ok={providerReady} class="status-copy">{providerApiKeyStatusMessage}</p>
             {/if}
-          {/if}
-        {/if}
-      </section>
+          </div>
+        </div>
+      {/if}
+    {/if}
 
-      <section class="settings-section">
-        <h3>Microphone</h3>
-        {#if recordingInputOptions.length > 0}
-          <MenuList
-            label="Microphone"
-            value={selectedMicrophoneValue}
-            options={recordingInputOptions}
-            onSelect={onUpdateMicrophone}
-          />
-        {/if}
-        <p class="status-copy muted-copy">{recordingDevicesStatusMessage}</p>
-      </section>
-
-      <section class="settings-section">
-        <h3 id="transcription-language-heading">Language</h3>
+    <div class="setting-row">
+      <div>
+        <label class="setting-title" for={settingsControls.language.controlId}>{settingsControls.language.label}</label>
+        <p class="setting-description">Set the language of your recordings or let the provider detect it.</p>
+      </div>
+      <div class="setting-control">
         <select
-          class="provider-select"
-          aria-labelledby="transcription-language-heading"
+          class="setting-select"
+          id={settingsControls.language.controlId}
           value={selectedLanguage}
           on:change={(event) => onUpdateLanguage(event.currentTarget.value)}
         >
@@ -256,71 +278,80 @@
             <option value={option.value}>{option.label}</option>
           {/each}
         </select>
-      </section>
-
-      <section class="settings-section preferences">
-        <h3>Preferences</h3>
-
-        <div class="preference-row">
-          <div>
-            <div class="preference-title">Auto-copy transcript</div>
-            <div class="preference-description">Copy to clipboard after transcription</div>
-          </div>
-          <button
-            class:toggle-on={settingsDraft.autoCopy}
-            class="toggle"
-            type="button"
-            aria-pressed={settingsDraft.autoCopy}
-            aria-label="Toggle auto-copy transcript"
-            on:click={() => onToggleSetting("autoCopy")}
-          >
-            <span class:thumb-on={settingsDraft.autoCopy} class="toggle-thumb"></span>
-          </button>
+      </div>
+    </div>
+  </div>
+{:else if section === "audio-input"}
+  <div class="setting-row">
+    <div class="setting-title">{settingsControls.microphone.label}</div>
+    <div class="setting-control">
+      {#if recordingInputOptions.length > 0}
+        <MenuList
+          triggerId={settingsControls.microphone.controlId}
+          label={settingsControls.microphone.label}
+          value={selectedMicrophoneValue}
+          options={recordingInputOptions}
+          onSelect={onUpdateMicrophone}
+        />
+      {/if}
+      {#if recordingDevicesStatusMessage}
+        <p class="status-copy">{recordingDevicesStatusMessage}</p>
+      {/if}
+    </div>
+  </div>
+{:else if section === "appearance"}
+  <div class="setting-row theme-row">
+    <div>
+      <label class="setting-title" for={settingsControls.theme.controlId}>{settingsControls.theme.label}</label>
+    </div>
+    <div class="setting-control">
+      <select
+        id={settingsControls.theme.controlId}
+        class="setting-select theme-select"
+        value={theme}
+        on:change={(event) => onUpdateTheme(event.currentTarget.value === "light" ? "light" : "dark")}
+      >
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </div>
+  </div>
+{:else if section === "preferences"}
+  <div class="settings-rows">
+    {#each preferences as { control, key } (key)}
+      <div class="setting-row preference-row">
+        <div>
+          <div class="setting-title">{control.label}</div>
+          <p class="setting-description">{control.description}</p>
         </div>
-
-        <div class="preference-row">
-          <div>
-            <div class="preference-title">Save history</div>
-            <div class="preference-description">Keep a local record of all transcripts</div>
-          </div>
-          <button
-            class:toggle-on={settingsDraft.saveTranscriptionHistory}
-            class="toggle"
-            type="button"
-            aria-pressed={settingsDraft.saveTranscriptionHistory}
-            aria-label="Toggle save history"
-            on:click={() => onToggleSetting("saveTranscriptionHistory")}
-          >
-            <span class:thumb-on={settingsDraft.saveTranscriptionHistory} class="toggle-thumb"></span>
-          </button>
-        </div>
-
-        <div class="preference-row">
-          <div>
-            <div class="preference-title">Save audio files</div>
-            <div class="preference-description">Keep recorded audio locally after transcription</div>
-          </div>
-          <button
-            class:toggle-on={settingsDraft.saveAudioFiles}
-            class="toggle"
-            type="button"
-            aria-pressed={settingsDraft.saveAudioFiles}
-            aria-label="Toggle save audio files"
-            on:click={() => onToggleSetting("saveAudioFiles")}
-          >
-            <span class:thumb-on={settingsDraft.saveAudioFiles} class="toggle-thumb"></span>
-          </button>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h3>Recording Shortcut</h3>
-        <p class="section-description">Choose one shortcut to start and finish recording from anywhere.</p>
         <button
+          id={control.controlId}
+          class:toggle-on={settingsDraft[key]}
+          class="toggle"
+          type="button"
+          aria-pressed={settingsDraft[key]}
+          aria-label={"Toggle " + control.label.toLowerCase()}
+          on:click={() => onToggleSetting(key)}
+        >
+          <span class:thumb-on={settingsDraft[key]} class="toggle-thumb"></span>
+        </button>
+      </div>
+    {/each}
+  </div>
+{:else}
+  <div class="settings-rows">
+    <div class="setting-row">
+      <div>
+        <div class="setting-title">{settingsControls.recordingShortcut.label}</div>
+        <p class="setting-description">Use the same shortcut to start and finish recording.</p>
+      </div>
+      <div class="setting-control">
+        <button
+          id={settingsControls.recordingShortcut.controlId}
           class:shortcut-capture-active={isCapturingRecordingShortcut}
           class="shortcut-capture"
           type="button"
-          aria-label="Recording shortcut"
+          aria-label={settingsControls.recordingShortcut.label}
           aria-describedby="recording-shortcut-helper recording-shortcut-status"
           disabled={isRecordingShortcutBusy}
           on:focus={handleRecordingShortcutFocus}
@@ -347,46 +378,23 @@
         <p
           id="recording-shortcut-helper"
           class:status-error={recordingShortcutCaptureFeedback !== ""}
-          class="status-copy muted-copy"
+          class="status-copy"
         >
           {usesDesktopShortcutSetup && !isCapturingRecordingShortcut
             ? "Your desktop assigns the system-wide shortcut. Keep SpeakeX running to use it from another app."
             : recordingShortcutHelperMessage}
         </p>
-        <div class="preference-row shortcut-preference-row">
-          <div>
-            <div class="preference-title">Auto-paste outside SpeakeX</div>
-            <div class="preference-description">
-              When SpeakeX is not focused, stopping a shortcut recording transcribes it, copies it
-              to the clipboard, and pastes it into the active text field. Some systems may ask for
-              accessibility/input automation permission.
-            </div>
-          </div>
-          <button
-            class:toggle-on={settingsDraft.pasteAfterShortcutRecording}
-            class="toggle"
-            type="button"
-            aria-pressed={settingsDraft.pasteAfterShortcutRecording}
-            aria-label="Toggle auto-paste outside SpeakeX"
-            on:click={() => onToggleSetting("pasteAfterShortcutRecording")}
-          >
-            <span
-              class:thumb-on={settingsDraft.pasteAfterShortcutRecording}
-              class="toggle-thumb"
-            ></span>
-          </button>
-        </div>
         <div class="action-bar">
           <div class="action-group">
             {#if !usesDesktopShortcutSetup}
               <button
-              class="secondary-pill"
-              type="button"
-              on:click={onReapplyRecordingShortcut}
-              disabled={!canReapplyRecordingShortcut || isTestingShortcut}
-            >
-              Apply saved shortcut
-            </button>
+                class="secondary-pill"
+                type="button"
+                on:click={onReapplyRecordingShortcut}
+                disabled={!canReapplyRecordingShortcut || isTestingShortcut}
+              >
+                Apply saved shortcut
+              </button>
             {/if}
             <button
               class="secondary-pill"
@@ -397,7 +405,7 @@
               Remove shortcut
             </button>
           </div>
-          <div class="action-group action-group-end">
+          <div class="action-group">
             <button
               class="primary-pill"
               type="button"
@@ -408,216 +416,240 @@
             </button>
           </div>
         </div>
-        <p id="recording-shortcut-status" class="status-copy muted-copy" aria-live="polite">{recordingShortcutStatusMessage}</p>
-        <ShortcutTest enabled={canTestRecordingShortcut} bind:waiting={isTestingShortcut} />
-      </section>
+        <p id="recording-shortcut-status" class="status-copy" aria-live="polite">{recordingShortcutStatusMessage}</p>
+        <ShortcutTest
+          triggerId={settingsControls.testShortcut.controlId}
+          enabled={canTestRecordingShortcut}
+          bind:waiting={isTestingShortcut}
+        />
+      </div>
+    </div>
+    <div class="setting-row preference-row">
+      <div>
+        <div class="setting-title">{settingsControls.autoPaste.label}</div>
+        <div class="setting-description">
+          When SpeakeX is not focused, stopping a shortcut recording transcribes it, copies it
+          to the clipboard, and pastes it into the active text field. Some systems may ask for
+          accessibility/input automation permission.
+        </div>
+      </div>
+      <button
+        id={settingsControls.autoPaste.controlId}
+        class:toggle-on={settingsDraft.pasteAfterShortcutRecording}
+        class="toggle"
+        type="button"
+        aria-pressed={settingsDraft.pasteAfterShortcutRecording}
+        aria-label="Toggle auto-paste outside SpeakeX"
+        on:click={() => onToggleSetting("pasteAfterShortcutRecording")}
+      >
+        <span
+          class:thumb-on={settingsDraft.pasteAfterShortcutRecording}
+          class="toggle-thumb"
+        ></span>
+      </button>
     </div>
   </div>
-</div>
+{/if}
 
 <style>
-  .provider-select {
-    align-self: stretch;
-    padding: 0.5rem 0.75rem;
-    border-radius: 0.5rem;
-    border: 1px solid rgba(160, 160, 160, 0.4);
-    background: Canvas;
-    color: CanvasText;
-    font: inherit;
+  .setting-row {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.7rem 1.75rem;
+    padding: 1.05rem 0;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
   }
 
-  .main-content {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    padding: 2rem;
-    overflow-y: auto;
-    box-sizing: border-box;
+  @container settings-detail (min-width: 33rem) {
+    .setting-row:not(.preference-row) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    }
+
+    .theme-row .setting-control {
+      justify-self: end;
+    }
   }
 
-  .settings-layout {
-    justify-content: flex-start;
-    padding: 4rem clamp(1.5rem, 4vw, 3.5rem);
+  .theme-row {
+    align-items: center;
   }
 
-  .content {
-    width: 100%;
-    max-width: 880px;
-    margin-right: auto;
-    text-align: left;
-  }
-
-  .heading {
-    font-size: 1.5rem;
+  .setting-title {
+    display: block;
+    color: var(--ink);
+    font-size: 0.94rem;
     font-weight: 600;
-    margin: 0 0 0.5rem;
+    line-height: 1.4;
   }
 
-  .settings-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 1rem;
-    margin-bottom: 2rem;
-  }
-
-  .section-note {
-    margin: 0;
-    font-size: 0.9rem;
-    color: #b7b7b7;
+  .setting-description,
+  .status-copy {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 0.83rem;
     line-height: 1.5;
   }
 
-  .settings-groups {
-    display: flex;
-    flex-direction: column;
-    gap: 2.5rem;
+  .status-copy:not(:first-child) {
+    margin-top: 0.65rem;
   }
 
-  .settings-section h3 {
-    font-size: 0.85rem;
-    color: #b4b4b4;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    margin: 0 0 1rem;
+  .model-value {
+    margin-top: 0;
   }
 
-  .section-description {
-    margin: 0 0 1rem;
-    color: #b7b7b7;
-    line-height: 1.5;
+  .setting-control {
+    min-width: 0;
   }
 
-  .chat-input-wrapper {
-    background: #303030;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 24px;
-    padding: 0.5rem 0.75rem 0.5rem 1.25rem;
+  .setting-control progress {
+    display: block;
+    width: 100%;
+    accent-color: var(--accent);
+  }
+
+  .setting-select,
+  .key-field {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.35rem;
+    box-sizing: border-box;
+    border: 1px solid var(--field-border);
+    border-radius: 0.55rem;
+    background: var(--field);
+    color: var(--ink);
+  }
+
+  .setting-select {
+    padding: 0.5rem 0.65rem;
+    font: inherit;
+    font-size: 0.87rem;
+  }
+
+  .theme-select {
+    width: 8rem;
+    max-width: 100%;
+  }
+
+  .key-field {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    gap: 0.5rem;
+    padding: 0 0.65rem;
   }
 
-  .compact-field {
-    border-radius: 12px;
-    padding: 0.25rem 0.5rem 0.25rem 1rem;
+  .key-field:focus-within,
+  .setting-select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
-  .chat-input {
+  .key-input {
     flex: 1;
-    background: transparent;
+    min-width: 0;
     border: none;
-    color: #fff;
-    font-size: 1rem;
-    padding: 0.75rem 0;
+    padding: 0.5rem 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     outline: none;
-    width: 100%;
   }
 
-  .chat-input::placeholder {
-    color: #b2b2b2;
+  .key-input::placeholder {
+    color: var(--muted);
   }
 
-  .chat-input[type="password"] {
+  .key-input[type="password"] {
     appearance: none;
     -webkit-appearance: none;
     background-image: none;
   }
 
-  .chat-input[type="password"]::-webkit-credentials-auto-fill-button,
-  .chat-input[type="password"]::-webkit-caps-lock-indicator,
-  .chat-input[type="password"]::-webkit-strong-password-auto-fill-button,
-  .chat-input[type="password"]::-webkit-textfield-decoration-container,
-  .chat-input[type="password"]::-ms-reveal,
-  .chat-input[type="password"]::-ms-clear {
+  .key-input[type="password"]::-webkit-credentials-auto-fill-button,
+  .key-input[type="password"]::-webkit-caps-lock-indicator,
+  .key-input[type="password"]::-webkit-strong-password-auto-fill-button,
+  .key-input[type="password"]::-webkit-textfield-decoration-container,
+  .key-input[type="password"]::-ms-reveal,
+  .key-input[type="password"]::-ms-clear {
     display: none;
     visibility: hidden;
     pointer-events: none;
   }
 
   .field-indicator {
-    width: 1.5rem;
-    height: 1.5rem;
     display: flex;
     align-items: center;
-    justify-content: center;
-    color: #72e17b;
+    color: var(--success);
     flex-shrink: 0;
-    margin-right: 0.25rem;
+  }
+
+  .primary-pill,
+  .secondary-pill {
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.83rem;
+    font-weight: 600;
   }
 
   .primary-pill {
-    background: #fff;
-    color: #000;
-    border-radius: 8px;
-    padding: 0.6rem 0.9rem;
-    font-weight: 600;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .primary-pill:hover:not(:disabled) {
+    background: var(--accent-hover);
   }
 
   .primary-pill:disabled {
     opacity: 0.45;
-    cursor: default;
-  }
-
-  .status-copy {
-    font-size: 0.85rem;
-    margin: 0.75rem 0 0;
-    color: #b0b0b0;
   }
 
   .status-copy.status-ok {
-    color: #72e17b;
+    color: var(--success);
   }
 
   .status-copy.status-error {
-    color: #ffb3b3;
+    color: var(--danger);
   }
 
-  .muted-copy {
-    color: #b3b3b3;
-  }
-
-  .action-bar {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    flex-wrap: wrap;
-    width: 100%;
-    margin-top: 0.75rem;
-    gap: 1rem;
-  }
-
+  .action-bar,
   .action-group {
     display: flex;
-    gap: 0.75rem;
-    flex-wrap: wrap;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem;
     min-width: 0;
   }
 
-  .action-group-end {
-    margin-left: auto;
+  .action-bar {
+    justify-content: space-between;
+    margin-top: 0.7rem;
+  }
+
+  .preference-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
   }
 
   .shortcut-capture {
+    box-sizing: border-box;
     width: 100%;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.85rem;
+    gap: 0.65rem;
     padding: 1rem 1.1rem;
-    border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.04);
+    border-radius: 0.65rem;
+    border: 1px solid var(--field-border);
+    background: var(--surface);
     text-align: left;
     transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
   }
 
   .shortcut-capture:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--hover);
   }
 
   .shortcut-capture:disabled {
@@ -628,20 +660,20 @@
   .shortcut-capture:focus-visible,
   .shortcut-capture.shortcut-capture-active {
     outline: none;
-    border-color: rgba(255, 255, 255, 0.28);
-    background: rgba(255, 255, 255, 0.08);
-    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+    border-color: var(--accent);
+    background: var(--selected);
+    box-shadow: 0 0 0 3px var(--selected);
   }
 
   .shortcut-capture-label {
     font-size: 0.8rem;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #c7c7c7;
+    color: var(--muted);
   }
 
   .shortcut-placeholder {
-    color: #f7f7f7;
+    color: var(--ink);
     font-size: 1rem;
     line-height: 1.5;
   }
@@ -656,9 +688,9 @@
     min-width: 2.25rem;
     padding: 0.45rem 0.7rem;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    border: 1px solid var(--field-border);
+    background: var(--selected);
+    color: var(--ink);
     font: inherit;
     font-weight: 600;
     text-align: center;
@@ -666,18 +698,15 @@
   }
 
   .secondary-pill {
-    background: rgba(255, 255, 255, 0.1);
-    color: #f7f7f7;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--field-border);
     border-radius: 8px;
-    padding: 0.55rem 0.8rem;
-    font-weight: 600;
     transition: background 0.2s, border-color 0.2s;
   }
 
   .secondary-pill:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.16);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: var(--hover);
   }
 
   .secondary-pill:disabled {
@@ -685,40 +714,10 @@
     cursor: default;
   }
 
-  .preferences {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
-  .preference-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 1rem;
-    padding: 0.5rem 0;
-  }
-
-  .shortcut-preference-row {
-    margin-top: 0.5rem;
-    padding-top: 0.85rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .preference-title {
-    font-weight: 500;
-  }
-
-  .preference-description {
-    font-size: 0.85rem;
-    color: #b2b2b2;
-    margin-top: 0.15rem;
-  }
-
   .toggle {
     width: 44px;
     height: 24px;
-    background: #5b5b5b;
+    background: var(--toggle-off);
     border-radius: 12px;
     position: relative;
     transition: background 0.2s;
@@ -726,13 +725,13 @@
   }
 
   .toggle.toggle-on {
-    background: #10a37f;
+    background: var(--accent);
   }
 
   .toggle-thumb {
     width: 20px;
     height: 20px;
-    background: #fff;
+    background: #ffffff;
     border-radius: 50%;
     position: absolute;
     top: 2px;
@@ -741,20 +740,7 @@
   }
 
   .toggle-thumb.thumb-on {
+    background: var(--on-accent);
     left: 22px;
-  }
-
-  @media (max-width: 768px) {
-    .settings-layout {
-      padding: 2rem 1rem;
-    }
-
-    .action-group-end {
-      margin-left: 0;
-    }
-
-    .shortcut-capture {
-      padding: 0.9rem 1rem;
-    }
   }
 </style>

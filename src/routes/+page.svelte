@@ -1,15 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import "../app.css";
   import Sidebar from "$lib/components/app-shell/Sidebar.svelte";
   import HistorySection from "$lib/components/home/HistorySection.svelte";
   import LogsSection from "$lib/components/home/LogsSection.svelte";
   import RecordingSection from "$lib/components/home/RecordingSection.svelte";
+  import SettingsLayout from "$lib/components/home/SettingsLayout.svelte";
   import SettingsSection from "$lib/components/home/SettingsSection.svelte";
   import { createHistoryController } from "$lib/features/history/controller";
   import { mapHistoryEntry } from "$lib/features/history/presenters";
   import type { HistoryEntryViewModel } from "$lib/features/history/types";
   import { createLogsController } from "$lib/features/logs/controller";
   import { createRecorderWorkspace } from "$lib/features/recording/workspace";
+  import type { SettingsSectionId } from "$lib/features/settings/navigation";
+  import { readTheme, saveTheme, type Theme } from "$lib/features/settings/theme";
   import { createSettingsWorkspace, labelAutoDetectLanguage } from "$lib/features/settings/workspace";
   import type { HistoryTranscription } from "$lib/native/history";
   import { createErrorLog, type ErrorLogEntry } from "$lib/native/logs";
@@ -17,6 +21,8 @@
   import type { AppSection } from "$lib/types/app-shell";
 
   let activeSection: AppSection = "recording";
+  let activeSettingsSection: SettingsSectionId = "transcription";
+  let theme = readTheme();
   let historyState: "loading" | "ready" | "error" = "loading";
   let historyEntries: HistoryEntryViewModel[] = [];
   let historyError = "";
@@ -102,7 +108,7 @@
         source: "frontend"
       });
 
-      if (activeSection === "diagnostics") {
+      if (activeSection === "settings" && activeSettingsSection === "diagnostics") {
         await logsController.loadErrorLogs();
       }
     } catch {
@@ -124,6 +130,7 @@
 
   $: detectedLanguage = $recorderView.detectedLanguage ??
     selectedHistoryEntry?.language ?? historyEntries[0]?.languageLabel ?? null;
+  $: if (typeof document !== "undefined") document.documentElement.dataset.theme = theme;
 
   onMount(() => {
     const unlisten = settings.listenForShortcutChanges();
@@ -144,9 +151,21 @@
 
   function showSection(section: AppSection) {
     activeSection = section;
-    if (section === "diagnostics") {
+    if (section === "settings" && activeSettingsSection === "diagnostics") {
       void logsController.loadErrorLogs();
     }
+  }
+
+  function showSettingsSection(section: SettingsSectionId) {
+    if (activeSection === "settings" && activeSettingsSection === section) return;
+
+    activeSettingsSection = section;
+    showSection("settings");
+  }
+
+  function changeTheme(nextTheme: Theme) {
+    theme = nextTheme;
+    saveTheme(nextTheme);
   }
 </script>
 
@@ -194,7 +213,7 @@
       <RecordingSection
         {...$recorderView.props}
         {...recorder.actions}
-        onOpenSettings={() => showSection("settings")}
+        onOpenSettings={() => showSettingsSection("transcription")}
       />
     {:else if activeSection === "history"}
       <HistorySection
@@ -211,25 +230,36 @@
         onSelectHistoryEntry={historyController.selectHistoryEntry}
         onRemoveHistoryEntry={historyController.removeHistoryEntry}
       />
-    {:else if activeSection === "diagnostics"}
-      <LogsSection
-        {logsState}
-        {logsError}
-        {logsEntries}
-        {isClearingLogs}
-        onClearAllLogs={logsController.clearAllErrorLogs}
-        onBack={() => showSection("settings")}
-      />
     {:else if activeSection === "settings"}
-      <SettingsSection
-        {...$settingsView.props}
-        {...settings.actions}
-        {...$recorderView.microphone}
-        languageOptions={labelAutoDetectLanguage($settingsView, detectedLanguage)}
-        canTestRecordingShortcut={$settingsView.activeRecordingShortcut !== null &&
-          !$settingsView.props.isRecordingShortcutBusy && $recorderView.recorderIdle}
-        onOpenDiagnostics={() => showSection("diagnostics")}
-      />
+      <SettingsLayout
+        section={activeSettingsSection}
+        status={$settingsView.props.settingsStatusMessage}
+        onSelectSection={showSettingsSection}
+      >
+        {#if activeSettingsSection === "diagnostics"}
+          <LogsSection
+            {logsState}
+            {logsError}
+            {logsEntries}
+            {isClearingLogs}
+            onClearAllLogs={logsController.clearAllErrorLogs}
+          />
+        {:else}
+          {#key activeSettingsSection}
+            <SettingsSection
+              section={activeSettingsSection}
+              {...$settingsView.props}
+              {...settings.actions}
+              {...$recorderView.microphone}
+              {theme}
+              onUpdateTheme={changeTheme}
+              languageOptions={labelAutoDetectLanguage($settingsView, detectedLanguage)}
+              canTestRecordingShortcut={$settingsView.activeRecordingShortcut !== null &&
+                !$settingsView.props.isRecordingShortcutBusy && $recorderView.recorderIdle}
+            />
+          {/key}
+        {/if}
+      </SettingsLayout>
     {/if}
   </section>
 </main>
@@ -240,18 +270,12 @@
   }
 
   :global(body) {
-    --ink: #f0f1f6;
-    --muted: #b8bece;
-    --accent: #bbc5ff;
-    --line: #343845;
-    --surface: #242730;
     margin: 0;
     min-width: 320px;
     min-height: 100vh;
     font-family:
       Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    color-scheme: dark;
-    background: #1c1e25;
+    background: var(--canvas);
     color: var(--ink);
   }
 
@@ -284,7 +308,7 @@
   .app-shell {
     height: 100vh;
     display: grid;
-    grid-template-columns: 190px minmax(0, 1fr);
+    grid-template-columns: 60px minmax(0, 1fr);
     grid-template-rows: 44px minmax(0, 1fr);
     box-sizing: border-box;
     overflow: hidden;
@@ -296,7 +320,7 @@
     grid-template-columns: 1fr auto;
     align-items: stretch;
     min-height: 44px;
-    background: #17191f;
+    background: var(--chrome);
     border-bottom: 1px solid var(--line);
   }
 
@@ -314,7 +338,7 @@
     font-size: 0.95rem;
     font-weight: 600;
     letter-spacing: 0.01em;
-    color: #f3f3f5;
+    color: var(--ink);
   }
 
   .window-icon {
@@ -334,7 +358,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #d5d5d9;
+    color: var(--muted);
     cursor: default;
     transition:
       background-color 140ms ease,
@@ -342,12 +366,12 @@
   }
 
   .window-control:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
+    background: var(--hover);
+    color: var(--ink);
   }
 
   .window-control-close:hover {
-    background: #d63b3b;
+    background: #b72330;
     color: #ffffff;
   }
 
@@ -379,7 +403,7 @@
     content: "";
     position: absolute;
     border: 1.5px solid currentColor;
-    background: #17191f;
+    background: var(--chrome);
   }
 
   .window-control-icon-restore::before {
@@ -421,11 +445,7 @@
     min-width: 0;
     overflow: auto;
     position: relative;
-    background: #1c1e25;
-  }
-
-  :global(.sidebar) {
-    min-height: 0;
+    background: var(--canvas);
   }
 
   @media (max-width: 650px) {

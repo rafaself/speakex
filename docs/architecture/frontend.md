@@ -16,9 +16,15 @@ Settings gets the provider catalog and readiness from Rust. The selected provide
 
 The Settings microphone picker shows connected inputs and selects the one SpeakeX will use for the next recording. When the saved input is disconnected, Settings names the temporary replacement. SpeakeX returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
 
-Recorder, History, and Settings are the primary destinations. Settings links to Diagnostics. The recorder keeps the start and stop control in the same position and displays elapsed time and peak levels reported by the native recorder. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
+The app rail opens Recorder, History, and Settings. Settings keeps its section list visible at the 800 × 600 minimum window size and scrolls the selected detail pane independently. Settings opens on Transcription on the first visit and remembers the last section for the current session. The Recorder’s provider setup link opens Transcription directly. Diagnostics is a Settings section.
 
-Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Settings cancels the test.
+Settings search uses static section labels, control labels, help text, and keywords from `src/lib/features/settings/navigation.ts`. Selecting a result opens the section and focuses the control when available or the section heading otherwise. Setting values, API keys, and diagnostic logs stay out of the search index.
+
+Settings → Appearance switches the whole workspace between Light and Dark. Dark is the default. The WebView remembers the selection locally, and components share palette variables from `src/app.css`.
+
+The recorder keeps the start and stop control in the same position and displays elapsed time and peak levels reported by the native recorder. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
+
+Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Shortcuts cancels the test.
 
 On Wayland, **Enable global shortcut** opens the desktop’s shortcut setup. Settings displays the assigned combination and updates when the desktop remaps it or ends the session.
 

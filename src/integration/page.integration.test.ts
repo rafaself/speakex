@@ -133,9 +133,13 @@ function createStoppedRecording(sessionId: string) {
   };
 }
 
+const workspaceNavigation = () => within(screen.getByRole("navigation", { name: "Workspace" }));
+const settingsNavigation = () => within(screen.getByRole("navigation", { name: "Settings sections" }));
+
 describe("+page integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.removeItem("speakex.theme");
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
     settingsMocks.listTranscriptionProviders.mockResolvedValue([
@@ -277,11 +281,94 @@ describe("+page integration", () => {
     expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
 
-    await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Transcription" })).toBeVisible();
     expect(screen.getByText(/Preferences are stored locally/i)).toBeTruthy();
     expect(await screen.findByText("Auto-detect (English (US))")).toBeTruthy();
+  });
+
+  it("remembers the Settings section and opens Transcription from the Recorder setup link", async () => {
+    const user = userEvent.setup();
+    render(Page);
+
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    expect(settingsNavigation().getByRole("button", { name: "Preferences" })).toHaveAttribute("aria-current", "page");
+
+    await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
+    const setupNotice = await screen.findByText(/Install a Whisper model in/i);
+    await user.click(within(setupNotice).getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Transcription" })).toBeVisible();
+    expect(settingsNavigation().getByRole("button", { name: "Transcription" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens and focuses a setting from a keyboard search without changing its value", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "clipboard");
+    const result = screen.getByRole("button", { name: "Auto-copy transcript Preferences" });
+    expect(settingsNavigation().getByRole("button", { name: "Transcription" })).toBeVisible();
+    await user.tab();
+    expect(result).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("heading", { name: "Preferences" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Toggle auto-copy transcript" })).toHaveFocus();
+    expect(search).toHaveValue("");
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it("changes the theme across the workspace and restores it when the page reopens", async () => {
+    const user = userEvent.setup();
+    const theme = () => screen.getByRole("combobox", { name: "Theme" });
+    const page = render(Page);
+
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "theme{Enter}");
+    expect(theme()).toHaveFocus();
+
+    await user.selectOptions(theme(), "light");
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+
+    page.unmount();
+    render(Page);
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Appearance" }));
+    expect(theme()).toHaveValue("light");
+
+    await user.selectOptions(theme(), "dark");
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it("keeps browsing available for an empty search result and uses the section heading for an unavailable control", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Audio input" }));
+
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "nothing matches this{Enter}");
+    expect(screen.getByText("No matching settings.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Audio input" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("No matching settings.")).not.toBeInTheDocument();
+
+    await user.type(search, "api key{Enter}");
+    expect(screen.getByRole("heading", { name: "Transcription" })).toHaveFocus();
+    expect(screen.getByLabelText("Provider")).toHaveValue("local-whisper");
+    expect(secretStoreMocks.saveProviderApiKey).not.toHaveBeenCalled();
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
   });
 
   it("shows diagnostics under Settings and keeps the log actions available", async () => {
@@ -291,11 +378,12 @@ describe("+page integration", () => {
       summary: "Microphone unavailable", detail: "The device disconnected.", createdAt: "2026-04-28T12:00:00Z"
     }]);
     render(Page);
-    const navigation = within(screen.getByRole("navigation", { name: "Workspace" }));
-    expect(navigation.getAllByRole("button").map((button) => button.textContent?.trim()))
-      .toEqual(["Recorder", "History", "Settings"]);
+    const navigation = workspaceNavigation();
+    expect(navigation.getAllByRole("button")).toHaveLength(3);
+    expect(navigation.getByRole("button", { name: "Recorder" })).toBeVisible();
+    expect(navigation.getByRole("button", { name: "History" })).toBeVisible();
     await user.click(navigation.getByRole("button", { name: "Settings" }));
-    await user.click(screen.getByRole("button", { name: "Diagnostics" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Diagnostics" }));
 
     expect(await screen.findByRole("heading", { name: "Diagnostics" })).toBeVisible();
     expect(await screen.findByText("The device disconnected.")).toBeVisible();
@@ -303,8 +391,8 @@ describe("+page integration", () => {
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(await screen.findByText("No persisted errors yet.")).toBeVisible();
     expect(logsMocks.clearErrorLogs).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole("button", { name: /Back to settings/i }));
-    expect(screen.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await user.click(settingsNavigation().getByRole("button", { name: "Transcription" }));
+    expect(screen.getByRole("heading", { name: "Transcription" })).toBeVisible();
   });
 
   it("guides a shortcut test from another app and reports receipt separately from recording", async () => {
@@ -314,7 +402,8 @@ describe("+page integration", () => {
     });
     shortcutMocks.testRecordingShortcut.mockResolvedValue(undefined);
     render(Page);
-    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Settings" }));
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
     await user.click(await screen.findByRole("button", { name: "Test shortcut" }));
 
     expect(await screen.findByText(/Switch to another app/)).toBeVisible();
@@ -335,7 +424,8 @@ describe("+page integration", () => {
       requestedShortcut: "Ctrl+Alt+A", activeShortcut: "Ctrl+Shift+R", detail: null
     });
     render(Page);
-    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Settings" }));
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
     expect(await screen.findByText(/Setup required/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Test shortcut" })).toBeNull();
 
@@ -353,7 +443,7 @@ describe("+page integration", () => {
     expect(screen.queryByRole("button", { name: "Test shortcut" })).toBeNull();
   });
 
-  it("cancels an armed shortcut test when leaving Settings", async () => {
+  it.each(["Preferences", "Recorder"])("cancels an armed shortcut test when switching to %s", async (destination) => {
     const user = userEvent.setup();
     shortcutMocks.getRecordingShortcutStatus.mockResolvedValue({
       state: "active", source: "default", requestedShortcut: "Ctrl+Alt+A", activeShortcut: "Ctrl+Alt+A", detail: null
@@ -361,19 +451,25 @@ describe("+page integration", () => {
     shortcutMocks.testRecordingShortcut.mockResolvedValue(undefined);
     shortcutMocks.cancelRecordingShortcutTest.mockResolvedValue(undefined);
     render(Page);
-    const navigation = within(screen.getByRole("navigation", { name: "Workspace" }));
+    const navigation = workspaceNavigation();
     await user.click(navigation.getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
     await user.click(await screen.findByRole("button", { name: "Test shortcut" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel test" })).toBeEnabled());
 
-    await user.click(navigation.getByRole("button", { name: "Recorder" }));
+    const target = destination === "Recorder" ? navigation : settingsNavigation();
+    await user.click(target.getByRole("button", { name: destination }));
     expect(shortcutMocks.cancelRecordingShortcutTest).toHaveBeenCalledTimes(1);
   });
 
   it("shows only connected microphones and returns to the saved input after reconnecting", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const user = userEvent.setup();
-    const backup = { name: "backup", label: "Backup Mic", isDefault: false };
+    const backup = {
+      name: "backup",
+      label: "Backup USB Audio Interface Input Channel for Conference Recording (Analog Stereo)",
+      isDefault: false
+    };
     const systemDefault = { name: "built-in", label: "Built-in Mic", isDefault: true };
     const saved = { name: "usb", label: "USB Mic", isDefault: false };
     settingsMocks.loadAppSettings.mockResolvedValue({
@@ -383,17 +479,18 @@ describe("+page integration", () => {
     recordingMocks.listRecordingInputDevices.mockResolvedValue([backup, systemDefault]);
     recordingMocks.startRecording.mockResolvedValue({ id: "session-1", inputDeviceName: systemDefault.label });
     const mounted = render(Page);
-    const sidebar = within(screen.getByRole("complementary"));
+    const sidebar = workspaceNavigation();
 
     try {
       await user.click(sidebar.getByRole("button", { name: "Settings" }));
+      await user.click(settingsNavigation().getByRole("button", { name: "Audio input" }));
 
       expect(await screen.findByText("Saved microphone disconnected. Using Built-in Mic.")).toBeVisible();
       const microphone = screen.getByRole("button", { name: "Microphone" });
       expect(microphone).toHaveTextContent("Built-in Mic");
       await user.click(microphone);
       expect(screen.getByRole("option", { name: "Built-in Mic" })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("option", { name: "Backup Mic" })).toBeVisible();
+      expect(screen.getByRole("option", { name: backup.label })).toBeVisible();
       expect(screen.queryByRole("option", { name: "USB Mic" })).toBeNull();
 
       await user.click(sidebar.getByRole("button", { name: "Recorder" }));
@@ -424,6 +521,7 @@ describe("+page integration", () => {
     expect(screen.getByRole("button", { name: "Start recording" })).toBeDisabled();
 
     await user.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Audio input" }));
     expect(await screen.findByText("No microphones are available right now.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Microphone" })).toBeNull();
     expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
@@ -723,6 +821,9 @@ describe("+page integration", () => {
     await user.click(install());
     expect(await screen.findByText("Downloading model… 50%")).toBeInTheDocument();
     expect(screen.getByLabelText("Model")).toBeDisabled();
+    await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Transcription" }));
+    expect(screen.getByText("Downloading model… 50%")).toBeVisible();
     failDownload("The model download could not be completed.");
 
     expect(await screen.findByText("The model download could not be completed.")).toBeInTheDocument();
@@ -873,13 +974,26 @@ describe("+page integration", () => {
 
     const apiKeyInput = await screen.findByPlaceholderText("••••••••••••");
     await user.type(apiKeyInput, "api-key-123");
+    await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "api-key-123");
+    expect(screen.getByText("No matching settings.")).toBeVisible();
+    await user.clear(search);
+    await user.type(search, "api key{Enter}");
+    const restoredApiKeyInput = screen.getByLabelText("Gemini API key", { selector: "input" });
+    expect(restoredApiKeyInput).toHaveFocus();
+    expect(restoredApiKeyInput).toHaveValue("api-key-123");
     await user.click(screen.getByRole("button", { name: "Replace saved key" }));
 
     await waitFor(() => {
       expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("gemini", "api-key-123");
     });
 
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
     const shortcutCapture = screen.getByRole("button", { name: "Recording shortcut" });
+    await user.click(shortcutCapture);
+    await user.tab({ shift: true });
+    expect(shortcutCapture).not.toHaveFocus();
     await user.click(shortcutCapture);
     await fireEvent.keyDown(shortcutCapture, {
       key: "r",
@@ -907,6 +1021,7 @@ describe("+page integration", () => {
       });
     });
 
+    await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
     await user.click(screen.getByRole("button", { name: "Toggle save audio files" }));
 
     await waitFor(() => {
@@ -918,6 +1033,7 @@ describe("+page integration", () => {
       });
     });
 
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
     await user.click(screen.getByRole("button", { name: "Apply saved shortcut" }));
 
     await waitFor(() => {
@@ -936,6 +1052,7 @@ describe("+page integration", () => {
     });
     expect(shortcutMocks.applyRecordingShortcut).toHaveBeenCalledWith(null);
 
+    await user.click(settingsNavigation().getByRole("button", { name: "Transcription" }));
     await user.click(screen.getByRole("button", { name: "Remove saved key" }));
 
     await waitFor(() => {

@@ -132,11 +132,11 @@
   }
 
   .muted-copy {
-    color: #9b9b9b;
+    color: var(--muted);
   }
 
   .error-copy {
-    color: #ff8a80;
+    color: var(--danger);
     margin: 0;
   }
 
@@ -147,8 +147,8 @@
   }
 
   .history-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 12px;
     overflow: hidden;
   }
@@ -179,13 +179,13 @@
 
   .history-entry-meta {
     font-size: 0.85rem;
-    color: #9b9b9b;
+    color: var(--muted);
     margin-top: 0.25rem;
   }
 
   .history-entry-excerpt {
     margin: 0.5rem 0 0;
-    color: #d0d0d7;
+    color: var(--ink);
     line-height: 1.45;
   }
 
@@ -198,14 +198,14 @@
 
   .history-tag {
     font-size: 0.75rem;
-    color: #c9c9cf;
-    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink);
+    background: var(--hover);
     border-radius: 999px;
     padding: 0.2rem 0.55rem;
   }
 
   .history-tag.attention-tag {
-    color: #ffcc80;
+    color: var(--warning);
   }
 
   .icon-btn {
@@ -213,14 +213,14 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ff4d4d;
+    color: var(--danger);
     opacity: 0.6;
     transition: opacity 0.2s, background 0.2s;
   }
 
   .icon-btn:hover:not(:disabled) {
     opacity: 1;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--hover);
   }
 
   .history-delete:disabled {
@@ -230,8 +230,8 @@
 
   .history-detail {
     padding: 1rem;
-    background: rgba(255, 255, 255, 0.01);
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--canvas);
+    border-top: 1px solid var(--line);
   }
 
   .history-detail-meta {
@@ -239,14 +239,14 @@
     flex-wrap: wrap;
     gap: 0.6rem;
     font-size: 0.8rem;
-    color: #9b9b9b;
+    color: var(--muted);
     margin-bottom: 0.75rem;
   }
 
   .detail-path {
     margin: 0 0 0.75rem;
     font-size: 0.8rem;
-    color: #9b9b9b;
+    color: var(--muted);
     word-break: break-all;
   }
 
@@ -254,7 +254,7 @@
     white-space: pre-wrap;
     font-family: inherit;
     font-size: 0.95rem;
-    color: #ececf1;
+    color: var(--ink);
     margin: 0;
   }
 
@@ -262,17 +262,17 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--field);
     padding: 0.4rem 0.8rem;
     border-radius: 20px;
     font-size: 0.85rem;
     font-weight: 600;
     transition: background 0.2s;
-    color: #fff;
+    color: var(--ink);
   }
 
   .voice-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.2);
+    background: var(--hover);
   }
 
   .voice-btn:disabled {

@@ -3,6 +3,7 @@
   import { cancelRecordingShortcutTest, testRecordingShortcut } from "$lib/native/shortcut";
 
   export let enabled = false;
+  export let triggerId: string | undefined = undefined;
   export let waiting = false;
 
   let message = "";
@@ -57,7 +58,7 @@
   {#if waiting}
     <button type="button" disabled={!armed || stopping} on:click={cancelTest}>Cancel test</button>
   {:else if enabled}
-    <button type="button" on:click={startTest}>Test shortcut</button>
+    <button id={triggerId} type="button" on:click={startTest}>Test shortcut</button>
   {/if}
   <p aria-live="polite">{message}</p>
 </div>

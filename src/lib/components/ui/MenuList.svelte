@@ -3,6 +3,7 @@
   import { fade } from "svelte/transition";
 
   export let label: string;
+  export let triggerId: string | undefined = undefined;
   export let value: string;
   export let options: Array<{ value: string; label: string; disabled?: boolean }> = [];
   export let onSelect: (value: string) => void;
@@ -167,6 +168,7 @@
   <div class="menu-root" bind:this={rootElement}>
     <button
       bind:this={triggerElement}
+      id={triggerId}
       class="menu-trigger"
       type="button"
       aria-label={label}
@@ -233,16 +235,16 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    background: #2f2f2f;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #fff;
+    background: var(--field);
+    border: 1px solid var(--field-border);
+    color: var(--ink);
     border-radius: 12px;
     padding: 0.75rem 0.9rem;
     text-align: left;
   }
 
   .menu-trigger svg {
-    color: #b4b4b4;
+    color: var(--muted);
     flex-shrink: 0;
     transition: transform 0.2s ease;
   }
@@ -253,6 +255,7 @@
 
   .menu-trigger-label {
     min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .menu-panel {
@@ -264,11 +267,13 @@
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
+    max-height: min(17rem, 45vh);
+    overflow-y: auto;
     padding: 0.35rem;
-    background: #2a2a2a;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--elevated);
+    border: 1px solid var(--line);
     border-radius: 12px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--menu-shadow);
   }
 
   .menu-option {
@@ -280,18 +285,19 @@
     padding: 0.7rem 0.75rem;
     border-radius: 8px;
     text-align: left;
-    color: #ececf1;
+    overflow-wrap: anywhere;
+    color: var(--ink);
   }
 
   .menu-option.highlighted,
   .menu-option:hover:not(:disabled),
   .menu-option:focus-visible {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--hover);
     outline: none;
   }
 
   .menu-option.selected {
-    color: #fff;
+    color: var(--ink);
   }
 
   .menu-option:disabled {
@@ -300,7 +306,7 @@
   }
 
   .menu-option-check {
-    color: #72e17b;
+    color: var(--accent);
     flex-shrink: 0;
   }
 </style>

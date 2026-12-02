@@ -9,17 +9,16 @@
     { id: "history", label: "History" },
     { id: "settings", label: "Settings" }
   ] as const;
-
-  $: activeDestination = currentSection === "diagnostics" ? "settings" : currentSection;
 </script>
 
 <aside class="sidebar">
   <nav aria-label="Workspace">
     {#each destinations as destination}
       <button
-        class:active={activeDestination === destination.id}
+        class:active={currentSection === destination.id}
         type="button"
-        aria-current={activeDestination === destination.id ? "page" : undefined}
+        aria-label={destination.label}
+        aria-current={currentSection === destination.id ? "page" : undefined}
         on:click={() => onSelectSection(destination.id)}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -34,7 +33,7 @@
             <path d="M10.3 3h3.4l.8 2.3 1.4.8 2.4-.5 1.7 2.9-1.6 1.8v1.7l1.6 1.8-1.7 2.9-2.4-.5-1.4.8-.8 2.3h-3.4l-.8-2.3-1.4-.8-2.4.5L4 13.8 5.6 12v-1.7L4 8.5l1.7-2.9 2.4.5 1.4-.8Z" transform="translate(0 1)" />
           {/if}
         </svg>
-        <span>{destination.label}</span>
+        <span class="tooltip" aria-hidden="true">{destination.label}</span>
       </button>
     {/each}
   </nav>
@@ -43,61 +42,87 @@
 <style>
   .sidebar {
     min-width: 0;
-    padding: 1.4rem 0.85rem;
-    background: #17191f;
+    min-height: 0;
+    padding: 0.8rem 0.55rem;
+    background: var(--chrome);
     border-right: 1px solid var(--line);
+    z-index: 1;
   }
 
   nav {
-    display: grid;
-    gap: 0.375rem;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.45rem;
   }
 
   button {
-    width: 100%;
-    text-align: start;
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    min-height: 2.65rem;
-    padding: 0.45rem 0.75rem;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    flex: none;
     border: 1px solid transparent;
-    border-radius: 0.6rem;
-    font-size: 0.875rem;
-    font-weight: 550;
+    border-radius: 0.7rem;
     color: var(--muted);
   }
 
-  svg {
-    flex: none;
+  button:last-child {
+    margin-top: auto;
   }
 
   button:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--hover);
     color: var(--ink);
   }
 
   button.active {
     color: var(--accent);
-    border-color: #32364b;
-    background: #242738;
+    border-color: var(--field-border);
+    background: var(--selected);
+  }
+
+  .tooltip {
+    position: absolute;
+    inset-inline-start: calc(100% + 0.65rem);
+    border: 1px solid var(--line);
+    border-radius: 0.45rem;
+    padding: 0.35rem 0.55rem;
+    background: var(--elevated);
+    color: var(--ink);
+    font-size: 0.78rem;
+    white-space: nowrap;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  button:hover .tooltip,
+  button:focus-visible .tooltip {
+    visibility: visible;
   }
 
   @media (max-width: 650px) {
     .sidebar {
-      padding: 0.55rem 0.65rem;
+      padding: 0.4rem 0.65rem;
       border-right: 0;
       border-bottom: 1px solid var(--line);
     }
 
     nav {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      flex-direction: row;
     }
 
-    button {
-      justify-content: center;
-      gap: 0.4rem;
-      padding-inline: 0.3rem;
+    button:last-child {
+      margin-top: 0;
+      margin-inline-start: auto;
+    }
+
+    .tooltip {
+      inset-inline: auto 0;
+      top: calc(100% + 0.4rem);
     }
   }
 </style>
