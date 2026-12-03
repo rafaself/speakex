@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import "../app.css";
   import Sidebar from "$lib/components/app-shell/Sidebar.svelte";
   import HistorySection from "$lib/components/home/HistorySection.svelte";
@@ -11,8 +11,9 @@
   import { mapHistoryEntry } from "$lib/features/history/presenters";
   import type { HistoryEntryViewModel } from "$lib/features/history/types";
   import { createLogsController } from "$lib/features/logs/controller";
+  import { readFirstSteps, saveFirstSteps, type FirstStepsOptions } from "$lib/features/recording/first-steps";
   import { createRecorderWorkspace } from "$lib/features/recording/workspace";
-  import type { SettingsSectionId } from "$lib/features/settings/navigation";
+  import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
   import { readTheme, saveTheme, type Theme } from "$lib/features/settings/theme";
   import { createSettingsWorkspace, labelAutoDetectLanguage } from "$lib/features/settings/workspace";
   import type { HistoryTranscription } from "$lib/native/history";
@@ -23,6 +24,8 @@
   let activeSection: AppSection = "recording";
   let activeSettingsSection: SettingsSectionId = "transcription";
   let theme = readTheme();
+  let firstStepsProgress = readFirstSteps();
+  let firstSteps: FirstStepsOptions | null;
   let historyState: "loading" | "ready" | "error" = "loading";
   let historyEntries: HistoryEntryViewModel[] = [];
   let historyError = "";
@@ -131,6 +134,25 @@
 
   $: detectedLanguage = $recorderView.detectedLanguage ??
     selectedHistoryEntry?.language ?? historyEntries[0]?.languageLabel ?? null;
+  $: canTestShortcut = $settingsView.activeRecordingShortcut !== null &&
+    !$settingsView.props.isRecordingShortcutBusy && $recorderView.recorderIdle;
+  $: if (!firstStepsProgress.hasTranscript && $recorderView.props.transcript?.text.trim()) {
+    firstStepsProgress = { ...firstStepsProgress, hasTranscript: true };
+    saveFirstSteps(firstStepsProgress);
+  }
+  $: firstSteps = firstStepsProgress.dismissed ? null : {
+    hasTranscript: firstStepsProgress.hasTranscript,
+    shortcut: $settingsView.activeRecordingShortcut,
+    canTestShortcut,
+    autoPasteEnabled: $settingsView.props.settingsDraft.pasteAfterShortcutRecording,
+    autoPastePermission: $settingsView.props.autoPastePermission,
+    isAutoPasteBusy: $settingsView.props.isAutoPasteBusy,
+    onOpenAudioSettings: () => openFirstStepsSetting(settingsControls.microphone),
+    onOpenShortcutSettings: () => openFirstStepsSetting(settingsControls.recordingShortcut),
+    onEnableAutoPaste: () => settings.actions.onToggleSetting("pasteAfterShortcutRecording"),
+    onRequestAutoPastePermission: settings.actions.onRequestAutoPastePermission,
+    onDismiss: dismissFirstSteps
+  };
   $: if (typeof document !== "undefined") document.documentElement.dataset.theme = theme;
 
   onMount(() => {
@@ -166,6 +188,26 @@
 
     activeSettingsSection = section;
     showSection("settings");
+  }
+
+  async function openFirstStepsSetting(setting: { section: SettingsSectionId; controlId: string }) {
+    showSettingsSection(setting.section);
+    await tick();
+    const control = document.getElementById(setting.controlId);
+    (control && !control.matches(":disabled") ? control : document.getElementById("settings-detail-heading"))?.focus();
+  }
+
+  function dismissFirstSteps() {
+    firstStepsProgress = { ...firstStepsProgress, dismissed: true };
+    saveFirstSteps(firstStepsProgress);
+  }
+
+  async function openFirstSteps() {
+    firstStepsProgress = { ...firstStepsProgress, dismissed: false };
+    saveFirstSteps(firstStepsProgress);
+    showSection("recording");
+    await tick();
+    document.getElementById("first-steps-heading")?.focus();
   }
 
   function changeTheme(nextTheme: Theme) {
@@ -221,10 +263,12 @@
         setup={$settingsView.recorderSetup}
         providerError={$settingsView.props.providerCatalogError}
         providerKey={$settingsView.providerKey}
+        {firstSteps}
         onInstallWhisperModel={settings.actions.onInstallWhisperModel}
         onEditProviderApiKey={settings.actions.onEditProviderApiKey}
         onSubmitProviderApiKey={settings.actions.onSubmitProviderApiKey}
         onOpenSettings={() => showSettingsSection("transcription")}
+        onChooseCloudProvider={() => openFirstStepsSetting(settingsControls.provider)}
       />
     {:else if activeSection === "history"}
       <HistorySection
@@ -264,9 +308,9 @@
               {...$recorderView.microphone}
               {theme}
               onUpdateTheme={changeTheme}
+              onOpenFirstSteps={openFirstSteps}
               languageOptions={labelAutoDetectLanguage($settingsView, detectedLanguage)}
-              canTestRecordingShortcut={$settingsView.activeRecordingShortcut !== null &&
-                !$settingsView.props.isRecordingShortcutBusy && $recorderView.recorderIdle}
+              canTestRecordingShortcut={canTestShortcut}
             />
           {/key}
         {/if}

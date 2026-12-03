@@ -16,6 +16,7 @@
   export let section: Exclude<SettingsSectionId, "diagnostics">;
   export let theme: Theme;
   export let onUpdateTheme: (theme: Theme) => void;
+  export let onOpenFirstSteps: () => void;
   export let transcriptionProviders: TranscriptionProvider[] = [];
   export let selectedProvider: TranscriptionProvider | undefined = undefined;
   export let providerCatalogError = "";
@@ -330,6 +331,14 @@
         </button>
       </div>
     {/each}
+    <div class="setting-row preference-row">
+      <div>
+        <div class="setting-title">{settingsControls.firstSteps.label}</div>
+        <p class="setting-description">{settingsControls.firstSteps.description}</p>
+      </div>
+      <button id={settingsControls.firstSteps.controlId} class="secondary-pill" type="button"
+        on:click={onOpenFirstSteps}>Open First steps</button>
+    </div>
   </div>
 {:else}
   <div class="settings-rows">

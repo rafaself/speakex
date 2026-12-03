@@ -155,9 +155,11 @@ describe("+page integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.removeItem("speakex.theme");
+    localStorage.setItem("speakex.first-steps", JSON.stringify({ dismissed: true, hasTranscript: false }));
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
     settingsMocks.getAutoPastePermission.mockResolvedValue("native");
+    settingsMocks.installWhisperModel.mockResolvedValue(undefined);
     settingsMocks.listenForAutoPastePermission.mockResolvedValue(() => undefined);
     settingsMocks.requestAutoPastePermission.mockResolvedValue(undefined);
     settingsMocks.listTranscriptionProviders.mockResolvedValue([
@@ -284,6 +286,104 @@ describe("+page integration", () => {
       audioDeleteError: null,
       retainedAudioPath: "/tmp/entry-3.wav"
     });
+  });
+
+  it("uses the normal Recorder to capture the first transcript after installing Whisper", async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem("speakex.first-steps");
+    let installed = false;
+    let finishInstall = () => {};
+    settingsMocks.getTranscriptionProviderReadiness.mockImplementation(async () =>
+      installed ? "ready" : "missingLocalModel"
+    );
+    settingsMocks.installWhisperModel.mockImplementation(async (_model, onProgress) => {
+      onProgress({ downloadedBytes: 25, totalBytes: 100 });
+      await new Promise<void>((resolve) => { finishInstall = resolve; });
+      installed = true;
+    });
+    const firstLaunch = render(Page);
+    expect(await screen.findByRole("heading", { name: "First steps" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Record a test" })).toBeNull();
+    expect(recordingMocks.startRecording).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Install Whisper Base" }));
+    expect(await screen.findByRole("progressbar", { name: "Whisper model download" })).toHaveValue(25);
+    expect(screen.queryByRole("button", { name: "Record a test" })).toBeNull();
+    finishInstall();
+
+    await user.click(await screen.findByRole("button", { name: "Record a test" }));
+    const stop = await screen.findByRole("button", { name: "Stop and transcribe with Local Whisper" });
+    await waitFor(() => expect(stop).toHaveFocus());
+    expect(screen.queryByRole("heading", { name: "First steps" })).toBeNull();
+    await user.click(stop);
+
+    expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("Transcript ready");
+    expect(transcriptionMocks.runCompletedRecordingTranscription).toHaveBeenCalledWith(
+      "session-1", { kind: "transcribe", expectedProvider: "local-whisper" }
+    );
+    await user.click(screen.getByRole("button", { name: "Continue first steps" }));
+    expect(screen.getByRole("heading", { name: "First steps" })).toHaveFocus();
+    expect(screen.getByText("First transcript complete.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("textbox", { name: "Transcript" })).toHaveValue("Transcript ready");
+
+    firstLaunch.unmount();
+    render(Page);
+    expect(screen.queryByRole("heading", { name: "First steps" })).toBeNull();
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
+    await user.click(screen.getByRole("button", { name: "Open First steps" }));
+    expect(await screen.findByText("First transcript complete.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Record a test" })).toBeNull();
+  });
+
+  it("opens cloud setup from First steps and lets the user defer the checklist", async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem("speakex.first-steps");
+    render(Page);
+    await user.click(await screen.findByRole("button", { name: "Use a cloud provider" }));
+    const provider = screen.getByLabelText("Provider");
+    expect(provider).toHaveFocus();
+    await user.selectOptions(provider, "openai");
+    expect(await screen.findByLabelText("OpenAI API key")).toBeVisible();
+    await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
+    expect(await screen.findByRole("heading", { name: "First steps" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Configure OpenAI" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Set up later" }));
+    expect(screen.queryByRole("heading", { name: "First steps" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start recording" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Configure OpenAI" })).toHaveFocus();
+  });
+
+  it("guides optional shortcut setup and only requests paste access on demand", async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem("speakex.first-steps");
+    settingsMocks.getAutoPastePermission.mockResolvedValue("needsPermission");
+    shortcutMocks.testRecordingShortcut.mockResolvedValue(undefined);
+    render(Page);
+    await user.click(await screen.findByRole("button", { name: "Set up shortcut" }));
+    expect(screen.getByRole("heading", { name: "Shortcuts" })).toBeVisible();
+    const shortcut = screen.getByRole("button", { name: "Recording shortcut" });
+    expect(shortcut).toHaveFocus();
+    await fireEvent.keyDown(shortcut, { key: "k", code: "KeyK", ctrlKey: true, altKey: true });
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
+    await waitFor(() => expect(shortcutMocks.applyRecordingShortcut).toHaveBeenCalled());
+    await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
+    await user.click(await screen.findByRole("button", { name: "Test shortcut" }));
+    shortcutMocks.testRecordingShortcut.mock.calls[0][0]("received");
+    expect(await screen.findByText("Shortcut received from another app.")).toBeVisible();
+    expect(settingsMocks.requestAutoPastePermission).not.toHaveBeenCalled();
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalledWith(
+      expect.objectContaining({ pasteAfterShortcutRecording: true })
+    );
+
+    await user.click(screen.getByRole("button", { name: "Enable auto-paste" }));
+    await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pasteAfterShortcutRecording: true })
+    ));
+    expect(await screen.findByText(/copied to the clipboard until you allow keyboard access/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Allow keyboard access" }));
+    expect(settingsMocks.requestAutoPastePermission).toHaveBeenCalledOnce();
+    expect(recordingMocks.startRecording).not.toHaveBeenCalled();
   });
 
   it("renders the SpeakeX shell and navigates from recording to settings", async () => {

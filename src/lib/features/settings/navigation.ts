@@ -50,6 +50,10 @@ export const settingsControls = {
     section: "preferences", label: "Auto-copy transcript", controlId: "auto-copy-transcript",
     description: "Copy to clipboard after transcription"
   },
+  firstSteps: {
+    section: "preferences", label: "First steps", controlId: "open-first-steps",
+    description: "Open the Recorder setup checklist", keywords: "onboarding welcome microphone model"
+  },
   saveHistory: {
     section: "preferences", label: "Save history", controlId: "save-transcript-history",
     description: "Keep a local record of all transcripts", keywords: "retention storage"
