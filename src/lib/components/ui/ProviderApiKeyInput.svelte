@@ -44,8 +44,15 @@
   }
 
   .key-field:focus-within {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
+    border-color: var(--focus);
+    box-shadow: inset 0 0 0 1px var(--focus);
+  }
+
+  @media (forced-colors: active) {
+    .key-field:focus-within {
+      outline: 1px solid Highlight;
+      outline-offset: -2px;
+    }
   }
 
   input {
