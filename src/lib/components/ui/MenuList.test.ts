@@ -46,3 +46,39 @@ it("opens into the larger space inside its scrolling container", async () => {
     container.remove();
   }
 });
+
+it("finds options by typing and only applies a change on selection", async () => {
+  const user = userEvent.setup();
+  const onSelect = vi.fn();
+  render(MenuList, {
+    props: {
+      label: "Language",
+      value: "auto",
+      options: [
+        { value: "auto", label: "Auto-detect" },
+        { value: "ja-disabled", label: "Japanese (unavailable)", disabled: true },
+        { value: "ja", label: "Japanese" },
+        { value: "jv", label: "Javanese" }
+      ],
+      onSelect
+    }
+  });
+
+  const trigger = screen.getByRole("button", { name: "Language" });
+  await user.tab();
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("option", { name: "Auto-detect", selected: true })).toHaveFocus();
+  await user.keyboard("jj");
+  expect(screen.getByRole("option", { name: "Javanese" })).toHaveFocus();
+  await user.keyboard("ap");
+  expect(screen.getByRole("option", { name: "Japanese" })).toHaveFocus();
+  expect(onSelect).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}{Enter}{Enter}");
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(trigger).toHaveFocus();
+
+  await user.keyboard("{Enter}jav{Enter}");
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith("jv");
+  expect(trigger).toHaveFocus();
+});

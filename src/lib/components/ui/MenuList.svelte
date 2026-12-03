@@ -20,6 +20,8 @@
   let highlightedIndex = -1;
   let selectedIndex = -1;
   let selectedOption: { value: string; label: string; disabled?: boolean } | null = null;
+  let typeahead = "";
+  let lastTypedAt = 0;
 
   $: selectedIndex = options.findIndex((option) => option.value === value);
   $: selectedOption = selectedIndex >= 0 ? options[selectedIndex] : null;
@@ -122,6 +124,7 @@
   function closeMenu(restoreFocus = true) {
     isOpen = false;
     highlightedIndex = -1;
+    typeahead = "";
 
     if (restoreFocus) {
       triggerElement?.focus();
@@ -138,7 +141,7 @@
   }
 
   function selectOption(nextValue: string) {
-    onSelect(nextValue);
+    if (nextValue !== value) onSelect(nextValue);
     closeMenu();
   }
 
@@ -161,7 +164,30 @@
     }
   }
 
+  function focusMatchingOption(event: KeyboardEvent, index: number) {
+    const key = event.key.toLocaleLowerCase();
+    const previous = event.timeStamp - lastTypedAt < 500 ? typeahead : "";
+    typeahead = previous === key ? key : previous + key;
+    lastTypedAt = event.timeStamp;
+
+    const start = typeahead === key ? index + 1 : index;
+    for (let offset = 0; offset < options.length; offset += 1) {
+      const matchIndex = (start + offset) % options.length;
+      const option = options[matchIndex];
+      if (!option.disabled && option.label.toLocaleLowerCase().startsWith(typeahead)) {
+        optionElements[matchIndex]?.focus();
+        break;
+      }
+    }
+  }
+
   function handleOptionKeydown(event: KeyboardEvent, index: number) {
+    if (event.key.length === 1 && event.key !== " " && !event.isComposing &&
+        !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      focusMatchingOption(event, index);
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       const nextIndex = getNextEnabledIndex(index, 1);
