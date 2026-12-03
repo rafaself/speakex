@@ -306,7 +306,7 @@
   }
 
   .menu-option-check {
-    color: var(--accent);
+    color: var(--ink);
     flex-shrink: 0;
   }
 </style>

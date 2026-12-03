@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import NavigationIcon from "$lib/components/ui/NavigationIcon.svelte";
   import {
     findSettings,
     settingsSections,
@@ -79,7 +80,10 @@
             query = "";
             onSelectSection(item.id);
           }}
-        >{item.label}</button>
+        >
+          <NavigationIcon name={item.id} selected={section === item.id} />
+          <span>{item.label}</span>
+        </button>
       {/each}
     </nav>
 
@@ -148,7 +152,7 @@
   }
 
   input:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 
@@ -193,12 +197,20 @@
     overflow-wrap: anywhere;
   }
 
-  button:hover,
-  button.active {
+  nav button {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  button:hover {
     background: var(--navigation-hover);
+    color: var(--ink);
   }
 
   button.active {
+    background: var(--selected);
     color: var(--ink);
     font-weight: 600;
   }
@@ -279,7 +291,7 @@
   }
 
   h2:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 0.3rem;
     border-radius: 0.2rem;
   }

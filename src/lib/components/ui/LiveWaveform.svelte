@@ -137,7 +137,7 @@
     z-index: -1;
     width: 100%;
     height: 100%;
-    color: var(--accent);
+    color: var(--muted);
     pointer-events: none;
   }
 </style>

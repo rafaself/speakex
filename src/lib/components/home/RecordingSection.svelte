@@ -546,7 +546,7 @@
   .capture-footer { padding: 0.2rem 0.65rem; border-radius: 999px; }
 
   .install-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem; font-size: 0.8rem; color: var(--muted); }
-  .install-progress progress { width: min(12rem, 43vw); height: 0.55rem; accent-color: var(--accent); }
+  .install-progress progress { width: min(12rem, 43vw); height: 0.55rem; accent-color: var(--ink); }
 
   .shortcut { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.25rem; }
   kbd {
@@ -618,7 +618,7 @@
     outline-offset: -2px;
   }
 
-  .copy-feedback { color: var(--accent); font-size: 0.82rem; }
+  .copy-feedback { color: var(--success); font-size: 0.82rem; }
   .document .error-note { margin-bottom: 0.6rem; }
   .confirmation {
     padding: 0.8rem 1rem;

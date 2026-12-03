@@ -320,6 +320,31 @@ describe("+page integration", () => {
     expect(settingsNavigation().getByRole("button", { name: "Transcription" })).toHaveAttribute("aria-current", "page");
   });
 
+  it("fills only the selected icon in each sidebar when navigation changes", async () => {
+    const user = userEvent.setup();
+    render(Page);
+
+    const expectFilledSelection = (navigation: ReturnType<typeof within>, selected: string) => {
+      const current = navigation.getByRole("button", { name: selected });
+      expect(current).toHaveAttribute("aria-current", "page");
+
+      for (const button of navigation.getAllByRole("button")) {
+        const icon = button.querySelector("svg");
+        expect(icon).toHaveAttribute("aria-hidden", "true");
+        expect(icon).toHaveAttribute("fill", button === current ? "currentColor" : "none");
+      }
+    };
+
+    expectFilledSelection(workspaceNavigation(), "Recorder");
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    expectFilledSelection(workspaceNavigation(), "History");
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    expectFilledSelection(workspaceNavigation(), "Settings");
+    expectFilledSelection(settingsNavigation(), "Transcription");
+    await user.click(settingsNavigation().getByRole("button", { name: "Appearance" }));
+    expectFilledSelection(settingsNavigation(), "Appearance");
+  });
+
   it("opens and focuses a setting from a keyboard search without changing its value", async () => {
     const user = userEvent.setup();
     render(Page);

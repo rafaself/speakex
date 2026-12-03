@@ -497,7 +497,7 @@
   .setting-control progress {
     display: block;
     width: 100%;
-    accent-color: var(--accent);
+    accent-color: var(--ink);
   }
 
   .setting-select {
@@ -523,7 +523,7 @@
   }
 
   .setting-select:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 
@@ -536,12 +536,12 @@
   }
 
   .primary-pill {
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--ink);
+    color: var(--canvas);
   }
 
   .primary-pill:hover:not(:disabled) {
-    background: var(--accent-hover);
+    background: var(--muted);
   }
 
   .primary-pill:disabled {
@@ -602,7 +602,7 @@
   .shortcut-capture:focus-visible,
   .shortcut-capture.shortcut-capture-active {
     outline: none;
-    border-color: var(--accent);
+    border-color: var(--focus);
     background: var(--selected);
     box-shadow: 0 0 0 3px var(--selected);
   }
@@ -667,7 +667,7 @@
   }
 
   .toggle.toggle-on {
-    background: var(--accent);
+    background: var(--ink);
   }
 
   .toggle-thumb {
@@ -682,7 +682,7 @@
   }
 
   .toggle-thumb.thumb-on {
-    background: var(--on-accent);
+    background: var(--canvas);
     left: 22px;
   }
 </style>
