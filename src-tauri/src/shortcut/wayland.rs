@@ -6,43 +6,22 @@ use super::{
 use crate::app_settings::{
     load_recording_shortcut, set_wayland_shortcut_enabled, wayland_shortcut_enabled,
 };
-use std::{
-    collections::HashMap,
-    ffi::OsString,
-    fs,
-    future::poll_fn,
-    io::{self, Read, Write},
-    path::{Path, PathBuf},
-    pin::Pin,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc,
-    },
-    task::Poll,
-    time::Duration,
+use crate::linux_portal::{
+    close_object, connect, create_session, desktop_proxy, handle_token, request, PortalError,
+    Response, DESKTOP, SESSION,
 };
+use std::{collections::HashMap, future::poll_fn, pin::Pin, sync::atomic::Ordering, task::Poll};
 use tauri::{async_runtime, AppHandle, Emitter, Manager, Runtime};
 use zbus::{
     export::futures_core::Stream,
-    proxy::{CacheProperties, SignalStream},
-    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Value},
+    zvariant::{OwnedObjectPath, Value},
     Connection, Proxy,
 };
 
-const DESKTOP: &str = "org.freedesktop.portal.Desktop";
-const DESKTOP_PATH: &str = "/org/freedesktop/portal/desktop";
 const GLOBAL: &str = "org.freedesktop.portal.GlobalShortcuts";
-const SESSION: &str = "org.freedesktop.portal.Session";
-const REQUEST: &str = "org.freedesktop.portal.Request";
-const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 const SHORTCUT_ID: &str = "toggle-recording";
 const STATUS_EVENT: &str = "recording-shortcut-changed";
-const MANAGED_ENTRY_HEADER: &str =
-    "[Desktop Entry]\nType=Application\nName=SpeakeX\nX-SpeakeX-Managed=true\n";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
-static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
-type Response = HashMap<String, OwnedValue>;
 type ShortcutDescription = (String, Response);
 
 pub(super) struct Session {
@@ -199,12 +178,17 @@ pub(super) async fn apply<R: Runtime>(
         }
         Err(error) => {
             let (state, detail) = match error {
-                RegistrationError::Cancelled => (
+                PortalError::Cancelled => (
                     RecordingShortcutState::SetupRequired,
                     "Desktop shortcut setup was cancelled. Enable it to try again.".into(),
                 ),
-                RegistrationError::Unavailable(detail) => {
-                    (RecordingShortcutState::Unavailable, detail)
+                PortalError::Unavailable(detail) => (RecordingShortcutState::Unavailable, detail),
+                PortalError::Bus(error) => {
+                    eprintln!("Wayland shortcut portal request failed: {error}");
+                    (
+                        RecordingShortcutState::Unavailable,
+                        "The desktop could not enable global shortcuts. Try again or use the Recorder or tray.".into(),
+                    )
                 }
             };
             publish(
@@ -243,34 +227,13 @@ fn status(
     }
 }
 
-#[derive(Debug)]
-enum RegistrationError {
-    Cancelled,
-    Unavailable(String),
-}
-
-impl From<zbus::Error> for RegistrationError {
-    fn from(error: zbus::Error) -> Self {
-        eprintln!("Wayland shortcut portal request failed: {error}");
-        Self::Unavailable(
-            "The desktop could not enable global shortcuts. Try again or use the Recorder or tray."
-                .into(),
-        )
-    }
-}
-
 async fn register<R: Runtime>(
     app: &AppHandle<R>,
     canonical: String,
     source: RecordingShortcutSource,
     requested: Option<String>,
-) -> Result<(Session, String), RegistrationError> {
-    let connection = zbus::connection::Builder::session()?
-        .method_timeout(Duration::from_secs(10))
-        .build()
-        .await?;
-    register_app_identity(app, &connection).await?;
-
+) -> Result<(Session, String), PortalError> {
+    let connection = connect(app).await?;
     let global = desktop_proxy(&connection, GLOBAL).await?;
     let _version: u32 = global.get_property("version").await?;
     let mut signals = global.receive_all_signals().await?;
@@ -285,20 +248,7 @@ async fn register<R: Runtime>(
         .receive_signal_with_args("NameOwnerChanged", &[(0, DESKTOP)])
         .await?;
 
-    let token = handle_token();
-    let session_token = format!("{token}_session");
-    let options = HashMap::from([
-        ("handle_token", Value::from(token.as_str())),
-        ("session_handle_token", Value::from(session_token.as_str())),
-    ]);
-    let mut response = request(&connection, &global, "CreateSession", &token, &(options,)).await?;
-    let session_path = response
-        .remove("session_handle")
-        .and_then(|value| String::try_from(value).ok())
-        .and_then(|path| OwnedObjectPath::try_from(path).ok())
-        .ok_or_else(|| {
-            RegistrationError::Unavailable("The desktop did not create a shortcut session.".into())
-        })?;
+    let session_path = create_session(&connection, &global).await?;
     let native_session = Proxy::new(&connection, DESKTOP, session_path.as_str(), SESSION).await?;
 
     let binding = async {
@@ -327,12 +277,12 @@ async fn register<R: Runtime>(
             .and_then(|value| Vec::<ShortcutDescription>::try_from(value).ok())
             .and_then(assigned_trigger)
             .ok_or_else(|| {
-                RegistrationError::Unavailable(
+                PortalError::Unavailable(
                     "The desktop did not assign a recording shortcut. Try a different combination."
                         .into(),
                 )
             })?;
-        Ok::<_, RegistrationError>((closed, actual))
+        Ok::<_, PortalError>((closed, actual))
     }
     .await;
 
@@ -441,232 +391,6 @@ async fn register<R: Runtime>(
     ))
 }
 
-async fn desktop_proxy(
-    connection: &Connection,
-    interface: &'static str,
-) -> zbus::Result<Proxy<'static>> {
-    zbus::proxy::Builder::new(connection)
-        .destination(DESKTOP)?
-        .path(DESKTOP_PATH)?
-        .interface(interface)?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await
-}
-
-fn handle_token() -> String {
-    format!("speakex_{}", NEXT_HANDLE.fetch_add(1, Ordering::Relaxed))
-}
-
-fn request_path(sender: &str, token: &str) -> String {
-    format!(
-        "/org/freedesktop/portal/desktop/request/{}/{token}",
-        sender.trim_start_matches(':').replace('.', "_")
-    )
-}
-
-async fn request(
-    connection: &Connection,
-    proxy: &Proxy<'_>,
-    method: &str,
-    token: &str,
-    arguments: &(impl serde::Serialize + DynamicType + Sync),
-) -> Result<Response, RegistrationError> {
-    let sender = connection.unique_name().ok_or_else(|| {
-        RegistrationError::Unavailable("The desktop session bus is unavailable.".into())
-    })?;
-    let path = request_path(sender.as_str(), token);
-    let request_proxy = Proxy::new(connection, DESKTOP, path.as_str(), REQUEST).await?;
-    let mut responses = request_proxy.receive_signal("Response").await?;
-    let returned_path: OwnedObjectPath = proxy.call(method, arguments).await?;
-    if returned_path.as_str() != path {
-        close_object(connection, returned_path.as_str(), REQUEST).await;
-        return Err(RegistrationError::Unavailable(
-            "The desktop returned an unexpected shortcut request.".into(),
-        ));
-    }
-
-    let Some(message) = first_response(&mut responses).await else {
-        close_object(connection, path.as_str(), REQUEST).await;
-        return Err(RegistrationError::Unavailable(
-            "Desktop shortcut setup timed out. Enable it to try again.".into(),
-        ));
-    };
-    let (code, results) = message.body().deserialize::<(u32, Response)>()?;
-    match code {
-        0 => Ok(results),
-        1 => Err(RegistrationError::Cancelled),
-        _ => Err(RegistrationError::Unavailable(
-            "The desktop declined the global shortcut. Try again or use the Recorder or tray."
-                .into(),
-        )),
-    }
-}
-
-async fn first_response(responses: &mut SignalStream<'_>) -> Option<zbus::Message> {
-    let (stop_timer, timer) = mpsc::channel::<()>();
-    let (elapsed, mut expiration) = async_runtime::channel(1);
-    async_runtime::spawn_blocking(move || {
-        if timer.recv_timeout(REQUEST_TIMEOUT) == Err(mpsc::RecvTimeoutError::Timeout) {
-            let _ = elapsed.blocking_send(());
-        }
-    });
-    let response = poll_fn(|cx| {
-        if expiration.poll_recv(cx).is_ready() {
-            return Poll::Ready(None);
-        }
-        Pin::new(&mut *responses).poll_next(cx)
-    })
-    .await;
-    drop(stop_timer);
-    response
-}
-
-async fn close_object(connection: &Connection, path: &str, interface: &str) {
-    let _ = connection
-        .call_method(Some(DESKTOP), path, Some(interface), "Close", &())
-        .await;
-}
-
-async fn register_app_identity<R: Runtime>(
-    app: &AppHandle<R>,
-    connection: &Connection,
-) -> Result<(), RegistrationError> {
-    let registry = desktop_proxy(connection, REGISTRY).await?;
-    let _: u32 = match registry.get_property("version").await {
-        Ok(version) => version,
-        Err(zbus::Error::MethodError(name, _, _))
-            if matches!(
-                name.as_str(),
-                "org.freedesktop.DBus.Error.UnknownInterface"
-                    | "org.freedesktop.DBus.Error.UnknownProperty"
-            ) =>
-        {
-            return Ok(())
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let app_id = &app.config().identifier;
-    ensure_desktop_entry(app, app_id).map_err(|error| {
-        eprintln!("failed to register SpeakeX desktop entry: {error}");
-        RegistrationError::Unavailable("SpeakeX could not register its desktop launcher. Check your local applications directory and try again.".into())
-    })?;
-    let options: HashMap<&str, Value<'_>> = HashMap::new();
-    registry
-        .call::<_, _, ()>("Register", &(app_id.as_str(), options))
-        .await?;
-    Ok(())
-}
-
-fn ensure_desktop_entry<R: Runtime>(app: &AppHandle<R>, app_id: &str) -> io::Result<()> {
-    if !app_id.contains('.')
-        || !app_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid desktop application ID",
-        ));
-    }
-    let data_dir = app.path().data_dir().map_err(io::Error::other)?;
-    let filename = format!("{app_id}.desktop");
-    let applications = data_dir.join("applications");
-    let local_path = applications.join(&filename);
-    let data_dirs = std::env::var_os("XDG_DATA_DIRS")
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| OsString::from("/usr/local/share:/usr/share"));
-    if std::env::split_paths(&data_dirs)
-        .any(|dir| dir.join("applications").join(&filename).is_file())
-    {
-        return Ok(());
-    }
-    let executable = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .map(Ok)
-        .unwrap_or_else(std::env::current_exe)?;
-    let exec = desktop_exec(&executable)?;
-    let entry = format!("{MANAGED_ENTRY_HEADER}Exec={exec}\nNoDisplay=true\nTerminal=false\n");
-    write_desktop_entry(&local_path, &entry)
-}
-
-fn write_desktop_entry(path: &Path, entry: &str) -> io::Result<()> {
-    let applications = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    fs::create_dir_all(applications)?;
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_file() => return Ok(()),
-        Ok(_) => {
-            let mut previous = String::new();
-            let previous_file = fs::File::open(path)?;
-            if previous_file
-                .take(16 * 1024)
-                .read_to_string(&mut previous)
-                .is_err()
-                || !previous.starts_with(MANAGED_ENTRY_HEADER)
-                || previous == entry
-            {
-                return Ok(());
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return write_new_entry(path, entry)
-        }
-        Err(error) => return Err(error),
-    }
-
-    let temporary = applications.join(format!(
-        ".speakex-{}-{}.desktop",
-        std::process::id(),
-        handle_token()
-    ));
-    write_new_entry(&temporary, entry)?;
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(temporary);
-        return Err(error);
-    }
-    Ok(())
-}
-
-fn write_new_entry(path: &Path, entry: &str) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    if let Err(error) = file.write_all(entry.as_bytes()) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(error);
-    }
-    Ok(())
-}
-
-fn desktop_exec(executable: &Path) -> io::Result<String> {
-    let path = executable
-        .to_str()
-        .filter(|path| !path.chars().any(char::is_control))
-        .filter(|_| executable.is_absolute())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid desktop executable path",
-            )
-        })?;
-    let mut quoted = String::from("\"");
-    for character in path.chars() {
-        match character {
-            '\\' => quoted.push_str(r"\\\\"),
-            '"' | '$' | '`' => {
-                quoted.push_str(r"\\");
-                quoted.push(character);
-            }
-            '%' => quoted.push_str("%%"),
-            _ => quoted.push(character),
-        }
-    }
-    quoted.push('"');
-    Ok(quoted)
-}
-
 fn assigned_trigger(shortcuts: Vec<ShortcutDescription>) -> Option<String> {
     shortcuts
         .into_iter()
@@ -739,14 +463,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requests_listen_to_the_exact_path_before_calling_the_portal() {
-        assert_eq!(
-            request_path(":1.42", "speakex_7"),
-            "/org/freedesktop/portal/desktop/request/1_42/speakex_7"
-        );
-    }
-
-    #[test]
     fn converts_native_shortcut_preferences_to_xdg_keysyms() {
         assert_eq!(
             preferred_trigger(&parse_shortcut("Ctrl+Alt+S").unwrap().into_string()).as_deref(),
@@ -784,37 +500,5 @@ mod tests {
             assigned_trigger(descriptions).as_deref(),
             Some("Ctrl+Alt+P")
         );
-    }
-
-    #[test]
-    fn desktop_entry_escapes_fields_and_reserved_exec_characters() {
-        assert_eq!(
-            desktop_exec(Path::new("/tmp/SpeakeX beta%25")).unwrap(),
-            "\"/tmp/SpeakeX beta%%25\""
-        );
-        assert!(desktop_exec(Path::new("/tmp/speakex\nName=Other")).is_err());
-    }
-    #[test]
-    fn updates_only_launchers_managed_by_speakex() {
-        let dir = std::env::temp_dir().join(format!(
-            "speakex-desktop-test-{}-{}",
-            std::process::id(),
-            handle_token()
-        ));
-        let path = dir.join("com.rafaself.speakex.desktop");
-        let original = format!("{MANAGED_ENTRY_HEADER}Exec=\"/tmp/speakex\"\n");
-        let updated = format!("{MANAGED_ENTRY_HEADER}Exec=\"/new/speakex\"\n");
-        write_desktop_entry(&path, &original).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), original);
-        write_desktop_entry(&path, &updated).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
-        let differently_named = original.replace("SpeakeX", "SpeakEx");
-        fs::write(&path, &differently_named).unwrap();
-        write_desktop_entry(&path, &updated).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), differently_named);
-        fs::write(&path, "Custom launcher").unwrap();
-        write_desktop_entry(&path, &updated).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "Custom launcher");
-        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -3,6 +3,8 @@ mod app_settings;
 mod commands;
 pub mod history_database;
 pub mod history_repository;
+#[cfg(target_os = "linux")]
+mod linux_portal;
 mod notifications;
 pub mod recorder;
 mod recording_audio;
