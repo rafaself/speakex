@@ -150,12 +150,16 @@ function createStoppedRecording(sessionId: string) {
 const workspaceNavigation = () => within(screen.getByRole("navigation", { name: "Workspace" }));
 const settingsNavigation = () => within(screen.getByRole("navigation", { name: "Settings sections" }));
 
-async function chooseWizardOption(user: UserEvent, label: string, option: string | RegExp) {
+async function openOptionMenu(user: UserEvent, label: string) {
   const trigger = await screen.findByRole("button", { name: label });
   await waitFor(() => expect(trigger).toBeEnabled());
   await user.click(trigger);
-  const menu = await screen.findByRole("listbox", { name: label });
-  await user.click(within(menu).getByRole("option", { name: option }));
+  return within(await screen.findByRole("listbox", { name: label }));
+}
+
+async function chooseMenuOption(user: UserEvent, label: string, option: string) {
+  const menu = await openOptionMenu(user, label);
+  await user.click(menu.getByRole("option", { name: option }));
 }
 
 describe("+page integration", () => {
@@ -344,7 +348,7 @@ describe("+page integration", () => {
     const microphoneHeading = await screen.findByRole("heading", { name: "Let’s hear your voice" });
     await waitFor(() => expect(microphoneHeading).toHaveFocus());
     expect(screen.getByRole("button", { name: "Input device" })).toHaveTextContent("System default · USB Mic");
-    await chooseWizardOption(user, "Input device", "USB Mic");
+    await chooseMenuOption(user, "Input device", "USB Mic");
     expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ selectedMicrophone: "USB Mic" }));
     await user.click(screen.getByRole("button", { name: "Start recording" }));
     const stop = await screen.findByRole("button", { name: "Stop and transcribe" });
@@ -393,11 +397,11 @@ describe("+page integration", () => {
 
     let page = render(Page);
     await user.click(await screen.findByRole("radio", { name: /Cloud transcription/ }));
-    await chooseWizardOption(user, "Provider", "OpenAI");
+    await chooseMenuOption(user, "Provider", "OpenAI");
     expect(await screen.findByLabelText("OpenAI API key")).toBeVisible();
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-    await chooseWizardOption(user, "Provider", "OpenRouter");
-    await chooseWizardOption(user, "Model", "Gemini 3.5 Transcribe");
+    await chooseMenuOption(user, "Provider", "OpenRouter");
+    await chooseMenuOption(user, "Model", "Gemini 3.5 Transcribe");
     await user.type(await screen.findByLabelText("OpenRouter API key"), "secret-test-key");
     await user.click(screen.getByRole("button", { name: "Save key & continue" }));
     expect(await screen.findByText("SpeakeX could not save the API key in the OS keychain.")).toBeVisible();
@@ -619,7 +623,7 @@ describe("+page integration", () => {
 
   it("changes the theme across the workspace and restores it when the page reopens", async () => {
     const user = userEvent.setup();
-    const theme = () => screen.getByRole("combobox", { name: "Theme" });
+    const theme = () => screen.getByRole("button", { name: "Theme" });
     const page = render(Page);
 
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
@@ -627,7 +631,12 @@ describe("+page integration", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "theme{Enter}");
     expect(theme()).toHaveFocus();
 
-    await user.selectOptions(theme(), "light");
+    await user.keyboard("{Enter}");
+    const menu = within(await screen.findByRole("listbox", { name: "Theme" }));
+    expect(menu.getByRole("option", { name: "Dark", selected: true })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(theme()).toHaveAccessibleDescription("Light");
+    expect(theme()).toHaveFocus();
     await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
 
@@ -636,9 +645,9 @@ describe("+page integration", () => {
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
     await user.click(settingsNavigation().getByRole("button", { name: "Appearance" }));
-    expect(theme()).toHaveValue("light");
+    expect(theme()).toHaveAccessibleDescription("Light");
 
-    await user.selectOptions(theme(), "dark");
+    await chooseMenuOption(user, "Theme", "Dark");
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
     expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
   });
@@ -658,7 +667,7 @@ describe("+page integration", () => {
 
     await user.type(search, "api key{Enter}");
     expect(screen.getByRole("heading", { name: "Transcription" })).toHaveFocus();
-    expect(screen.getByLabelText("Provider")).toHaveValue("local-whisper");
+    expect(screen.getByRole("button", { name: "Provider" })).toHaveAccessibleDescription("Local Whisper");
     expect(secretStoreMocks.saveProviderApiKey).not.toHaveBeenCalled();
     expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
   });
@@ -903,28 +912,30 @@ describe("+page integration", () => {
     const firstLaunch = render(Page);
     const openSettings = () =>
       user.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Settings" }));
-    const language = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Language" });
-    const languageValues = () => Array.from(language().options, (option) => option.value);
-    const provider = () => screen.getByRole("combobox", { name: "Provider" });
+    const language = () => screen.getByRole("button", { name: "Language" });
+    const languageLabels = (menu: Awaited<ReturnType<typeof openOptionMenu>>) =>
+      menu.getAllByRole("option").map((option) => option.textContent?.trim());
 
     await openSettings();
-    await waitFor(() => {
-      expect(language()).toHaveValue("auto");
-      expect(language().options[0]).toHaveTextContent("Auto-detect (Japanese)");
-      expect(languageValues()).toEqual(["auto", "en", "ja", "es"]);
-    });
-    await user.selectOptions(language(), "ja");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "tiny-q5_1");
-    expect(languageValues()).toEqual(["auto", "en", "ja", "es"]);
-    expect(language()).toHaveValue("ja");
+    await waitFor(() => expect(language()).toHaveAccessibleDescription("Auto-detect (Japanese)"));
+    const whisperLanguages = ["Auto-detect (Japanese)", "English", "Japanese", "Spanish"];
+    let menu = await openOptionMenu(user, "Language");
+    expect(languageLabels(menu)).toEqual(whisperLanguages);
+    await user.keyboard("jap{Enter}");
+    await chooseMenuOption(user, "Model", "Whisper Tiny");
+    menu = await openOptionMenu(user, "Language");
+    expect(languageLabels(menu)).toEqual(whisperLanguages);
+    expect(menu.getByRole("option", { name: "Japanese", selected: true })).toHaveFocus();
+    await user.keyboard("{Escape}");
 
-    await user.selectOptions(provider(), "openai");
-    expect(language()).toHaveValue("auto");
-    expect(languageValues()).toEqual(["auto", "en-US", "pt-BR"]);
-    await user.selectOptions(language(), "pt-BR");
-    await user.selectOptions(provider(), "local-whisper");
+    await chooseMenuOption(user, "Provider", "OpenAI");
+    expect(language()).toHaveAccessibleDescription("Auto-detect (Japanese)");
+    menu = await openOptionMenu(user, "Language");
+    expect(languageLabels(menu)).toEqual(["Auto-detect (Japanese)", "English (US)", "Português (Brasil)"]);
+    await user.click(menu.getByRole("option", { name: "Português (Brasil)" }));
+    await chooseMenuOption(user, "Provider", "Local Whisper");
     await waitFor(() => {
-      expect(language()).toHaveValue("ja");
+      expect(language()).toHaveAccessibleDescription("Japanese");
       expect(stored).toMatchObject({
         transcription_provider: "local-whisper",
         default_language: "pt-BR",
@@ -936,10 +947,10 @@ describe("+page integration", () => {
     firstLaunch.unmount();
     render(Page);
     await openSettings();
-    await waitFor(() => expect(language()).toHaveValue("ja"));
+    await waitFor(() => expect(language()).toHaveAccessibleDescription("Japanese"));
 
-    await user.selectOptions(provider(), "openai");
-    expect(language()).toHaveValue("pt-BR");
+    await chooseMenuOption(user, "Provider", "OpenAI");
+    expect(language()).toHaveAccessibleDescription("Português (Brasil)");
   });
 
   it("starts and discards a recording from the recording screen", async () => {
@@ -1060,7 +1071,7 @@ describe("+page integration", () => {
     await user.click(start);
     await screen.findByRole("button", { name: "Stop and transcribe with Local Whisper" });
     await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
-    await user.selectOptions(await screen.findByLabelText("Provider"), "");
+    await chooseMenuOption(user, "Provider", "Local recording only");
     await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
     await user.click(await screen.findByRole("button", { name: "Stop recording" }));
 
@@ -1102,7 +1113,7 @@ describe("+page integration", () => {
     expect(await screen.findByRole("textbox", { name: "Transcript" })).toHaveValue("Transcript ready");
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    await user.selectOptions(screen.getByLabelText("Provider"), "openai");
+    await chooseMenuOption(user, "Provider", "OpenAI");
     expect(await screen.findByLabelText("OpenAI API key saved")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Recorder" }));
 
@@ -1138,10 +1149,10 @@ describe("+page integration", () => {
     render(Page);
 
     await user.click(await screen.findByRole("button", { name: "Settings" }));
-    await user.selectOptions(screen.getByLabelText("Provider"), "openrouter");
-    const model = await screen.findByLabelText("Model");
-    expect(model).toHaveValue("openai/gpt-transcribe");
-    await user.selectOptions(model, "google/gemini-3.5-transcribe");
+    await chooseMenuOption(user, "Provider", "OpenRouter");
+    const model = await screen.findByRole("button", { name: "Model" });
+    expect(model).toHaveAccessibleDescription("GPT Transcribe");
+    await chooseMenuOption(user, "Model", "Gemini 3.5 Transcribe");
     await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(
       expect.objectContaining({ provider: "openrouter", openRouterModel: "google/gemini-3.5-transcribe" })
     ));
@@ -1193,9 +1204,9 @@ describe("+page integration", () => {
 
     await user.click(screen.getByRole("button", { name: "Change provider" }));
     expect(screen.queryByLabelText(/API key/iu)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Provider")).toHaveValue("local-whisper");
-    expect(screen.getByLabelText("Model")).toHaveValue("base-q5_1");
-    await user.selectOptions(screen.getByLabelText("Model"), "tiny-q5_1");
+    expect(screen.getByRole("button", { name: "Provider" })).toHaveAccessibleDescription("Local Whisper");
+    expect(screen.getByRole("button", { name: "Model" })).toHaveAccessibleDescription("Whisper Base");
+    await chooseMenuOption(user, "Model", "Whisper Tiny");
     await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
     await user.click(await screen.findByRole("button", { name: "Install Whisper Tiny" }));
     expect(await screen.findByRole("heading", { name: "Installing Whisper Tiny" })).toBeVisible();
@@ -1203,7 +1214,7 @@ describe("+page integration", () => {
     expect(screen.queryByRole("button", { name: "Start recording" })).not.toBeInTheDocument();
 
     await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
-    expect(screen.getByLabelText("Model")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
     expect(screen.getByText("Downloading model…")).toBeVisible();
     expect(screen.getByRole("progressbar", { name: "Whisper model download" })).toHaveValue(50);
     await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
@@ -1349,7 +1360,7 @@ describe("+page integration", () => {
 
     expect(screen.getByLabelText("Gemini API key saved")).toBeTruthy();
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Language" }), "pt-BR");
+    await chooseMenuOption(user, "Language", "Português (Brasil)");
 
     const updatedSettings = {
       ...persistedSettings,

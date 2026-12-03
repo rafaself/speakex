@@ -22,6 +22,8 @@ The app rail opens Recorder, History, and Settings. Settings keeps its section l
 
 Settings search uses static section labels, control labels, help text, and keywords from `src/lib/features/settings/navigation.ts`. Selecting a result opens the section and focuses the control when available or the section heading otherwise. Setting values, API keys, and diagnostic logs stay out of the search index.
 
+The provider, model, language, and theme pickers in Settings use the compact dropdown from First steps. It keeps keyboard focus inside the trigger, opens upward when space below is limited, and lets users type to jump to an option such as a Whisper language. The shared API key field has the same inset focus treatment.
+
 Settings → Appearance switches the whole workspace between Light and Dark. Dark is the default. The WebView remembers the selection locally, and components share palette variables from `src/app.css`. Both navigation sidebars use gray hover and selected fills, a visible keyboard focus outline, and a filled icon for the current item. Primary actions use foreground and background contrast. Warning, error, and success colors retain their meanings.
 
 The Recorder puts setup in the action area until the selected provider is ready. It can install the selected Whisper model directly or open a provider-specific API key dialog. Both use the Settings workspace's existing installer and keychain actions. Rust checks the saved provider and microphone when capture starts. If provider setup changes, the UI refreshes its readiness display. An active recording can still be stopped if provider readiness changes.

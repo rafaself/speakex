@@ -64,14 +64,23 @@
   export let onReapplyRecordingShortcut: () => void;
   export let onClearRecordingShortcut: () => void;
 
+  const themeOptions = [
+    { value: "light", label: "Light" },
+    { value: "dark", label: "Dark" }
+  ];
   const preferences = [
     { control: settingsControls.autoCopy, key: "autoCopy" },
     { control: settingsControls.saveHistory, key: "saveTranscriptionHistory" },
     { control: settingsControls.saveAudio, key: "saveAudioFiles" }
   ] as const;
 
+  $: providerOptions = [
+    { value: "", label: "Local recording only" },
+    ...transcriptionProviders.map(({ id, label }) => ({ value: id, label }))
+  ];
   $: selectedModelId = selectedTranscriptionModel(settingsDraft) ?? selectedProvider?.defaultModel;
   $: selectedModel = selectedProvider?.models.find((model) => model.id === selectedModelId);
+  $: modelOptions = selectedProvider?.models.map(({ id, label }) => ({ value: id, label })) ?? [];
   $: recordingShortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcutDraft);
   $: recordingShortcutHelperMessage =
     recordingShortcutCaptureFeedback !== ""
@@ -125,20 +134,15 @@
         <p class="setting-description">Use local Whisper, a cloud provider, or local recording only.</p>
       </div>
       <div class="setting-control">
-        <select
-          id={settingsControls.provider.controlId}
-          class="setting-select"
+        <MenuList
+          triggerId={settingsControls.provider.controlId}
+          label={settingsControls.provider.label}
           value={settingsDraft.provider ?? ""}
+          options={providerOptions}
           disabled={disableProviderSelection || transcriptionProviders.length === 0}
-          on:change={(event) => onUpdateProvider(
-            transcriptionProviders.find((provider) => provider.id === event.currentTarget.value)?.id ?? null
-          )}
-        >
-          <option value="">Local recording only</option>
-          {#each transcriptionProviders as provider (provider.id)}
-            <option value={provider.id}>{provider.label}</option>
-          {/each}
-        </select>
+          compact
+          onSelect={(value) => onUpdateProvider(transcriptionProviders.find((provider) => provider.id === value)?.id ?? null)}
+        />
         {#if providerCatalogError}
           <p class="status-copy">{providerCatalogError}</p>
         {/if}
@@ -153,19 +157,15 @@
             <p class="setting-description">Choose a model for {selectedProvider.label}.</p>
           </div>
           <div class="setting-control">
-            <select
-              id={settingsControls.model.controlId}
-              class="setting-select"
-              value={selectedModelId}
+            <MenuList
+              triggerId={settingsControls.model.controlId}
+              label={settingsControls.model.label}
+              value={selectedModelId ?? ""}
+              options={modelOptions}
               disabled={whisperModelDownload !== null}
-              on:change={(event) => (selectedProvider?.setup === "localModel"
-                ? onUpdateWhisperModel
-                : onUpdateOpenRouterModel)(event.currentTarget.value)}
-            >
-              {#each selectedProvider.models as model (model.id)}
-                <option value={model.id}>{model.label}</option>
-              {/each}
-            </select>
+              compact
+              onSelect={selectedProvider.setup === "localModel" ? onUpdateWhisperModel : onUpdateOpenRouterModel}
+            />
           </div>
         </div>
       {:else}
@@ -256,16 +256,14 @@
         <p class="setting-description">Set the language of your recordings or let the provider detect it.</p>
       </div>
       <div class="setting-control">
-        <select
-          class="setting-select"
-          id={settingsControls.language.controlId}
+        <MenuList
+          triggerId={settingsControls.language.controlId}
+          label={settingsControls.language.label}
           value={selectedLanguage}
-          on:change={(event) => onUpdateLanguage(event.currentTarget.value)}
-        >
-          {#each languageOptions as option (option.value)}
-            <option value={option.value}>{option.label}</option>
-          {/each}
-        </select>
+          options={languageOptions}
+          compact
+          onSelect={onUpdateLanguage}
+        />
       </div>
     </div>
   </div>
@@ -293,15 +291,14 @@
       <label class="setting-title" for={settingsControls.theme.controlId}>{settingsControls.theme.label}</label>
     </div>
     <div class="setting-control">
-      <select
-        id={settingsControls.theme.controlId}
-        class="setting-select theme-select"
+      <MenuList
+        triggerId={settingsControls.theme.controlId}
+        label={settingsControls.theme.label}
         value={theme}
-        on:change={(event) => onUpdateTheme(event.currentTarget.value === "light" ? "light" : "dark")}
-      >
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
+        options={themeOptions}
+        compact
+        onSelect={(value) => onUpdateTheme(value === "light" ? "light" : "dark")}
+      />
     </div>
   </div>
 {:else if section === "preferences"}
@@ -520,32 +517,9 @@
     min-width: 0;
   }
 
-
-  .setting-select {
-    width: 100%;
-    min-width: 0;
-    min-height: 2.35rem;
-    box-sizing: border-box;
-    border: 1px solid var(--field-border);
-    border-radius: 0.55rem;
-    background: var(--field);
-    color: var(--ink);
-  }
-
-  .setting-select {
-    padding: 0.5rem 0.65rem;
-    font: inherit;
-    font-size: 0.87rem;
-  }
-
-  .theme-select {
+  .theme-row .setting-control {
     width: 8rem;
     max-width: 100%;
-  }
-
-  .setting-select:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
   }
 
   .primary-pill,
