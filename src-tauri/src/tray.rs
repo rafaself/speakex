@@ -183,7 +183,7 @@ pub fn toggle_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     result
 }
 
-fn show_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| tauri::Error::AssetNotFound("main webview window".into()))?;

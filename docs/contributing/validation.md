@@ -41,6 +41,8 @@ For broader desktop validation, also run:
 
 - `npm run tauri build -- --debug --no-bundle`
 
+To smoke-test single-instance startup, launch SpeakeX twice with the same app data directory. Confirm that the second launch exits and the existing window and tray remain in use. Close the main window so it hides to the tray, then launch SpeakeX again and confirm the same window returns. Quit from the tray and check that a fresh launch opens normally.
+
 ## Linux Notes
 
 - On Linux hosts, `npm run tauri dev` and `npm run tauri build` go through `scripts/run-tauri.mjs`.

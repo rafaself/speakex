@@ -1,3 +1,4 @@
+mod app_data;
 mod app_settings;
 mod commands;
 pub mod history_database;
@@ -12,6 +13,7 @@ mod recording_transcription;
 pub mod secret_store;
 pub mod shortcut;
 mod shortcut_flow;
+mod single_instance;
 pub mod transcription;
 pub mod tray;
 
@@ -20,6 +22,7 @@ use recording_monitor::RecordingMonitor;
 use recording_transcription::RecordingTranscription;
 use secret_store::SecretStoreService;
 use shortcut::ShortcutService;
+use single_instance::SingleInstance;
 use std::io;
 use tauri::{Manager, WindowEvent};
 use transcription::providers::{register_providers, WhisperModels};
@@ -32,7 +35,7 @@ pub fn run() {
     } else {
         builder.plugin(tauri_plugin_global_shortcut::Builder::new().build())
     };
-    builder
+    let app = builder
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if tray::should_hide_on_close(window.label(), tray::is_quitting(window)) {
@@ -107,10 +110,26 @@ pub fn run() {
             commands::transcription::get_completed_transcription_status
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<RecordingMonitor>().stop();
-            }
-        });
+        .expect("error while building tauri application");
+
+    // Entering Tauri's event loop creates the window and runs setup.
+    let Some(instance) = app
+        .path()
+        .app_data_dir()
+        .map_err(io::Error::other)
+        .and_then(|path| SingleInstance::claim(&path))
+        .expect("could not claim the SpeakeX instance")
+    else {
+        return;
+    };
+    app.manage(instance);
+
+    app.run(|app, event| match event {
+        tauri::RunEvent::Exit => app.state::<RecordingMonitor>().stop(),
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => {
+            let _ = tray::show_main_window(app);
+        }
+        _ => {}
+    });
 }

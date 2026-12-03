@@ -1,4 +1,5 @@
 use crate::recorder::{RecorderPhase, RecorderService, RecorderSnapshot, RecordingInputDevice};
+use crate::single_instance::SingleInstance;
 use crate::tray;
 use serde::Serialize;
 use std::io;
@@ -83,6 +84,7 @@ impl RecordingMonitor {
 
     fn run(&self, app: &AppHandle) {
         let recorder = app.state::<RecorderService>();
+        let instance = app.state::<SingleInstance>();
         let mut next_device_check = Instant::now();
         let mut last_devices = None;
         let mut last_status: Option<RecorderSnapshot> = None;
@@ -90,6 +92,9 @@ impl RecordingMonitor {
         let mut last_tray_state = None;
 
         while !self.stopped.load(Ordering::Acquire) {
+            if instance.take_activation_request() {
+                let _ = tray::show_main_window(app);
+            }
             let meter_visible = last_status
                 .as_ref()
                 .is_some_and(|status| status.phase == RecorderPhase::Recording)

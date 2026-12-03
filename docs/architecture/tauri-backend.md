@@ -2,6 +2,8 @@
 
 SpeakeX uses a local Rust core for recording, transcription, persistence, tray behavior, and shortcuts. The WebView reaches the core through the Tauri commands in `src-tauri/src/commands/`. Secrets stay in provider-specific OS-keychain entries, and provider requests originate in Rust.
 
+Before entering the Tauri event loop, SpeakeX takes an exclusive OS file lock in the app data directory. The lock stays open for the process lifetime. A duplicate launch sends a window restore request to the running instance and exits before creating a window, tray icon, or recorder. The native monitor handles the request using the same window restore action as the tray.
+
 ## IPC and content security
 
 Transcription, audio availability, and completed-recording discard accept a backend-issued session ID. The recorder authorizes the most recent completed session and resolves its file from private app storage. Paths returned to the UI are display metadata. The provider opens the resolved file and validates its canonical path and PCM WAV header before processing. Rust owns preference and clipboard access. Settings commands read `settings.json` and validate allowed keys and values on save.

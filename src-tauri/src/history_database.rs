@@ -1,3 +1,4 @@
+use crate::app_data::prepare_private_directory;
 use rusqlite::{Connection, TransactionBehavior};
 use std::{
     fs, io,
@@ -46,24 +47,7 @@ fn prepare_database_path(path: &Path) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing app data directory"))?;
-    let mut directory = fs::DirBuilder::new();
-    directory.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        directory.mode(0o700);
-    }
-    directory.create(parent)?;
-    if !parent.symlink_metadata()?.is_dir() {
-        return Err(io::Error::other(
-            "App data directory must be a real directory",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
-    }
+    prepare_private_directory(parent)?;
 
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
