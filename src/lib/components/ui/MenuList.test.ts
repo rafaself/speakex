@@ -1,0 +1,48 @@
+import { render, screen, waitFor } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import MenuList from "./MenuList.svelte";
+
+it("opens into the larger space inside its scrolling container", async () => {
+  const user = userEvent.setup();
+  const container = document.createElement("div");
+  container.style.overflowY = "auto";
+  document.body.append(container);
+  let containerHeight = 320;
+  Object.defineProperty(container, "clientHeight", { get: () => containerHeight });
+  const getRect = HTMLElement.prototype.getBoundingClientRect;
+  const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this === container) return new DOMRect(0, 60, 320, containerHeight);
+    if (this.id === "wizard-provider") return new DOMRect(0, 250, 200, 40);
+    if (this.id === "wizard-provider-menu-listbox") return new DOMRect(0, 0, 200, 215);
+    return getRect.call(this);
+  });
+
+  try {
+    render(MenuList, {
+      target: container,
+      props: {
+        label: "Provider",
+        triggerId: "wizard-provider",
+        value: "openai",
+        options: [
+          { value: "openai", label: "OpenAI" },
+          { value: "gemini", label: "Gemini" },
+        ],
+        onSelect: vi.fn()
+      }
+    });
+    await user.click(screen.getByRole("button", { name: "Provider" }));
+    const menu = screen.getByRole("listbox", { name: "Provider" });
+    await waitFor(() => expect(menu).toHaveClass("opens-upward"));
+    expect(menu).toHaveStyle({ maxHeight: "182px" });
+
+    containerHeight = 500;
+    window.dispatchEvent(new Event("resize"));
+    await waitFor(() => expect(menu).not.toHaveClass("opens-upward"));
+    expect(menu.style.maxHeight).toBe("");
+  } finally {
+    geometry.mockRestore();
+    container.remove();
+  }
+});
