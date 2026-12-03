@@ -677,44 +677,46 @@ fn run_pastes_after_copying_when_requested() {
 
 #[test]
 fn run_surfaces_non_fatal_paste_errors() {
-    let input_paster = Arc::new(FakeInputPaster {
-        error: Mutex::new(Some("simulated input denied".to_string())),
-        ..Default::default()
-    });
-    let flow = transcription_for_tests(
-        Arc::new(FakeTranscriptionProvider::succeed_with("Transcript text")),
-        Arc::new(FakeHistoryRepository::default()),
-        Arc::new(FakeClipboard::default()),
-        input_paster,
-        Arc::new(FakeFileSystem::default()),
-    );
+    for paste_error in [Some("simulated input failure"), None] {
+        let input_paster = Arc::new(FakeInputPaster {
+            error: Mutex::new(paste_error.map(str::to_owned)),
+            permission_required: paste_error.is_none(),
+            ..Default::default()
+        });
+        let clipboard = Arc::new(FakeClipboard::default());
+        let flow = transcription_for_tests(
+            Arc::new(FakeTranscriptionProvider::succeed_with("Transcript text")),
+            Arc::new(FakeHistoryRepository::default()),
+            clipboard.clone(),
+            input_paster,
+            Arc::new(FakeFileSystem::default()),
+        );
 
-    let result = tauri::async_runtime::block_on(
-        flow.run(
-            "recording-test",
-            flow.transcription_service
-                .target(ProviderId::Gemini, None)
-                .unwrap(),
-            AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
-            &RecordingTranscriptionSettings {
-                provider: Some(ProviderId::Gemini),
-                model: None,
-                default_language: None,
-                auto_copy: false,
-                save_audio_files: false,
-                save_transcription_history: false,
-                paste_after_transcription: true,
-            },
-        ),
-    )
-    .expect("manual flow should keep the transcript when paste fails");
+        let result = tauri::async_runtime::block_on(
+            flow.run(
+                "recording-test",
+                flow.transcription_service
+                    .target(ProviderId::Gemini, None)
+                    .unwrap(),
+                AudioInput::new(PathBuf::from("recording.wav"), "audio/wav", Some(3210)),
+                &RecordingTranscriptionSettings {
+                    provider: Some(ProviderId::Gemini),
+                    model: None,
+                    default_language: None,
+                    auto_copy: false,
+                    save_audio_files: false,
+                    save_transcription_history: false,
+                    paste_after_transcription: true,
+                },
+            ),
+        )
+        .expect("transcription should complete when paste is unavailable");
 
-    assert!(result.copied_to_clipboard);
-    assert!(!result.pasted_to_active_input);
-    assert_eq!(
-        result.paste_error.as_deref(),
-        Some("simulated input denied")
-    );
+        assert!(result.copied_to_clipboard);
+        assert!(!result.pasted_to_active_input);
+        assert_eq!(*clipboard.writes.lock().unwrap(), ["Transcript text"]);
+        assert_eq!(result.paste_error.as_deref(), paste_error);
+    }
 }
 
 fn transcription_for_tests(
@@ -858,10 +860,12 @@ impl ClipboardSink for FakeClipboard {
 struct FakeInputPaster {
     paste_calls: Mutex<u32>,
     error: Mutex<Option<String>>,
+    permission_required: bool,
 }
 
+#[async_trait::async_trait]
 impl InputPasteSink for FakeInputPaster {
-    fn paste_current_clipboard(&self) -> Result<(), String> {
+    async fn paste_current_clipboard(&self) -> Result<bool, String> {
         *self
             .paste_calls
             .lock()
@@ -871,7 +875,7 @@ impl InputPasteSink for FakeInputPaster {
             return Err(error);
         }
 
-        Ok(())
+        Ok(!self.permission_required)
     }
 }
 

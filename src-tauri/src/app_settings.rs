@@ -14,6 +14,8 @@ const DEFAULT_LANGUAGE_KEY: &str = "default_language";
 const WHISPER_LANGUAGE_KEY: &str = "whisper_language";
 const AUTO_LANGUAGE: &str = "auto";
 const PASTE_AFTER_SHORTCUT_RECORDING_KEY: &str = "paste_after_shortcut_recording";
+#[cfg(target_os = "linux")]
+const WAYLAND_PASTE_TOKEN_KEY: &str = "wayland_paste_restore_token";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
 const SAVE_TRANSCRIPTION_HISTORY_KEY: &str = "save_transcription_history";
 const SELECTED_MICROPHONE_KEY: &str = "selected_microphone";
@@ -79,6 +81,44 @@ pub(crate) fn write_settings<R: Runtime>(
         store.set(key, value);
     }
     store.save().map_err(|_| "Unable to save settings.".into())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn auto_paste_enabled<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    Ok(store
+        .get(PASTE_AFTER_SHORTCUT_RECORDING_KEY)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn load_wayland_paste_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    app.store(SETTINGS_STORE_PATH)
+        .ok()?
+        .get(WAYLAND_PASTE_TOKEN_KEY)?
+        .as_str()
+        .map(str::to_owned)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn save_wayland_paste_token<R: Runtime>(
+    app: &AppHandle<R>,
+    token: Option<String>,
+) -> Result<(), String> {
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    match token {
+        Some(token) => store.set(WAYLAND_PASTE_TOKEN_KEY, token),
+        None if !store.delete(WAYLAND_PASTE_TOKEN_KEY) => return Ok(()),
+        None => {}
+    }
+    store
+        .save()
+        .map_err(|_| "Unable to save Wayland permission settings.".into())
 }
 
 fn validate_settings(

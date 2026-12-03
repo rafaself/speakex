@@ -36,10 +36,13 @@ const shortcutMocks = vi.hoisted(() => ({
   cancelRecordingShortcutTest: vi.fn()
 }));
 const settingsMocks = vi.hoisted(() => ({
+  getAutoPastePermission: vi.fn(),
   getTranscriptionProviderReadiness: vi.fn(),
   installWhisperModel: vi.fn(),
   loadAppSettings: vi.fn(),
   listTranscriptionProviders: vi.fn(),
+  listenForAutoPastePermission: vi.fn(),
+  requestAutoPastePermission: vi.fn(),
   saveAppSettings: vi.fn()
 }));
 const secretStoreMocks = vi.hoisted(() => ({
@@ -81,10 +84,13 @@ vi.mock("$lib/native/logs", () => logsMocks);
 vi.mock("$lib/native/shortcut", () => shortcutMocks);
 
 vi.mock("$lib/native/settings", () => ({
+  getAutoPastePermission: settingsMocks.getAutoPastePermission,
   getTranscriptionProviderReadiness: settingsMocks.getTranscriptionProviderReadiness,
   installWhisperModel: settingsMocks.installWhisperModel,
   loadAppSettings: settingsMocks.loadAppSettings,
   listTranscriptionProviders: settingsMocks.listTranscriptionProviders,
+  listenForAutoPastePermission: settingsMocks.listenForAutoPastePermission,
+  requestAutoPastePermission: settingsMocks.requestAutoPastePermission,
   saveAppSettings: settingsMocks.saveAppSettings
 }));
 
@@ -151,6 +157,9 @@ describe("+page integration", () => {
     localStorage.removeItem("speakex.theme");
 
     settingsMocks.loadAppSettings.mockResolvedValue(createDefaultAppSettings());
+    settingsMocks.getAutoPastePermission.mockResolvedValue("native");
+    settingsMocks.listenForAutoPastePermission.mockResolvedValue(() => undefined);
+    settingsMocks.requestAutoPastePermission.mockResolvedValue(undefined);
     settingsMocks.listTranscriptionProviders.mockResolvedValue([
       { id: "gemini", label: "Gemini", defaultModel: "gemini-3.5-flash-lite", setup: "apiKey", models: [] },
       { id: "openai", label: "OpenAI", defaultModel: "gpt-transcribe", setup: "apiKey", models: [] },
@@ -480,6 +489,33 @@ describe("+page integration", () => {
     });
     expect(await screen.findByText("The desktop shortcut session ended.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Test shortcut" })).toBeNull();
+  });
+
+  it("shows the clipboard fallback and lets the user reconnect Wayland auto-paste", async () => {
+    const user = userEvent.setup();
+    settingsMocks.getAutoPastePermission.mockResolvedValue("needsPermission");
+    render(Page);
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
+    expect(await screen.findByText(/desktop will ask for keyboard permission/)).toBeVisible();
+
+    const toggle = screen.getByRole("button", { name: "Toggle auto-paste outside SpeakeX" });
+    await user.click(toggle);
+    await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ pasteAfterShortcutRecording: true })
+    ));
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText(/copied to the clipboard until you allow keyboard access/)).toBeVisible();
+    const reportPermission = settingsMocks.listenForAutoPastePermission.mock.calls[0][0];
+    reportPermission("requesting");
+    expect(await screen.findByText(/Waiting for your desktop to confirm keyboard access/)).toBeVisible();
+    reportPermission("ready");
+    expect(await screen.findByText("Keyboard access is enabled.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Allow keyboard access" })).toBeNull();
+
+    reportPermission("needsPermission");
+    await user.click(await screen.findByRole("button", { name: "Allow keyboard access" }));
+    expect(settingsMocks.requestAutoPastePermission).toHaveBeenCalledOnce();
   });
 
   it.each(["Preferences", "Recorder"])("cancels an armed shortcut test when switching to %s", async (destination) => {

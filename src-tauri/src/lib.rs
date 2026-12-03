@@ -18,6 +18,8 @@ mod shortcut_flow;
 mod single_instance;
 pub mod transcription;
 pub mod tray;
+#[cfg(target_os = "linux")]
+mod wayland_paste;
 
 use recorder::RecorderService;
 use recording_monitor::RecordingMonitor;
@@ -70,6 +72,8 @@ pub fn run() {
             app.manage(secret_store);
             app.manage(tray::AppExitState::default());
             app.manage(ShortcutService::default());
+            #[cfg(target_os = "linux")]
+            app.manage(wayland_paste::WaylandPaste::default());
             app.manage(RecordingMonitor::default());
             tray::initialize(app.handle()).map_err(io::Error::other)?;
             shortcut::initialize(app.handle()).map_err(io::Error::other)?;
@@ -98,6 +102,8 @@ pub fn run() {
             commands::recording::discard_completed_recording,
             commands::settings::load_app_settings,
             commands::settings::save_app_settings,
+            commands::settings::get_auto_paste_permission,
+            commands::settings::request_auto_paste_permission,
             commands::settings::get_recording_shortcut_status,
             commands::settings::test_recording_shortcut,
             commands::settings::cancel_recording_shortcut_test,

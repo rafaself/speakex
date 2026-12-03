@@ -326,7 +326,8 @@ impl RecordingTranscription {
 
         Ok(self
             .effects
-            .apply_outcome(history_id, &audio_path, settings, outcome))
+            .apply_outcome(history_id, &audio_path, settings, outcome)
+            .await)
     }
 }
 

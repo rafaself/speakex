@@ -18,6 +18,7 @@ pub(super) struct LocalEffects {
     history_repository: Arc<dyn HistorySink>,
     clipboard_writer: Arc<dyn ClipboardSink>,
     input_paster: Arc<dyn InputPasteSink>,
+    clipboard_operation: Arc<tauri::async_runtime::Mutex<()>>,
     file_system: Arc<dyn FileSystem>,
 }
 
@@ -28,8 +29,9 @@ impl LocalEffects {
     ) -> Self {
         Self {
             history_repository: Arc::new(history_repository),
-            clipboard_writer: Arc::new(AppClipboardSink::new(app)),
-            input_paster: Arc::new(ActiveInputPaster),
+            clipboard_writer: Arc::new(AppClipboardSink::new(app.clone())),
+            input_paster: Arc::new(ActiveInputPaster { app }),
+            clipboard_operation: Default::default(),
             file_system: Arc::new(StdFileSystem),
         }
     }
@@ -45,6 +47,7 @@ impl LocalEffects {
             history_repository,
             clipboard_writer,
             input_paster,
+            clipboard_operation: Default::default(),
             file_system,
         }
     }
@@ -53,7 +56,7 @@ impl LocalEffects {
         self.file_system.is_file(path)
     }
 
-    pub(super) fn apply_outcome(
+    pub(super) async fn apply_outcome(
         &self,
         history_id: &str,
         audio_path: &Path,
@@ -62,19 +65,23 @@ impl LocalEffects {
     ) -> RunCompletedRecordingTranscriptionResult {
         let transcript = outcome.transcript;
         let should_copy = settings.auto_copy || settings.paste_after_transcription;
+        let operation = self.clipboard_operation.lock().await;
         let clipboard_error = if should_copy {
             self.clipboard_writer.write_text(&transcript.text).err()
         } else {
             None
         };
         let copied_to_clipboard = should_copy && clipboard_error.is_none();
-        let paste_error = if settings.paste_after_transcription && copied_to_clipboard {
-            self.input_paster.paste_current_clipboard().err()
-        } else {
-            None
-        };
-        let pasted_to_active_input =
-            settings.paste_after_transcription && copied_to_clipboard && paste_error.is_none();
+        let (pasted_to_active_input, paste_error) =
+            if settings.paste_after_transcription && copied_to_clipboard {
+                match self.input_paster.paste_current_clipboard().await {
+                    Ok(pasted) => (pasted, None),
+                    Err(error) => (false, Some(error)),
+                }
+            } else {
+                (false, None)
+            };
+        drop(operation);
 
         let mut result = RunCompletedRecordingTranscriptionResult {
             transcript,
@@ -222,8 +229,9 @@ pub(super) trait ClipboardSink: Send + Sync {
     fn write_text(&self, text: &str) -> Result<(), String>;
 }
 
+#[async_trait::async_trait]
 pub(super) trait InputPasteSink: Send + Sync {
-    fn paste_current_clipboard(&self) -> Result<(), String>;
+    async fn paste_current_clipboard(&self) -> Result<bool, String>;
 }
 
 struct AppClipboardSink<R: Runtime> {
@@ -251,10 +259,24 @@ pub(crate) fn write_transcript_to_clipboard<R: Runtime>(
         .map_err(|error| format!("failed to copy transcript to the system clipboard: {error}"))
 }
 
-struct ActiveInputPaster;
+struct ActiveInputPaster<R: Runtime> {
+    // The native Windows, macOS and X11 paste path uses Enigo directly.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    app: AppHandle<R>,
+}
 
-impl InputPasteSink for ActiveInputPaster {
-    fn paste_current_clipboard(&self) -> Result<(), String> {
+#[async_trait::async_trait]
+impl<R: Runtime> InputPasteSink for ActiveInputPaster<R> {
+    async fn paste_current_clipboard(&self) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        if crate::shortcut::uses_wayland_portal() {
+            use tauri::Manager;
+            return self
+                .app
+                .state::<crate::wayland_paste::WaylandPaste>()
+                .paste(&self.app)
+                .await;
+        }
         let mut enigo = Enigo::new(&InputSettings::default())
             .map_err(|error| format!("failed to start keyboard automation: {error}"))?;
 
@@ -268,7 +290,7 @@ impl InputPasteSink for ActiveInputPaster {
             .key(paste_modifier_key(), Release)
             .map_err(|error| format!("failed to release the paste modifier key: {error}"))?;
 
-        Ok(())
+        Ok(true)
     }
 }
 

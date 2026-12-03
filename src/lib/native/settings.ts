@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import {
   normalizeAppSettings,
@@ -19,6 +20,20 @@ export async function saveAppSettings(settings: AppSettings): Promise<AppSetting
   const normalizedSettings = normalizeAppSettings(settings);
   await invoke("save_app_settings", { settings: toStoredAppSettings(normalizedSettings) });
   return normalizedSettings;
+}
+
+export type AutoPastePermission = "native" | "needsPermission" | "requesting" | "ready";
+
+export function getAutoPastePermission(): Promise<AutoPastePermission> {
+  return invoke<AutoPastePermission>("get_auto_paste_permission");
+}
+
+export function requestAutoPastePermission(): Promise<void> {
+  return invoke<void>("request_auto_paste_permission");
+}
+
+export function listenForAutoPastePermission(onChange: (permission: AutoPastePermission) => void) {
+  return listen<AutoPastePermission>("wayland-paste-permission-changed", (event) => onChange(event.payload));
 }
 
 export async function listTranscriptionProviders(): Promise<TranscriptionProvider[]> {

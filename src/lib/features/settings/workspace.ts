@@ -5,7 +5,10 @@ import {
   resolveLanguageOptionLabel,
   type ShortcutActionState
 } from "$lib/features/home/presenters";
-import { listTranscriptionProviders, type ModelDownloadProgress } from "$lib/native/settings";
+import {
+  getAutoPastePermission, listTranscriptionProviders, listenForAutoPastePermission,
+  requestAutoPastePermission, type AutoPastePermission, type ModelDownloadProgress
+} from "$lib/native/settings";
 import { listenForRecordingShortcutChanges, type RecordingShortcutStatus } from "$lib/native/shortcut";
 import { createDefaultAppSettings, selectedTranscriptionModel, type TranscriptionProvider } from "$lib/settings/schema";
 import type { ProviderReadinessState, ProviderSetupActionState, SettingsDraft } from "$lib/types/app-shell";
@@ -34,6 +37,8 @@ interface SettingsState {
   recordingShortcutStatus: RecordingShortcutStatus | null;
   recordingShortcutActionState: ShortcutActionState;
   recordingShortcutError: string;
+  autoPastePermission: AutoPastePermission;
+  isRequestingAutoPastePermission: boolean;
 }
 
 export type RecorderSetup =
@@ -165,6 +170,9 @@ function presentSettings(state: SettingsState) {
       recordingShortcutStatusMessage: buildRecordingShortcutStatusMessage(
         recordingShortcutActionState, recordingShortcutStatus, savedShortcut, recordingShortcutError
       ),
+      autoPastePermission: state.autoPastePermission,
+      isAutoPasteBusy: status === "loading" || status === "saving" ||
+        state.isRequestingAutoPastePermission || state.autoPastePermission === "requesting",
       usesDesktopShortcutSetup,
       isRecordingShortcutBusy,
       recordingShortcutPrimaryActionLabel: usesDesktopShortcutSetup
@@ -215,7 +223,9 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     recordingShortcutDraft: "",
     recordingShortcutStatus: null,
     recordingShortcutActionState: "loading",
-    recordingShortcutError: ""
+    recordingShortcutError: "",
+    autoPastePermission: "native",
+    isRequestingAutoPastePermission: false
   });
   const view = derived(state, presentSettings);
   const recordingPreferences = derived(view, (settings): RecordingPreferences => ({
@@ -266,11 +276,22 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
         controller.refreshRecordingShortcutStatus(false)
       ]);
     },
-    listenForShortcutChanges() {
-      const listener = listenForRecordingShortcutChanges((recordingShortcutStatus) =>
+    listenForChanges() {
+      const shortcutListener = listenForRecordingShortcutChanges((recordingShortcutStatus) =>
         patch({ recordingShortcutStatus })
       ).catch(() => undefined);
-      return () => { void listener.then((unlisten) => unlisten?.()); };
+      let receivedPermissionUpdate = false;
+      const permissionListener = listenForAutoPastePermission((autoPastePermission) => {
+        receivedPermissionUpdate = true;
+        patch({ autoPastePermission });
+      }).catch(() => undefined);
+      void permissionListener.then(getAutoPastePermission).then((autoPastePermission) => {
+        if (!receivedPermissionUpdate) patch({ autoPastePermission });
+      }).catch(() => undefined);
+      return () => {
+        void shortcutListener.then((unlisten) => unlisten?.());
+        void permissionListener.then((unlisten) => unlisten?.());
+      };
     },
     actions: {
       onUpdateProvider: controller.updateProvider,
@@ -284,6 +305,17 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
       onUpdateMicrophone: controller.updateMicrophone,
       onUpdateLanguage: controller.updateLanguage,
       onToggleSetting: controller.toggleSetting,
+      async onRequestAutoPastePermission() {
+        if (get(view).props.isAutoPasteBusy) return;
+        patch({ isRequestingAutoPastePermission: true });
+        try {
+          await requestAutoPastePermission();
+        } catch {
+          patch({ autoPastePermission: "needsPermission" });
+        } finally {
+          patch({ isRequestingAutoPastePermission: false });
+        }
+      },
       onSubmitRecordingShortcut: () => controller.submitRecordingShortcut(get(view).suggestedRecordingShortcut),
       onReapplyRecordingShortcut: controller.reapplySavedRecordingShortcut,
       onClearRecordingShortcut: controller.clearRecordingShortcutSetting

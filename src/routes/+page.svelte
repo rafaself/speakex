@@ -134,7 +134,7 @@
   $: if (typeof document !== "undefined") document.documentElement.dataset.theme = theme;
 
   onMount(() => {
-    const unlisten = settings.listenForShortcutChanges();
+    const unlisten = settings.listenForChanges();
     windowChrome = connectWindowChrome(
       (maximized) => { isWindowMaximized = maximized; },
       () => console.warn("SpeakeX could not update window controls.")

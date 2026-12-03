@@ -145,7 +145,13 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
             ));
         }
 
-        return Err("automatic paste did not complete after shortcut transcription".to_string());
+        if !result.copied_to_clipboard {
+            return Err(
+                "automatic paste did not complete after shortcut transcription".to_string(),
+            );
+        }
+
+        notifications::notify_shortcut_transcript_copied(&app);
     }
 
     if let Some(history_error) = result.history_error {

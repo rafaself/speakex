@@ -6,6 +6,9 @@ use crate::transcription::providers::{ModelDownloadProgress, WhisperModels};
 use crate::transcription::{
     ProviderDescriptor, ProviderId, ProviderReadiness, TranscriptionService,
 };
+#[cfg(target_os = "linux")]
+use crate::{app_settings::auto_paste_enabled, wayland_paste::WaylandPaste};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -143,10 +146,67 @@ pub fn load_app_settings(
 }
 
 #[tauri::command]
-pub fn save_app_settings(
+pub async fn save_app_settings(
     app: AppHandle,
     settings: BTreeMap<String, JsonValue>,
     service: State<'_, TranscriptionService>,
 ) -> Result<(), String> {
-    write_settings(&app, settings, service.inner())
+    #[cfg(target_os = "linux")]
+    let previous_paste_enabled = if shortcut::uses_wayland_portal() {
+        Some(auto_paste_enabled(&app)?)
+    } else {
+        None
+    };
+    write_settings(&app, settings, service.inner())?;
+    #[cfg(target_os = "linux")]
+    if let Some(previous) = previous_paste_enabled {
+        let enabled = auto_paste_enabled(&app)?;
+        if enabled != previous {
+            let paste = app.state::<WaylandPaste>();
+            if enabled {
+                paste.authorize(&app).await?;
+            } else {
+                paste.disable(&app).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AutoPastePermission {
+    Native,
+    #[cfg(target_os = "linux")]
+    NeedsPermission,
+    #[cfg(target_os = "linux")]
+    Requesting,
+    #[cfg(target_os = "linux")]
+    Ready,
+}
+
+#[tauri::command]
+pub async fn get_auto_paste_permission(
+    #[allow(unused_variables)] app: AppHandle,
+) -> AutoPastePermission {
+    #[cfg(target_os = "linux")]
+    if shortcut::uses_wayland_portal() {
+        return app.state::<WaylandPaste>().permission().await;
+    }
+    AutoPastePermission::Native
+}
+
+#[tauri::command]
+pub async fn request_auto_paste_permission(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != crate::tray::MAIN_WINDOW_LABEL {
+        return Err("Auto-paste permission is only available in the main window.".into());
+    }
+    #[cfg(target_os = "linux")]
+    if shortcut::uses_wayland_portal() {
+        return window
+            .state::<WaylandPaste>()
+            .authorize(window.app_handle())
+            .await;
+    }
+    Ok(())
 }

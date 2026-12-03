@@ -53,6 +53,18 @@ pub fn notify_shortcut_transcription_failed<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+pub(crate) fn notify_shortcut_transcript_copied<R: Runtime>(app: &AppHandle<R>) {
+    if show_if_main_window_inactive(
+        app,
+        "Transcript copied",
+        "Paste it into the destination field when you’re ready.",
+    )
+    .is_err()
+    {
+        eprintln!("failed to send shortcut clipboard notification");
+    }
+}
+
 pub fn notify_remote_cleanup_warning<R: Runtime>(app: &AppHandle<R>, shortcut: bool) {
     let title = "Remote audio cleanup failed";
     let body = "The transcription provider may still have the uploaded recording.";
