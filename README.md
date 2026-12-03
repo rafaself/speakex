@@ -15,7 +15,7 @@ The current MVP lets you record audio from the main window, tray, or global shor
 
 ## Choose a transcription provider
 
-On first launch, Recorder opens **First steps**. Set up a transcription provider, check your microphone, and choose **Record a test** to see your first transcript. The checklist also offers optional global shortcut and auto-paste setup. Choose **Set up later** to open the normal Recorder. To reopen the checklist, go to **Settings → Preferences → Open First steps**.
+On first launch, **First steps** opens in its own view. Install Whisper or connect a cloud provider, choose a microphone, and record a test to see your transcript in the same view. Global shortcuts and auto-paste are optional. Choose **Set up later** to open Recorder and keep your progress. Reopen the setup from **Settings → Preferences → Open First steps**.
 
 SpeakeX defaults to **Local Whisper** with **Whisper Base**. Choose **Install Whisper Base** in Recorder to download the model and enable recording. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. You can change the model and language in **Settings → Transcription**. SpeakeX remembers the Whisper and cloud language choices separately.
 
