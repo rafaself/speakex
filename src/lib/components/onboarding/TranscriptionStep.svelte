@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { slide } from "svelte/transition";
+  import MenuList from "$lib/components/ui/MenuList.svelte";
   import ModelDownloadProgress from "$lib/components/ui/ModelDownloadProgress.svelte";
   import ProviderApiKeyInput from "$lib/components/ui/ProviderApiKeyInput.svelte";
   import type { SettingsWorkspace } from "$lib/features/settings/workspace";
@@ -21,6 +22,15 @@
   $: cloudSelection = selectedProvider?.setup === "apiKey";
   $: modelId = selectedTranscriptionModel(props.settingsDraft) ?? selectedProvider?.defaultModel;
   $: readyModel = selectedProvider?.setup === "localModel" && recorderSetup.kind === "ready" ? modelId : null;
+  $: providerOptions = cloud.map(({ id, label }) => ({ value: id, label }));
+  $: modelOptions = (selectedProvider?.models ?? []).map(({ id, label, downloadSizeBytes }) => ({
+    value: id,
+    label: [
+      label,
+      downloadSizeBytes ? `${Math.round(downloadSizeBytes / 1_000_000)} MB` : null,
+      !cloudSelection && (id === modelId ? readyModel === id : installed.has(id)) ? "Installed" : null
+    ].filter(Boolean).join(" · ")
+  }));
   $: if (readyModel) installed = new Set([...installed, readyModel]);
   $: if (local && !cloudSelection && !loadedModelStates) {
     loadedModelStates = true;
@@ -75,22 +85,16 @@
         <div class="cloud-fields">
           <div class="ob-field">
             <label for="onboarding-provider">Provider</label>
-            <select id="onboarding-provider" value={selectedProvider.id} disabled={props.disableProviderSelection}
-              onchange={(event) => chooseCloud(cloud.find(({ id }) => id === event.currentTarget.value)?.id)}>
-              {#each cloud as provider (provider.id)}
-                <option value={provider.id}>{provider.label}</option>
-              {/each}
-            </select>
+            <MenuList triggerId="onboarding-provider" label="Provider" value={selectedProvider.id}
+              options={providerOptions} disabled={props.disableProviderSelection} compact
+              onSelect={(value) => chooseCloud(cloud.find(({ id }) => id === value)?.id)} />
           </div>
           <div class="ob-field">
             {#if selectedProvider.models.length}
               <label for="onboarding-model">Model</label>
-              <select id="onboarding-model" value={modelId} disabled={props.disableProviderSelection}
-                onchange={(event) => actions.onUpdateOpenRouterModel(event.currentTarget.value)}>
-                {#each selectedProvider.models as model (model.id)}
-                  <option value={model.id}>{model.label}</option>
-                {/each}
-              </select>
+              <MenuList triggerId="onboarding-model" label="Model" value={modelId ?? ""}
+                options={modelOptions} disabled={props.disableProviderSelection} compact
+                onSelect={actions.onUpdateOpenRouterModel} />
             {:else}
               <span class="ob-label">Model</span>
               <div class="fixed-model">{selectedProvider.defaultModel}</div>
@@ -110,12 +114,9 @@
       {:else}
         <div class="ob-field">
           <label for="onboarding-whisper-model">Whisper model</label>
-          <select id="onboarding-whisper-model" value={modelId} disabled={props.disableProviderSelection}
-            onchange={(event) => actions.onUpdateWhisperModel(event.currentTarget.value)}>
-            {#each selectedProvider.models as model (model.id)}
-              <option value={model.id}>{model.label}{model.downloadSizeBytes ? ` · ${Math.round(model.downloadSizeBytes / 1_000_000)} MB` : ""}{(model.id === modelId ? readyModel === model.id : installed.has(model.id)) ? " · Installed" : ""}</option>
-            {/each}
-          </select>
+          <MenuList triggerId="onboarding-whisper-model" label="Whisper model" value={modelId ?? ""}
+            options={modelOptions} disabled={props.disableProviderSelection} compact
+            onSelect={actions.onUpdateWhisperModel} />
           <p class="ob-note">Audio is transcribed on this device.</p>
         </div>
         <div class="model-status" aria-live="polite">

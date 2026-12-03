@@ -94,22 +94,6 @@
 .onboarding .step-controls { min-width: 0; display: grid; gap: 0.8rem; }
 .onboarding .ob-field { min-width: 0; display: grid; gap: 0.35rem; }
 .onboarding .ob-field :is(label, .ob-label) { font-size: 0.8125rem; font-weight: 600; }
-.onboarding select {
-  min-width: 0;
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 2.35rem;
-  padding-inline: 0.55rem;
-  border: 1px solid var(--field-border);
-  border-radius: 0.55rem;
-  background: var(--field);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.875rem;
-  text-overflow: ellipsis;
-  transition: border-color var(--ob-fast);
-}
-.onboarding select:hover:not(:disabled) { border-color: var(--focus); }
 .onboarding .ob-note, .onboarding .onboarding-error { margin: 0; font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
 .onboarding .ob-note { color: var(--muted); }
 .onboarding .onboarding-error { color: var(--danger); }
@@ -211,7 +195,7 @@
   .onboarding .advance svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .onboarding .ob-button, .onboarding .pagination span, .onboarding select { transition: none; }
+  .onboarding .ob-button, .onboarding .pagination span { transition: none; }
   .onboarding .ob-button:not(:disabled):active { transform: none; }
   .onboarding .check-stroke { animation: none; }
 }

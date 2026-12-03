@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 
 import { createDefaultAppSettings, normalizeStoredAppSettings, toStoredAppSettings } from "$lib/settings/schema";
@@ -149,6 +149,14 @@ function createStoppedRecording(sessionId: string) {
 
 const workspaceNavigation = () => within(screen.getByRole("navigation", { name: "Workspace" }));
 const settingsNavigation = () => within(screen.getByRole("navigation", { name: "Settings sections" }));
+
+async function chooseWizardOption(user: UserEvent, label: string, option: string | RegExp) {
+  const trigger = await screen.findByRole("button", { name: label });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  await user.click(trigger);
+  const menu = await screen.findByRole("listbox", { name: label });
+  await user.click(within(menu).getByRole("option", { name: option }));
+}
 
 describe("+page integration", () => {
   let publishRecordingUpdate: (update: RecordingUpdate) => void;
@@ -309,13 +317,25 @@ describe("+page integration", () => {
     expect(await screen.findByRole("heading", { name: "Choose how to transcribe" })).toBeVisible();
     expect(screen.queryByRole("navigation", { name: "SpeakeX sections" })).toBeNull();
     expect(recordingMocks.startRecording).not.toHaveBeenCalled();
-    await user.selectOptions(await screen.findByLabelText("Whisper model"), "tiny-q5_1");
+    const model = await screen.findByRole("button", { name: "Whisper model" });
+    model.focus();
+    await user.keyboard("{ArrowDown}");
+    const modelMenu = await screen.findByRole("listbox", { name: "Whisper model" });
+    const base = within(modelMenu).getByRole("option", { name: /Whisper Base/ });
+    expect(base).toHaveAttribute("aria-selected", "true");
+    expect(base).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Escape}");
+    expect(model).toHaveFocus();
+    expect(model).toHaveTextContent("Whisper Base");
+    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    expect(model).toHaveTextContent("Whisper Tiny");
     await user.click(await screen.findByRole("button", { name: "Install & continue" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Download interrupted. Try again.");
     await user.click(await screen.findByRole("button", { name: "Retry & continue" }));
     expect(await screen.findByRole("progressbar", { name: "Whisper model download" })).toHaveValue(25);
     const downloading = screen.getByRole("button", { name: "Downloading…" });
     expect(downloading).toBeDisabled();
+    expect(model).toBeDisabled();
     await user.click(downloading);
     expect(settingsMocks.installWhisperModel).toHaveBeenCalledTimes(2);
     expect(settingsMocks.installWhisperModel).toHaveBeenLastCalledWith("tiny-q5_1", expect.any(Function));
@@ -323,11 +343,12 @@ describe("+page integration", () => {
 
     const microphoneHeading = await screen.findByRole("heading", { name: "Let’s hear your voice" });
     await waitFor(() => expect(microphoneHeading).toHaveFocus());
-    expect(screen.getByRole("combobox", { name: "Input device" })).toHaveValue("default");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Input device" }), "USB Mic");
+    expect(screen.getByRole("button", { name: "Input device" })).toHaveTextContent("System default · USB Mic");
+    await chooseWizardOption(user, "Input device", "USB Mic");
     expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ selectedMicrophone: "USB Mic" }));
     await user.click(screen.getByRole("button", { name: "Start recording" }));
     const stop = await screen.findByRole("button", { name: "Stop and transcribe" });
+    expect(screen.getByRole("button", { name: "Input device" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Set up later" })).toBeDisabled();
     await user.click(stop);
@@ -372,11 +393,11 @@ describe("+page integration", () => {
 
     let page = render(Page);
     await user.click(await screen.findByRole("radio", { name: /Cloud transcription/ }));
-    await user.selectOptions(await screen.findByLabelText("Provider"), "openai");
+    await chooseWizardOption(user, "Provider", "OpenAI");
     expect(await screen.findByLabelText("OpenAI API key")).toBeVisible();
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-    await user.selectOptions(screen.getByLabelText("Provider"), "openrouter");
-    await user.selectOptions(screen.getByLabelText("Model"), "google/gemini-3.5-transcribe");
+    await chooseWizardOption(user, "Provider", "OpenRouter");
+    await chooseWizardOption(user, "Model", "Gemini 3.5 Transcribe");
     await user.type(await screen.findByLabelText("OpenRouter API key"), "secret-test-key");
     await user.click(screen.getByRole("button", { name: "Save key & continue" }));
     expect(await screen.findByText("SpeakeX could not save the API key in the OS keychain.")).toBeVisible();
@@ -385,14 +406,14 @@ describe("+page integration", () => {
     expect(secretStoreMocks.saveProviderApiKey).toHaveBeenLastCalledWith("openrouter", "secret-test-key");
     expect(await screen.findByRole("heading", { name: "Let’s hear your voice" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByLabelText("Model")).toHaveValue("google/gemini-3.5-transcribe");
+    expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Gemini 3.5 Transcribe");
     expect(screen.getByLabelText("OpenRouter API key")).toHaveValue("");
     expect(screen.getByRole("img", { name: "OpenRouter API key saved" })).toBeVisible();
     await user.click(screen.getByRole("radio", { name: /On-device transcription/ }));
-    expect(await screen.findByLabelText("Whisper model")).toHaveValue("base-q5_1");
+    expect(await screen.findByRole("button", { name: "Whisper model" })).toHaveTextContent("Whisper Base");
     await user.click(screen.getByRole("radio", { name: /Cloud transcription/ }));
     expect(await screen.findByRole("img", { name: "OpenRouter API key saved" })).toBeVisible();
-    expect(screen.getByLabelText("Model")).toHaveValue("google/gemini-3.5-transcribe");
+    expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Gemini 3.5 Transcribe");
     await user.type(screen.getByLabelText("OpenRouter API key"), "replacement-key");
     await user.click(screen.getByRole("button", { name: "Replace key & continue" }));
     expect(secretStoreMocks.saveProviderApiKey).toHaveBeenLastCalledWith("openrouter", "replacement-key");

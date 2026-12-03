@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import MenuList from "$lib/components/ui/MenuList.svelte";
   import { formatDuration } from "$lib/features/home/presenters";
   import type { RecorderWorkspace } from "$lib/features/recording/workspace";
   import type { SettingsWorkspace } from "$lib/features/settings/workspace";
@@ -40,6 +41,11 @@
     : "Microphone off";
   $: inputValue = $settingsView.props.settingsDraft.selectedMicrophone === "default"
     ? "default" : microphone.selectedMicrophoneValue;
+  $: hasInputs = microphone.recordingInputOptions.length > 0;
+  $: inputOptions = hasInputs ? [
+    { value: "default", label: systemDefaultInput ? `System default · ${systemDefaultInput}` : "System default" },
+    ...microphone.recordingInputOptions.filter(({ value }) => value !== "default")
+  ] : [{ value: inputValue, label: "No input available" }];
   $: if (transcript) void showResult();
 
   async function showResult() {
@@ -72,21 +78,10 @@
 
 <div class="ob-field">
   <label for="onboarding-microphone">Input device</label>
-  <select id="onboarding-microphone" value={inputValue}
-    disabled={captureBusy || $settingsView.isLoading || microphone.recordingInputOptions.length === 0}
-    onchange={(event) => settings.actions.onUpdateMicrophone(event.currentTarget.value)}>
-    {#if microphone.recordingInputOptions.length === 0}
-      <option value={inputValue}>No input available</option>
-    {:else}
-      <option value="default">{systemDefaultInput ? `System default · ${systemDefaultInput}` : "System default"}</option>
-      {#each microphone.recordingInputOptions as input (input.value)}
-        {#if input.value !== "default"}
-          <option value={input.value}>{input.label}</option>
-        {/if}
-      {/each}
-    {/if}
-  </select>
-  {#if props.microphoneMessage || microphone.recordingInputOptions.length === 0}
+  <MenuList triggerId="onboarding-microphone" label="Input device" value={inputValue}
+    options={inputOptions} disabled={captureBusy || $settingsView.isLoading || !hasInputs} compact
+    onSelect={settings.actions.onUpdateMicrophone} />
+  {#if props.microphoneMessage || !hasInputs}
     <div class="retry-row">
       <p class="ob-note" role="status">{props.microphoneMessage || microphone.recordingDevicesStatusMessage}</p>
       {#if !captureBusy}
