@@ -15,7 +15,9 @@ The current MVP lets you record audio from the main window, tray, or global shor
 
 ## Choose a transcription provider
 
-SpeakeX defaults to **Local Whisper** with **Whisper Base**. Choose **Install Whisper Base** on the Recorder to download the model and enable **Start recording**. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. You can change the model and language in **Settings → Transcription**. SpeakeX remembers the Whisper and cloud language choices separately.
+On first launch, Recorder opens **First steps**. Set up a transcription provider, check your microphone, and choose **Record a test** to see your first transcript. The checklist also offers optional global shortcut and auto-paste setup. Choose **Set up later** to open the normal Recorder. To reopen the checklist, go to **Settings → Preferences → Open First steps**.
+
+SpeakeX defaults to **Local Whisper** with **Whisper Base**. Choose **Install Whisper Base** in Recorder to download the model and enable recording. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. You can change the model and language in **Settings → Transcription**. SpeakeX remembers the Whisper and cloud language choices separately.
 
 For cloud transcription, select Gemini, OpenAI, or OpenRouter in **Settings → Transcription**. Save the API key there, or open the Recorder and choose **Configure OpenAI**, **Configure Gemini**, or **Configure OpenRouter**. SpeakeX stores the key in the system keychain. OpenRouter receives the uploaded audio and routes it to the model chosen in Settings. Select **Local recording only** to capture audio from the tray or global shortcut. To send an existing recording to a different provider, select it in Settings, return to Recorder, and use the separate transcription action while the audio is available.
 

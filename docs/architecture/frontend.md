@@ -26,6 +26,8 @@ Settings → Appearance switches the whole workspace between Light and Dark. Dar
 
 The Recorder puts setup in the action area until the selected provider is ready. It can install the selected Whisper model directly or open a provider-specific API key dialog. Both use the Settings workspace's existing installer and keychain actions. Rust checks the saved provider and microphone when capture starts. If provider setup changes, the UI refreshes its readiness display. An active recording can still be stopped if provider readiness changes.
 
+First steps appears in Recorder on first launch and can be reopened from Settings → Preferences. It reflects current provider, microphone, shortcut, and auto-paste state. A test uses the regular capture and transcription flow and opens the same transcript editor. The WebView stores just checklist dismissal and whether a first transcript was produced. Shortcut testing uses the existing test control, and enabling auto-paste uses the same permission flow as Settings.
+
 The Recorder subscribes to native session, device, and shortcut-transcription updates and loads an initial snapshot. While the Recorder is visible, it uses native elapsed time and input peaks to render the small timer and background wave. The wave settles during silence and stays still when reduced motion is enabled. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
 
 Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Shortcuts cancels the test.
