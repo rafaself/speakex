@@ -316,7 +316,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    background: var(--field);
+    background: var(--canvas);
     border: 1px solid var(--field-border);
     color: var(--ink);
     border-radius: 12px;

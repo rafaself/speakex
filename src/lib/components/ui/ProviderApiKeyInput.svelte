@@ -39,7 +39,7 @@
     padding: 0 0.65rem;
     border: 1px solid var(--field-border);
     border-radius: 0.55rem;
-    background: var(--field);
+    background: var(--canvas);
     color: var(--ink);
   }
 
