@@ -30,6 +30,10 @@ export function cancelRecordingShortcutTest(): Promise<void> {
   return invoke<void>("cancel_recording_shortcut_test");
 }
 
+export function setRecordingShortcutCaptureActive(active: boolean): Promise<void> {
+  return invoke<void>("set_recording_shortcut_capture_active", { active });
+}
+
 export async function getRecordingShortcutStatus(): Promise<RecordingShortcutStatus> {
   return invoke<RecordingShortcutStatus>("get_recording_shortcut_status");
 }

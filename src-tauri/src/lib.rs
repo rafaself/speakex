@@ -41,6 +41,13 @@ pub fn run() {
     };
     let app = builder
         .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Focused(false))
+                && window.label() == tray::MAIN_WINDOW_LABEL
+            {
+                if let Some(service) = window.try_state::<ShortcutService>() {
+                    service.set_capture_active(false);
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if tray::should_hide_on_close(window.label(), tray::is_quitting(window)) {
                     api.prevent_close();
@@ -108,6 +115,7 @@ pub fn run() {
             commands::settings::test_recording_shortcut,
             commands::settings::cancel_recording_shortcut_test,
             commands::settings::apply_recording_shortcut,
+            commands::settings::set_recording_shortcut_capture_active,
             commands::settings::list_transcription_providers,
             commands::settings::save_provider_api_key,
             commands::settings::get_transcription_provider_readiness,

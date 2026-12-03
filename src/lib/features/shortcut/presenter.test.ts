@@ -44,6 +44,18 @@ describe("shortcut presenter", () => {
     });
   });
 
+  it("distinguishes physical Control, Command, and Windows keys", () => {
+    const key = { ...baseKeyboardEvent, key: "a", code: "KeyA" };
+    expect(captureShortcutFromKeyboardEvent({ ...key, ctrlKey: true }, "MacIntel"))
+      .toEqual({ kind: "shortcut", value: "Ctrl+A" });
+    expect(captureShortcutFromKeyboardEvent({ ...key, metaKey: true }, "MacIntel"))
+      .toEqual({ kind: "shortcut", value: "CommandOrControl+A" });
+    expect(captureShortcutFromKeyboardEvent({ ...key, ctrlKey: true, metaKey: true }, "Win32"))
+      .toEqual({ kind: "shortcut", value: "Ctrl+Super+A" });
+    expect(getRecordingShortcutDisplayTokens("Ctrl+Super+A", "Win32")).toEqual(["Ctrl", "Win", "A"]);
+    expect(captureShortcutFromKeyboardEvent({ ...key, key: "F25", code: "F25" }).kind).toBe("invalid");
+  });
+
   it("asks for one more key when only modifiers are pressed", () => {
     expect(
       captureShortcutFromKeyboardEvent({

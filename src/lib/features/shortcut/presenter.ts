@@ -14,6 +14,8 @@ export type ShortcutCaptureResult =
   | { kind: "shortcut"; value: string };
 
 const modifierKeys = new Set(["Alt", "AltGraph", "Control", "Fn", "Meta", "OS", "Shift"]);
+const functionKey = /^F(?:[1-9]|1[0-9]|2[0-4])$/iu;
+export const defaultRecordingShortcut = "Ctrl+Alt+A";
 const namedKeys = new Map([
   ["ArrowDown", "ArrowDown"],
   ["ArrowLeft", "ArrowLeft"],
@@ -56,9 +58,10 @@ const displayTokenLabels = new Map([
 ]);
 
 export function captureShortcutFromKeyboardEvent(
-  event: ShortcutKeyboardEventLike
+  event: ShortcutKeyboardEventLike,
+  platform = getCurrentPlatform()
 ): ShortcutCaptureResult {
-  const modifiers = buildModifierTokens(event);
+  const modifiers = buildModifierTokens(event, platform);
   const primaryKey = normalizePrimaryKey(event);
 
   if (primaryKey === null) {
@@ -73,7 +76,7 @@ export function captureShortcutFromKeyboardEvent(
         };
   }
 
-  if (modifiers.length === 0 && !/^F\d{1,2}$/u.test(primaryKey)) {
+  if (modifiers.length === 0 && !functionKey.test(primaryKey)) {
     return {
       kind: "incomplete",
       message: "Add Ctrl/Cmd, Alt, or Shift so the shortcut does not conflict with normal typing."
@@ -96,11 +99,9 @@ export function getRecordingShortcutDisplayTokens(
     return [];
   }
 
-  const applePlatform = isApplePlatform(platform);
-
   return normalizedShortcut
     .split("+")
-    .map((token) => formatShortcutToken(token, applePlatform))
+    .map((token) => formatShortcutToken(token, platform))
     .filter((token) => token.length > 0);
 }
 
@@ -117,13 +118,15 @@ export function isApplePlatform(platform = getCurrentPlatform()): boolean {
   return /Mac|iPad|iPhone/iu.test(platform);
 }
 
-function buildModifierTokens(event: ShortcutKeyboardEventLike): string[] {
+export function buildModifierTokens(event: ShortcutKeyboardEventLike, platform = getCurrentPlatform()): string[] {
   const tokens: string[] = [];
+  const applePlatform = isApplePlatform(platform);
 
-  if (event.ctrlKey && event.metaKey) {
-    tokens.push("Ctrl", "Meta");
-  } else if (event.ctrlKey || event.metaKey) {
-    tokens.push("CommandOrControl");
+  if (event.ctrlKey) {
+    tokens.push(applePlatform || event.metaKey ? "Ctrl" : "CommandOrControl");
+  }
+  if (event.metaKey) {
+    tokens.push(applePlatform && !event.ctrlKey ? "CommandOrControl" : "Super");
   }
 
   if (event.altKey) {
@@ -156,7 +159,7 @@ function normalizePrimaryKey(event: ShortcutKeyboardEventLike): string | null {
     }
   }
 
-  if (/^F\d{1,2}$/iu.test(event.key)) {
+  if (functionKey.test(event.key)) {
     return event.key.toUpperCase();
   }
 
@@ -171,20 +174,25 @@ function normalizePrimaryKey(event: ShortcutKeyboardEventLike): string | null {
   return null;
 }
 
-function formatShortcutToken(token: string, applePlatform: boolean): string {
+function formatShortcutToken(token: string, platform: string): string {
   const key = token.trim();
+  const applePlatform = isApplePlatform(platform);
   switch (key.toLowerCase()) {
     case "commandorcontrol": return applePlatform ? "Cmd" : "Ctrl";
     case "ctrl":
     case "control": return "Ctrl";
+    case "command":
+    case "cmd":
     case "meta":
-    case "super": return applePlatform ? "Cmd" : "Meta";
+    case "super": return applePlatform ? "Cmd" : /^Win/iu.test(platform) ? "Win" : "Super";
+    case "option":
     case "alt": return applePlatform ? "Option" : "Alt";
     case "shift": return "Shift";
   }
 
   const code = /^(?:Key([A-Z])|Digit([0-9]))$/iu.exec(key);
-  return code ? (code[1] ?? code[2]).toUpperCase() : displayTokenLabels.get(key) ?? key;
+  if (code) return (code[1] ?? code[2]).toUpperCase();
+  return /^[a-z]$/iu.test(key) ? key.toUpperCase() : displayTokenLabels.get(key) ?? key;
 }
 
 function getCurrentPlatform(): string {

@@ -65,6 +65,17 @@ pub fn cancel_recording_shortcut_test(
 }
 
 #[tauri::command]
+pub fn set_recording_shortcut_capture_active(
+    active: bool,
+    window: WebviewWindow,
+    shortcut_service: State<'_, ShortcutService>,
+) {
+    if window.label() == crate::tray::MAIN_WINDOW_LABEL {
+        shortcut_service.set_capture_active(active);
+    }
+}
+
+#[tauri::command]
 pub async fn apply_recording_shortcut(
     app: AppHandle,
     shortcut: Option<String>,

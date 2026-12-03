@@ -63,6 +63,7 @@ pub struct ShortcutService {
     shortcut_test: ShortcutTest,
     key_down: AtomicBool,
     activation_in_progress: AtomicBool,
+    capturing_in_main_window: AtomicBool,
     #[cfg(target_os = "linux")]
     wayland_session: tauri::async_runtime::Mutex<Option<wayland::Session>>,
 }
@@ -132,6 +133,11 @@ impl ShortcutTest {
 }
 
 impl ShortcutService {
+    pub(crate) fn set_capture_active(&self, active: bool) {
+        self.capturing_in_main_window
+            .store(active, Ordering::Release);
+    }
+
     pub fn status(&self) -> Result<RecordingShortcutStatus, String> {
         self.status
             .lock()
@@ -248,27 +254,32 @@ fn apply_recording_shortcut_with_source<R: Runtime>(
         .map(parse_shortcut)
         .transpose();
 
-    if let Ok(Some(parsed_shortcut)) = &parsed_shortcut {
-        let canonical_shortcut = parsed_shortcut.into_string();
-        let current_status = shortcut_service.status()?;
-
-        if current_status.state == RecordingShortcutState::Active
-            && current_status.active_shortcut.as_deref() == Some(canonical_shortcut.as_str())
-        {
-            return shortcut_service.replace_status(active_status(source, canonical_shortcut));
-        }
-    }
-
-    unregister_active_shortcut(app, shortcut_service)?;
-    shortcut_service.key_down.store(false, Ordering::Release);
+    let current = shortcut_service.status()?;
+    let has_active_binding = current.state == RecordingShortcutState::Active;
 
     match parsed_shortcut {
         Ok(Some(parsed_shortcut)) => {
             let canonical_shortcut = parsed_shortcut.into_string();
 
+            if has_active_binding
+                && current.active_shortcut.as_deref() == Some(canonical_shortcut.as_str())
+            {
+                return shortcut_service.replace_status(active_status(source, canonical_shortcut));
+            }
+
             match register_recording_shortcut(app, canonical_shortcut.as_str()) {
                 Ok(()) => {
+                    if let Err(error) = unregister_active_shortcut(app, shortcut_service) {
+                        let _ = app
+                            .global_shortcut()
+                            .unregister(canonical_shortcut.as_str());
+                        return Err(error);
+                    }
+                    shortcut_service.key_down.store(false, Ordering::Release);
                     shortcut_service.replace_status(active_status(source, canonical_shortcut))
+                }
+                Err(_) if has_active_binding => {
+                    Err("That shortcut is unavailable. Choose a different combination.".into())
                 }
                 Err(error) => shortcut_service.replace_status(unavailable_status(
                     source,
@@ -277,7 +288,12 @@ fn apply_recording_shortcut_with_source<R: Runtime>(
                 )),
             }
         }
-        Ok(None) => shortcut_service.replace_status(RecordingShortcutStatus::default()),
+        Ok(None) => {
+            unregister_active_shortcut(app, shortcut_service)?;
+            shortcut_service.key_down.store(false, Ordering::Release);
+            shortcut_service.replace_status(RecordingShortcutStatus::default())
+        }
+        Err(_) if has_active_binding => Err("Choose a valid recording shortcut.".into()),
         Err(error) => shortcut_service.replace_status(invalid_status(
             source,
             requested_shortcut,
@@ -341,7 +357,8 @@ fn handle_activation<R: Runtime>(app: &AppHandle<R>, pressed: bool) {
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<ShortcutService>();
         let inactive = crate::notifications::is_main_window_inactive(&app).unwrap_or(false);
-        if !service.shortcut_test.observe_activation(inactive) {
+        let capturing = !inactive && service.capturing_in_main_window.load(Ordering::Acquire);
+        if !service.shortcut_test.observe_activation(inactive) && !capturing {
             if let Err(error) = crate::shortcut_flow::toggle_recording(&app) {
                 eprintln!("failed to toggle recording from the global shortcut: {error}");
             }

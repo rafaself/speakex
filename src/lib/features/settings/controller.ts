@@ -318,6 +318,15 @@ export function createSettingsController(context: SettingsControllerContext) {
     context.setRecordingShortcutError("");
 
     try {
+      if (shortcut !== null) {
+        const status = await applyRecordingShortcut(shortcut);
+        context.setRecordingShortcutStatus(status);
+        if (status.state !== "active") {
+          context.setRecordingShortcutActionState("idle");
+          return false;
+        }
+      }
+
       await persistSettings(
         {
           ...context.getSettingsDraft(),
@@ -328,16 +337,13 @@ export function createSettingsController(context: SettingsControllerContext) {
 
       const savedShortcut = context.getSettingsDraft().shortcut;
       context.setRecordingShortcutDraft(savedShortcut ?? "");
-      context.setRecordingShortcutStatus(await applyRecordingShortcut(savedShortcut));
+      if (shortcut === null) context.setRecordingShortcutStatus(await applyRecordingShortcut(null));
       context.setRecordingShortcutActionState("idle");
+      return true;
     } catch (error) {
-      const detail =
-        error instanceof Error
-          ? error.message
-          : action === "clearing"
-            ? "Unable to clear the saved recording shortcut."
-            : "Unable to save and apply the recording shortcut.";
-      context.setRecordingShortcutDraft(context.getSettingsDraft().shortcut ?? "");
+      const detail = readErrorMessage(error) || (action === "clearing"
+        ? "Unable to clear the saved recording shortcut."
+        : "Unable to save and apply the recording shortcut.");
       context.setRecordingShortcutActionState("error");
       context.setRecordingShortcutError(detail);
       reportSettingsError(
@@ -346,11 +352,12 @@ export function createSettingsController(context: SettingsControllerContext) {
           : "Recording shortcut could not be saved and applied.",
         detail
       );
+      return false;
     }
   }
 
-  async function submitRecordingShortcut(suggestedShortcut: string | null = null) {
-    const nextShortcut = context.getRecordingShortcutDraft().trim() || suggestedShortcut || "";
+  async function submitRecordingShortcut(suggestedShortcut: string | null = null, capturedShortcut?: string) {
+    const nextShortcut = capturedShortcut ?? (context.getRecordingShortcutDraft().trim() || suggestedShortcut || "");
 
     if (
       (context.getRecordingShortcutActionState() !== "idle" &&
@@ -360,7 +367,7 @@ export function createSettingsController(context: SettingsControllerContext) {
       return;
     }
 
-    await saveAndApplyRecordingShortcut(nextShortcut, "applying");
+    return saveAndApplyRecordingShortcut(nextShortcut, "applying");
   }
 
   async function reapplySavedRecordingShortcut() {

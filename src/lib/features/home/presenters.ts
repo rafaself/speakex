@@ -1,5 +1,5 @@
 import type { RecordingShortcutStatus } from "$lib/native/shortcut";
-import { formatRecordingShortcutForText } from "$lib/features/shortcut/presenter";
+import { defaultRecordingShortcut, formatRecordingShortcutForText } from "$lib/features/shortcut/presenter";
 import type { TranscriptionLanguage } from "$lib/settings/schema";
 
 export type ShortcutActionState =
@@ -35,7 +35,7 @@ export function buildRecordingShortcutStatusMessage(
   }
 
   if (actionState === "applying") {
-    return "Saving the shortcut locally and activating it now…";
+    return "Checking and activating the recording shortcut…";
   }
 
   if (actionState === "reapplying") {
@@ -90,7 +90,7 @@ export function buildRecordingShortcutStatusMessage(
   }
 
   if (savedShortcut === null) {
-    const defaultShortcut = formatRecordingShortcutForText("Ctrl+Alt+A") ?? "Ctrl + Alt + A";
+    const defaultShortcut = formatRecordingShortcutForText(defaultRecordingShortcut) ?? "Ctrl + Alt + A";
     return `No shortcut override is saved. Startup still tries the default ${defaultShortcut} when no saved shortcut exists.`;
   }
 

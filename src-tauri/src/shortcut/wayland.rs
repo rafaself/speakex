@@ -99,16 +99,14 @@ pub(super) async fn apply<R: Runtime>(
         return Ok(current);
     }
 
-    if source == RecordingShortcutSource::Custom {
-        set_wayland_shortcut_enabled(app, false)?;
-    }
     service.cancel_test();
-    service.key_down.store(false, Ordering::Release);
-    if let Some(previous) = session.take() {
-        previous.close().await;
-    }
 
     let Some(preference) = requested.as_deref() else {
+        set_wayland_shortcut_enabled(app, false)?;
+        service.key_down.store(false, Ordering::Release);
+        if let Some(previous) = session.take() {
+            previous.close().await;
+        }
         return publish(
             app,
             service,
@@ -122,6 +120,9 @@ pub(super) async fn apply<R: Runtime>(
         );
     };
     let Ok(parsed) = parse_shortcut(preference) else {
+        if session.is_some() {
+            return Err("Choose a valid recording shortcut.".into());
+        }
         return publish(
             app,
             service,
@@ -148,22 +149,11 @@ pub(super) async fn apply<R: Runtime>(
     )?;
     match register(app, parsed.into_string(), source, requested.clone()).await {
         Ok((registered, actual)) => {
-            if let Err(error) = set_wayland_shortcut_enabled(app, true) {
-                let updated = publish(
-                    app,
-                    service,
-                    status(
-                        RecordingShortcutState::Active,
-                        source,
-                        requested,
-                        Some(actual),
-                        Some(error),
-                    ),
-                )?;
-                *session = Some(registered);
-                return Ok(updated);
+            if let Some(previous) = session.replace(registered) {
+                previous.close().await;
             }
-            *session = Some(registered);
+            service.key_down.store(false, Ordering::Release);
+            let preference_error = set_wayland_shortcut_enabled(app, true).err();
             publish(
                 app,
                 service,
@@ -172,7 +162,7 @@ pub(super) async fn apply<R: Runtime>(
                     source,
                     requested,
                     Some(actual),
-                    None,
+                    preference_error,
                 ),
             )
         }
@@ -191,6 +181,10 @@ pub(super) async fn apply<R: Runtime>(
                     )
                 }
             };
+            if session.is_some() {
+                publish(app, service, current)?;
+                return Err(detail);
+            }
             publish(
                 app,
                 service,
@@ -324,7 +318,7 @@ async fn register<R: Runtime>(
                         requested,
                         None,
                         Some(
-                            "The desktop shortcut session ended. Enable it again in Settings."
+                            "The desktop shortcut session ended. Enable it again to continue."
                                 .into(),
                         ),
                     ),
