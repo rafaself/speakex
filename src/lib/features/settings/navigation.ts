@@ -52,7 +52,7 @@ export const settingsControls = {
   },
   firstSteps: {
     section: "preferences", label: "First steps", controlId: "open-first-steps",
-    description: "Open the Recorder setup checklist", keywords: "onboarding welcome microphone model"
+    description: "Open the guided setup for transcription, microphone, and shortcut", keywords: "onboarding welcome microphone model"
   },
   saveHistory: {
     section: "preferences", label: "Save history", controlId: "save-transcript-history",

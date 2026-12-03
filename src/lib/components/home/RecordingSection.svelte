@@ -1,14 +1,12 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { formatFileName } from "$lib/features/home/presenters";
-  import type { FirstStepsOptions } from "$lib/features/recording/first-steps";
   import type { ProviderKeyView, RecorderSetup } from "$lib/features/settings/workspace";
   import { getRecordingShortcutDisplayTokens } from "$lib/features/shortcut/presenter";
   import type { ActiveRecordingSession, RecordingStatus } from "$lib/native/recording";
   import { copyTranscript, type Transcript } from "$lib/native/transcription";
   import type { RecordedAudioMetadata } from "$lib/types/app-shell";
   import LiveWaveform from "../ui/LiveWaveform.svelte";
-  import FirstSteps from "./FirstSteps.svelte";
   import ProviderKeyDialog from "./ProviderKeyDialog.svelte";
 
   export let recordingSession: ActiveRecordingSession | null;
@@ -38,7 +36,6 @@
   export let providerError: string;
   export let setup: RecorderSetup;
   export let providerKey: ProviderKeyView;
-  export let firstSteps: FirstStepsOptions | null = null;
   export let recordingShortcut: string | null;
   export let onBeginRecording: () => Promise<void>;
   export let onDiscardRecording: () => void;
@@ -48,7 +45,6 @@
   export let onEditProviderApiKey: (value: string) => void;
   export let onSubmitProviderApiKey: () => Promise<void>;
   export let onOpenSettings: () => void;
-  export let onChooseCloudProvider: () => void;
 
   let lastCopiedText: string | null = null;
   let isCopying = false;
@@ -57,7 +53,6 @@
   let configuringProvider: string | null = null;
   let captureButton: HTMLButtonElement | undefined;
   let setupButton: HTMLButtonElement | undefined;
-  let testButton: HTMLButtonElement | undefined;
   let pageHeading: HTMLHeadingElement;
 
   $: shortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcut);
@@ -74,8 +69,6 @@
         ? "Set up transcription"
         : microphoneLabel ? "Ready to record" : "Waiting for microphone";
   $: showTranscript = transcript !== null && recordingSession === null && !isRunningTranscription;
-  $: showFirstSteps = firstSteps !== null && recordingSession === null && recordingCommand === null &&
-    !isRunningTranscription && (!hasTranscribableRecordedAudio || showTranscript);
   $: if (recordingSession) {
     confirmRecordAgain = false;
     lastCopiedText = null;
@@ -106,21 +99,7 @@
 
   async function restoreCaptureFocus() {
     await tick();
-    (captureButton ?? testButton ?? setupButton ?? pageHeading)?.focus();
-  }
-
-  async function recordTest() {
-    if (showTranscript) {
-      recordAgain();
-      return;
-    }
-    await onBeginRecording();
-    await restoreCaptureFocus();
-  }
-
-  async function dismissFirstSteps() {
-    firstSteps?.onDismiss();
-    await restoreCaptureFocus();
+    (captureButton ?? setupButton ?? pageHeading)?.focus();
   }
 
   async function installModel(modelId: string, sizeBytes: number) {
@@ -191,19 +170,17 @@
   </svg>
 {/snippet}
 
-{#snippet setupControls(inFirstSteps = false)}
-  <div class="setup-controls" class:step-controls={inFirstSteps}>
-    {#if setup.kind === "checking" && inFirstSteps}
-      <p class="notice" role="status">Checking transcription setup…</p>
-    {:else if setup.kind === "installing"}
-      <p class="notice">{inFirstSteps ? "Installing " + setup.modelLabel + "…" : "Recording becomes available after installation."}</p>
+{#snippet setupControls()}
+  <div class="setup-controls">
+    {#if setup.kind === "installing"}
+      <p class="notice">Recording becomes available after installation.</p>
       <div class="install-progress">
         <progress aria-label="Whisper model download" value={setup.percent} max="100"></progress>
         <span role="status">{setup.percent === 100 ? "Verifying model…" : setup.percent + "%"}</span>
       </div>
     {:else if setup.kind === "install"}
       {@const model = setup}
-      {#if !inFirstSteps}<p class="notice">Install {model.modelLabel} to start recording.</p>{/if}
+      <p class="notice">Install {model.modelLabel} to start recording.</p>
       <div class="capture-actions">
         <button class="primary" type="button" bind:this={setupButton}
           on:click={() => installModel(model.modelId, model.sizeBytes)}>
@@ -213,8 +190,8 @@
           </svg>
           Install {model.modelLabel}
         </button>
-        <button class="quiet" type="button" on:click={inFirstSteps ? onChooseCloudProvider : onOpenSettings}>
-          {inFirstSteps ? "Use a cloud provider" : "Change provider"}
+        <button class="quiet" type="button" on:click={onOpenSettings}>
+          Change provider
         </button>
       </div>
       <p class="setup-detail">{Math.round(model.sizeBytes / 1_000_000)} MB · Runs on your device</p>
@@ -244,7 +221,7 @@
   {/if}
 
   <header class="page-header">
-    <h1 tabindex="-1" bind:this={pageHeading}>Recorder</h1>
+    <h1 tabindex="-1" id="recorder-heading" bind:this={pageHeading}>Recorder</h1>
     {#if providerLabel}
       <button class="provider-button" type="button" aria-label={"Transcription settings for " + providerLabel}
         on:click={onOpenSettings}>
@@ -313,15 +290,10 @@
         <div class="copy-feedback" aria-live="polite">
           {#if lastCopiedText === editedText}Copied to clipboard{/if}
         </div>
-        {#if showFirstSteps}
-          <button class="quiet" type="button" on:click={() => document.getElementById("first-steps-heading")?.focus()}>
-            Continue first steps
-          </button>
-        {/if}
       </footer>
       {#if copyError}<p class="error-note" role="alert">{copyError}</p>{/if}
     </section>
-  {:else if !showFirstSteps}
+  {:else}
     <div class="capture-space">
       <section class="capture" class:active={recordingSession !== null} aria-labelledby="capture-heading">
         {#if recordingSession}
@@ -396,23 +368,7 @@
     </div>
   {/if}
 
-  {#if showFirstSteps && firstSteps}
-    {#snippet transcriptionControls()}
-      {@render setupControls(true)}
-    {/snippet}
-    <FirstSteps
-      options={{ ...firstSteps, onDismiss: dismissFirstSteps }}
-      transcriptionReady={setup.kind === "ready"}
-      {providerLabel}
-      modelLabel={setup.kind === "ready" ? setup.modelLabel : null}
-      {transcriptionControls}
-      {microphoneLabel}
-      {microphoneMessage}
-      canRecordTest={canStartRecording}
-      onRecordTest={recordTest}
-      bind:testButton
-    />
-  {:else if showTranscript && setup.kind !== "ready" && setup.kind !== "checking"}
+  {#if showTranscript && setup.kind !== "ready" && setup.kind !== "checking"}
     {@render setupControls()}
   {/if}
 
@@ -421,7 +377,7 @@
     {#if hasTranscribableRecordedAudio && recordedAudio?.limitReached && !isRunningTranscription}
       <p class="notice" role="status">Recording stopped at the time limit. The audio is ready to transcribe.</p>
     {/if}
-    {#if !showFirstSteps && !recordingSession && !isRunningTranscription && microphoneMessage}
+    {#if !recordingSession && !isRunningTranscription && microphoneMessage}
       <p class="notice" role="status">{microphoneMessage}</p>
     {/if}
     {#if !isRunningTranscription && providerError}
@@ -560,8 +516,6 @@
   }
 
   .setup-controls:empty { display: none; }
-  .step-controls { width: 100%; justify-items: start; gap: 0.25rem; text-align: start; }
-  .step-controls .capture-actions { justify-content: flex-start; margin-block: 0.1rem; }
   .setup-detail { color: var(--muted); font-size: 0.77rem; }
 
   .capture-actions {

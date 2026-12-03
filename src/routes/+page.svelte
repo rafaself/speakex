@@ -7,13 +7,14 @@
   import RecordingSection from "$lib/components/home/RecordingSection.svelte";
   import SettingsLayout from "$lib/components/home/SettingsLayout.svelte";
   import SettingsSection from "$lib/components/home/SettingsSection.svelte";
+  import Onboarding from "$lib/components/onboarding/Onboarding.svelte";
   import { createHistoryController } from "$lib/features/history/controller";
   import { mapHistoryEntry } from "$lib/features/history/presenters";
   import type { HistoryEntryViewModel } from "$lib/features/history/types";
   import { createLogsController } from "$lib/features/logs/controller";
-  import { readFirstSteps, saveFirstSteps, type FirstStepsOptions } from "$lib/features/recording/first-steps";
+  import { readOnboardingProgress, saveOnboardingProgress, type OnboardingProgress } from "$lib/features/onboarding/progress";
   import { createRecorderWorkspace } from "$lib/features/recording/workspace";
-  import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
+  import type { SettingsSectionId } from "$lib/features/settings/navigation";
   import { readTheme, saveTheme, type Theme } from "$lib/features/settings/theme";
   import { createSettingsWorkspace, labelAutoDetectLanguage } from "$lib/features/settings/workspace";
   import type { HistoryTranscription } from "$lib/native/history";
@@ -24,8 +25,8 @@
   let activeSection: AppSection = "recording";
   let activeSettingsSection: SettingsSectionId = "transcription";
   let theme = readTheme();
-  let firstStepsProgress = readFirstSteps();
-  let firstSteps: FirstStepsOptions | null;
+  let onboardingProgress = readOnboardingProgress();
+  let mounted = false;
   let historyState: "loading" | "ready" | "error" = "loading";
   let historyEntries: HistoryEntryViewModel[] = [];
   let historyError = "";
@@ -136,23 +137,10 @@
     selectedHistoryEntry?.language ?? historyEntries[0]?.languageLabel ?? null;
   $: canTestShortcut = $settingsView.activeRecordingShortcut !== null &&
     !$settingsView.props.isRecordingShortcutBusy && $recorderView.recorderIdle;
-  $: if (!firstStepsProgress.hasTranscript && $recorderView.props.transcript?.text.trim()) {
-    firstStepsProgress = { ...firstStepsProgress, hasTranscript: true };
-    saveFirstSteps(firstStepsProgress);
-  }
-  $: firstSteps = firstStepsProgress.dismissed ? null : {
-    hasTranscript: firstStepsProgress.hasTranscript,
-    shortcut: $settingsView.activeRecordingShortcut,
-    canTestShortcut,
-    autoPasteEnabled: $settingsView.props.settingsDraft.pasteAfterShortcutRecording,
-    autoPastePermission: $settingsView.props.autoPastePermission,
-    isAutoPasteBusy: $settingsView.props.isAutoPasteBusy,
-    onOpenAudioSettings: () => openFirstStepsSetting(settingsControls.microphone),
-    onOpenShortcutSettings: () => openFirstStepsSetting(settingsControls.recordingShortcut),
-    onEnableAutoPaste: () => settings.actions.onToggleSetting("pasteAfterShortcutRecording"),
-    onRequestAutoPastePermission: settings.actions.onRequestAutoPastePermission,
-    onDismiss: dismissFirstSteps
-  };
+  $: meterEnabled = onboardingProgress.exit === null
+    ? onboardingProgress.step === 1
+    : activeSection === "recording";
+  $: if (mounted) recorder.setMeterEnabled(meterEnabled);
   $: if (typeof document !== "undefined") document.documentElement.dataset.theme = theme;
 
   onMount(() => {
@@ -164,7 +152,7 @@
 
     void settings.initialize();
     void recorder.initialize();
-    recorder.setMeterEnabled(activeSection === "recording");
+    mounted = true;
     void historyController.loadHistoryEntries();
 
     return () => {
@@ -176,7 +164,6 @@
   });
 
   function showSection(section: AppSection) {
-    if (activeSection !== section) recorder.setMeterEnabled(section === "recording");
     activeSection = section;
     if (section === "settings" && activeSettingsSection === "diagnostics") {
       void logsController.loadErrorLogs();
@@ -190,24 +177,26 @@
     showSection("settings");
   }
 
-  async function openFirstStepsSetting(setting: { section: SettingsSectionId; controlId: string }) {
-    showSettingsSection(setting.section);
-    await tick();
-    const control = document.getElementById(setting.controlId);
-    (control && !control.matches(":disabled") ? control : document.getElementById("settings-detail-heading"))?.focus();
+  function updateOnboardingProgress(progress: OnboardingProgress) {
+    onboardingProgress = progress;
+    saveOnboardingProgress(progress);
   }
 
-  function dismissFirstSteps() {
-    firstStepsProgress = { ...firstStepsProgress, dismissed: true };
-    saveFirstSteps(firstStepsProgress);
+  async function exitOnboarding(exit: "deferred" | "completed") {
+    showSection("recording");
+    updateOnboardingProgress({ ...onboardingProgress, exit });
+    await tick();
+    document.getElementById("recorder-heading")?.focus();
   }
 
   async function openFirstSteps() {
-    firstStepsProgress = { ...firstStepsProgress, dismissed: false };
-    saveFirstSteps(firstStepsProgress);
-    showSection("recording");
+    updateOnboardingProgress({
+      ...onboardingProgress,
+      step: onboardingProgress.exit === "completed" ? 0 : onboardingProgress.step,
+      exit: null
+    });
     await tick();
-    document.getElementById("first-steps-heading")?.focus();
+    document.querySelector<HTMLElement>(".onboarding h1")?.focus();
   }
 
   function changeTheme(nextTheme: Theme) {
@@ -224,7 +213,7 @@
   />
 </svelte:head>
 
-<main class="app-shell">
+<main class="app-shell" class:onboarding-open={onboardingProgress.exit === null}>
   <header class="window-titlebar">
     <button
       class="window-drag-region"
@@ -250,73 +239,81 @@
     </div>
   </header>
 
-  <Sidebar
-    currentSection={activeSection}
-    onSelectSection={showSection}
-  />
+  {#if onboardingProgress.exit === null}
+    <Onboarding
+      progress={onboardingProgress}
+      {settings}
+      {recorder}
+      onProgress={updateOnboardingProgress}
+      onExit={exitOnboarding}
+    />
+  {:else}
+    <Sidebar
+      currentSection={activeSection}
+      onSelectSection={showSection}
+    />
 
-  <section class="workspace">
-    {#if activeSection === "recording"}
-      <RecordingSection
-        {...$recorderView.props}
-        {...recorder.actions}
-        setup={$settingsView.recorderSetup}
-        providerError={$settingsView.props.providerCatalogError}
-        providerKey={$settingsView.providerKey}
-        {firstSteps}
-        onInstallWhisperModel={settings.actions.onInstallWhisperModel}
-        onEditProviderApiKey={settings.actions.onEditProviderApiKey}
-        onSubmitProviderApiKey={settings.actions.onSubmitProviderApiKey}
-        onOpenSettings={() => showSettingsSection("transcription")}
-        onChooseCloudProvider={() => openFirstStepsSetting(settingsControls.provider)}
-      />
-    {:else if activeSection === "history"}
-      <HistorySection
-        historyState={historyState}
-        historyError={historyError}
-        historyEntries={historyEntries}
-        historyDetailState={historyDetailState}
-        historyDetailError={historyDetailError}
-        isClearingHistory={isClearingHistory}
-        historyBusyEntryId={historyBusyEntryId}
-        selectedHistoryEntryId={selectedHistoryEntryId}
-        selectedHistoryEntry={selectedHistoryEntry}
-        onClearAllHistory={historyController.clearAllHistory}
-        onSelectHistoryEntry={historyController.selectHistoryEntry}
-        onRemoveHistoryEntry={historyController.removeHistoryEntry}
-      />
-    {:else if activeSection === "settings"}
-      <SettingsLayout
-        section={activeSettingsSection}
-        status={$settingsView.props.settingsStatusMessage}
-        onSelectSection={showSettingsSection}
-      >
-        {#if activeSettingsSection === "diagnostics"}
-          <LogsSection
-            {logsState}
-            {logsError}
-            {logsEntries}
-            {isClearingLogs}
-            onClearAllLogs={logsController.clearAllErrorLogs}
-          />
-        {:else}
-          {#key activeSettingsSection}
-            <SettingsSection
-              section={activeSettingsSection}
-              {...$settingsView.props}
-              {...settings.actions}
-              {...$recorderView.microphone}
-              {theme}
-              onUpdateTheme={changeTheme}
-              onOpenFirstSteps={openFirstSteps}
-              languageOptions={labelAutoDetectLanguage($settingsView, detectedLanguage)}
-              canTestRecordingShortcut={canTestShortcut}
+    <section class="workspace">
+      {#if activeSection === "recording"}
+        <RecordingSection
+          {...$recorderView.props}
+          {...recorder.actions}
+          setup={$settingsView.recorderSetup}
+          providerError={$settingsView.props.providerCatalogError}
+          providerKey={$settingsView.providerKey}
+          onInstallWhisperModel={settings.actions.onInstallWhisperModel}
+          onEditProviderApiKey={settings.actions.onEditProviderApiKey}
+          onSubmitProviderApiKey={settings.actions.onSubmitProviderApiKey}
+          onOpenSettings={() => showSettingsSection("transcription")}
+        />
+      {:else if activeSection === "history"}
+        <HistorySection
+          historyState={historyState}
+          historyError={historyError}
+          historyEntries={historyEntries}
+          historyDetailState={historyDetailState}
+          historyDetailError={historyDetailError}
+          isClearingHistory={isClearingHistory}
+          historyBusyEntryId={historyBusyEntryId}
+          selectedHistoryEntryId={selectedHistoryEntryId}
+          selectedHistoryEntry={selectedHistoryEntry}
+          onClearAllHistory={historyController.clearAllHistory}
+          onSelectHistoryEntry={historyController.selectHistoryEntry}
+          onRemoveHistoryEntry={historyController.removeHistoryEntry}
+        />
+      {:else if activeSection === "settings"}
+        <SettingsLayout
+          section={activeSettingsSection}
+          status={$settingsView.props.settingsStatusMessage}
+          onSelectSection={showSettingsSection}
+        >
+          {#if activeSettingsSection === "diagnostics"}
+            <LogsSection
+              {logsState}
+              {logsError}
+              {logsEntries}
+              {isClearingLogs}
+              onClearAllLogs={logsController.clearAllErrorLogs}
             />
-          {/key}
-        {/if}
-      </SettingsLayout>
-    {/if}
-  </section>
+          {:else}
+            {#key activeSettingsSection}
+              <SettingsSection
+                section={activeSettingsSection}
+                {...$settingsView.props}
+                {...settings.actions}
+                {...$recorderView.microphone}
+                {theme}
+                onUpdateTheme={changeTheme}
+                onOpenFirstSteps={openFirstSteps}
+                languageOptions={labelAutoDetectLanguage($settingsView, detectedLanguage)}
+                canTestRecordingShortcut={canTestShortcut}
+              />
+            {/key}
+          {/if}
+        </SettingsLayout>
+      {/if}
+    </section>
+  {/if}
 </main>
 
 <style>
@@ -507,6 +504,10 @@
     .app-shell {
       grid-template-columns: 1fr;
       grid-template-rows: 44px auto minmax(0, 1fr);
+    }
+
+    .app-shell.onboarding-open {
+      grid-template-rows: 44px minmax(0, 1fr);
     }
   }
 </style>

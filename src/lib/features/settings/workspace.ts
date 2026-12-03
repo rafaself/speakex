@@ -5,8 +5,9 @@ import {
   resolveLanguageOptionLabel,
   type ShortcutActionState
 } from "$lib/features/home/presenters";
+import { defaultRecordingShortcut } from "$lib/features/shortcut/presenter";
 import {
-  getAutoPastePermission, listTranscriptionProviders, listenForAutoPastePermission,
+  getAutoPastePermission, getTranscriptionProviderReadiness, listTranscriptionProviders, listenForAutoPastePermission,
   requestAutoPastePermission, type AutoPastePermission, type ModelDownloadProgress
 } from "$lib/native/settings";
 import { listenForRecordingShortcutChanges, type RecordingShortcutStatus } from "$lib/native/shortcut";
@@ -27,6 +28,7 @@ interface SettingsState {
   error: string;
   transcriptionProviders: TranscriptionProvider[];
   providerCatalogError: string;
+  providerCatalogLoading: boolean;
   providerApiKeyDraft: string;
   providerReady: boolean;
   providerReadinessState: ProviderReadinessState;
@@ -112,7 +114,7 @@ function presentSettings(state: SettingsState) {
   const shortcutDraft = recordingShortcutDraft.trim();
   const usesDesktopShortcutSetup = recordingShortcutStatus?.backend === "waylandPortal";
   const suggestedRecordingShortcut = usesDesktopShortcutSetup
-    ? savedShortcut ?? recordingShortcutStatus?.requestedShortcut ?? "Ctrl+Alt+A"
+    ? savedShortcut ?? recordingShortcutStatus?.requestedShortcut ?? defaultRecordingShortcut
     : null;
   const isRecordingShortcutBusy = recordingShortcutActionState === "loading" ||
     recordingShortcutActionState === "applying" || recordingShortcutActionState === "reapplying" ||
@@ -145,6 +147,13 @@ function presentSettings(state: SettingsState) {
     providerKey,
     activeRecordingShortcut,
     suggestedRecordingShortcut,
+    defaultRecordingShortcut,
+    recordingShortcutStatus,
+    recordingShortcutError,
+    providerCatalogLoading: state.providerCatalogLoading,
+    isLoading: status === "loading",
+    isSaving: status === "saving",
+    settingsError: status === "error" ? error : "",
     props: {
       ...providerKey,
       transcriptionProviders,
@@ -214,6 +223,7 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     error: "",
     transcriptionProviders: [],
     providerCatalogError: "",
+    providerCatalogLoading: true,
     providerApiKeyDraft: "",
     providerReady: false,
     providerReadinessState: "loading",
@@ -264,6 +274,17 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     reportErrorLog: context.reportErrorLog
   });
 
+  async function loadProviderCatalog() {
+    patch({ providerCatalogError: "", providerCatalogLoading: true });
+    try {
+      patch({ transcriptionProviders: await listTranscriptionProviders() });
+    } catch {
+      patch({ providerCatalogError: "SpeakeX could not load transcription providers." });
+    } finally {
+      patch({ providerCatalogLoading: false });
+    }
+  }
+
   return {
     view,
     recordingPreferences,
@@ -271,8 +292,7 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     async initialize() {
       await Promise.all([
         controller.hydrateSettings().then(controller.refreshProviderReadiness),
-        listTranscriptionProviders().then((transcriptionProviders) => patch({ transcriptionProviders }))
-          .catch(() => patch({ providerCatalogError: "SpeakeX could not load transcription providers." })),
+        loadProviderCatalog(),
         controller.refreshRecordingShortcutStatus(false)
       ]);
     },
@@ -294,6 +314,17 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
       };
     },
     actions: {
+      onReloadProviderCatalog: loadProviderCatalog,
+      async listInstalledWhisperModels() {
+        const models = read().transcriptionProviders.find(({ setup }) => setup === "localModel")?.models ?? [];
+        const statuses = await Promise.allSettled(
+          models.map(({ id }) => getTranscriptionProviderReadiness("local-whisper", id))
+        );
+        return new Set(models.filter((_, index) => {
+          const status = statuses[index];
+          return status.status === "fulfilled" && status.value === "ready";
+        }).map(({ id }) => id));
+      },
       onUpdateProvider: controller.updateProvider,
       onUpdateOpenRouterModel: controller.updateOpenRouterModel,
       onUpdateWhisperModel: controller.updateWhisperModel,
@@ -317,11 +348,14 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
         }
       },
       onSubmitRecordingShortcut: () => controller.submitRecordingShortcut(get(view).suggestedRecordingShortcut),
+      onApplyCapturedRecordingShortcut: (shortcut: string) => controller.submitRecordingShortcut(null, shortcut),
       onReapplyRecordingShortcut: controller.reapplySavedRecordingShortcut,
       onClearRecordingShortcut: controller.clearRecordingShortcutSetting
     }
   };
 }
+
+export type SettingsWorkspace = ReturnType<typeof createSettingsWorkspace>;
 
 export interface RecordingPreferences {
   draft: SettingsDraft;

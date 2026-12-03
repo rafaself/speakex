@@ -75,6 +75,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
   return {
     recorderIdle,
     manualSubmission,
+    systemDefaultInput: state.devices.find((device) => device.isDefault)?.label,
     detectedLanguage: state.transcript?.language ?? state.outcome?.transcript.language ?? null,
     microphone: {
       selectedMicrophoneValue: selectedMicrophone?.name ?? "",
@@ -122,6 +123,8 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
     }
   };
 }
+
+export type RecorderWorkspace = ReturnType<typeof createRecorderWorkspace>;
 
 interface RecorderWorkspaceContext {
   preferences: Readable<RecordingPreferences>;
@@ -247,6 +250,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
       void setRecordingMeterEnabled(enabled).catch(() => undefined);
     },
     dispose: controller.dispose,
+    refreshMicrophones: controller.loadRecordingDevices,
     actions: {
       onBeginRecording: controller.beginRecording,
       onDiscardRecording: controller.discardRecording,

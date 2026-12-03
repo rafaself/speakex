@@ -648,6 +648,7 @@ export function createRecordingController(context: RecordingControllerContext) {
   }
 
   return {
+    loadRecordingDevices,
     dispose,
     beginRecording,
     confirmRecordingAndTranscribe,

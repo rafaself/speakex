@@ -2,6 +2,7 @@
   import type { AutoPastePermission, ModelDownloadProgress } from "$lib/native/settings";
   import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
   import type { Theme } from "$lib/features/settings/theme";
+  import DownloadProgress from "$lib/components/ui/ModelDownloadProgress.svelte";
   import MenuList from "$lib/components/ui/MenuList.svelte";
   import ProviderApiKeyInput from "$lib/components/ui/ProviderApiKeyInput.svelte";
   import ShortcutTest from "./ShortcutTest.svelte";
@@ -71,10 +72,6 @@
 
   $: selectedModelId = selectedTranscriptionModel(settingsDraft) ?? selectedProvider?.defaultModel;
   $: selectedModel = selectedProvider?.models.find((model) => model.id === selectedModelId);
-  $: modelDownloadPercent = whisperModelDownload
-    ? Math.floor(100 * whisperModelDownload.downloadedBytes / whisperModelDownload.totalBytes)
-    : 0;
-
   $: recordingShortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcutDraft);
   $: recordingShortcutHelperMessage =
     recordingShortcutCaptureFeedback !== ""
@@ -186,10 +183,7 @@
           </div>
           <div class="setting-control">
             {#if whisperModelDownload}
-              <progress aria-label="Whisper model download" value={modelDownloadPercent} max="100"></progress>
-              <p class="status-copy" role="status">
-                {modelDownloadPercent === 100 ? "Verifying model…" : `Downloading model… ${modelDownloadPercent}%`}
-              </p>
+              <DownloadProgress download={whisperModelDownload} />
             {:else if whisperModelChecking}
               <p class="status-copy" role="status">Checking the installed model…</p>
             {:else if providerReady}
@@ -526,11 +520,6 @@
     min-width: 0;
   }
 
-  .setting-control progress {
-    display: block;
-    width: 100%;
-    accent-color: var(--ink);
-  }
 
   .setting-select {
     width: 100%;
