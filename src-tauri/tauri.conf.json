@@ -64,6 +64,9 @@
     "category": "Productivity",
     "shortDescription": "Local-first desktop transcription app.",
     "longDescription": "SpeakeX is a local-first desktop transcription app for recording audio, transcribing it, and keeping history on your machine. It supports manual recording from the main window, tray access, and a global shortcut while keeping detailed transcription state inside the app.",
+    "macOS": {
+      "entitlements": "Entitlements.plist"
+    },
     "linux": {
       "appimage": {
         "bundleMediaFramework": false
