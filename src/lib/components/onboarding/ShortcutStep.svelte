@@ -198,19 +198,26 @@
         <strong>Auto-paste</strong>
         <small>Paste your transcript into the active app after shortcut recordings.</small>
       </span>
-      <input type="checkbox" checked={props.settingsDraft.pasteAfterShortcutRecording}
+      <input type="checkbox" checked={props.isAutoPasteEnabled}
         disabled={props.isAutoPasteBusy}
-        onchange={() => actions.onToggleSetting("pasteAfterShortcutRecording")} />
+        onclick={(event) => {
+          event.preventDefault();
+          actions.onToggleAutoPaste();
+        }} />
     </label>
-    {#if props.settingsDraft.pasteAfterShortcutRecording && props.autoPastePermission !== "native"}
+    {#if props.settingsDraft.pasteAfterShortcutRecording && props.autoPastePermission && props.autoPastePermission !== "native"}
       <p class="ob-note" aria-live="polite">
         {props.autoPastePermission === "requesting" ? "Waiting for keyboard access…"
           : props.autoPastePermission === "ready" ? "Keyboard access is enabled."
-          : "Transcripts go to the clipboard until you allow keyboard access."}
+          : "Auto-paste is off. Transcripts go to the clipboard until you allow keyboard access."}
       </p>
       {#if props.autoPastePermission === "needsPermission"}
-        <button class="ob-button secondary permission" type="button" disabled={props.isAutoPasteBusy}
-          onclick={actions.onRequestAutoPastePermission}>Allow keyboard access</button>
+        <div class="permission-actions">
+          <button class="ob-button secondary" type="button" disabled={props.isAutoPasteBusy}
+            onclick={actions.onRequestAutoPastePermission}>Allow keyboard access</button>
+          <button class="ob-button quiet" type="button" disabled={props.isAutoPasteBusy}
+            onclick={() => actions.onToggleSetting("pasteAfterShortcutRecording")}>Cancel auto-paste setup</button>
+        </div>
       {/if}
     {/if}
   </div>
@@ -259,7 +266,7 @@
   .auto-paste strong { font-size: 0.875rem; }
   .auto-paste small { color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
   .auto-paste input { inline-size: 1rem; block-size: 1rem; accent-color: var(--ink); flex: none; }
-  .permission { justify-self: start; }
+  .permission-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   @media (prefers-reduced-motion: reduce) {
     .keys, kbd { transition: none; }
     kbd.pressed { transform: none; }

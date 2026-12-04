@@ -470,13 +470,20 @@ describe("+page integration", () => {
     expect(await screen.findByText("Shortcut received from another app.")).toBeVisible();
     expect(settingsMocks.requestAutoPastePermission).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("checkbox", { name: /Auto-paste/ }));
+    const autoPaste = screen.getByRole("checkbox", { name: /Auto-paste/ });
+    await user.click(autoPaste);
     await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(
       expect.objectContaining({ pasteAfterShortcutRecording: true })
     ));
     expect(await screen.findByText(/clipboard until you allow keyboard access/)).toBeVisible();
+    expect(autoPaste).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Allow keyboard access" }));
     expect(settingsMocks.requestAutoPastePermission).toHaveBeenCalledOnce();
+    const reportPermission = settingsMocks.listenForAutoPastePermission.mock.calls[0][0];
+    reportPermission("ready");
+    await waitFor(() => expect(autoPaste).toBeChecked());
+    await user.click(autoPaste);
+    await waitFor(() => expect(autoPaste).not.toBeChecked());
     expect(recordingMocks.startRecording).not.toHaveBeenCalled();
   });
 
@@ -744,7 +751,7 @@ describe("+page integration", () => {
     expect(screen.queryByRole("button", { name: "Test shortcut" })).toBeNull();
   });
 
-  it("shows the clipboard fallback and lets the user reconnect Wayland auto-paste", async () => {
+  it("keeps Wayland auto-paste off without permission and preserves the clipboard fallback", async () => {
     const user = userEvent.setup();
     settingsMocks.getAutoPastePermission.mockResolvedValue("needsPermission");
     render(Page);
@@ -757,18 +764,56 @@ describe("+page integration", () => {
     await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenCalledWith(
       expect.objectContaining({ pasteAfterShortcutRecording: true })
     ));
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(await screen.findByText(/copied to the clipboard until you allow keyboard access/)).toBeVisible();
     const reportPermission = settingsMocks.listenForAutoPastePermission.mock.calls[0][0];
     reportPermission("requesting");
     expect(await screen.findByText(/Waiting for your desktop to confirm keyboard access/)).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toBeDisabled();
+    reportPermission("needsPermission");
+    expect(await screen.findByText(/copied to the clipboard until you allow keyboard access/)).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Allow keyboard access" })).toBeEnabled();
+    await user.click(toggle);
+    expect(settingsMocks.requestAutoPastePermission).toHaveBeenCalledOnce();
+    expect(settingsMocks.saveAppSettings).toHaveBeenCalledOnce();
+
     reportPermission("ready");
     expect(await screen.findByText("Keyboard access is enabled.")).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: "Allow keyboard access" })).toBeNull();
 
     reportPermission("needsPermission");
-    await user.click(await screen.findByRole("button", { name: "Allow keyboard access" }));
-    expect(settingsMocks.requestAutoPastePermission).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("button", { name: "Allow keyboard access" })).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Cancel auto-paste setup" }));
+    await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pasteAfterShortcutRecording: false })
+    ));
+    expect(screen.queryByText(/copied to the clipboard until you allow keyboard access/)).not.toBeInTheDocument();
+  });
+
+  it("keeps an existing auto-paste preference off while keyboard access is being checked", async () => {
+    const user = userEvent.setup();
+    settingsMocks.loadAppSettings.mockResolvedValue({
+      ...createDefaultAppSettings(), pasteAfterShortcutRecording: true
+    });
+    let finishPermissionCheck = () => {};
+    settingsMocks.getAutoPastePermission.mockImplementation(() => new Promise((resolve) => {
+      finishPermissionCheck = () => resolve("needsPermission");
+    }));
+    render(Page);
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Shortcuts" }));
+
+    const toggle = screen.getByRole("button", { name: "Toggle auto-paste outside SpeakeX" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toBeDisabled();
+    finishPermissionCheck();
+    expect(await screen.findByText(/copied to the clipboard until you allow keyboard access/)).toBeVisible();
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
 
   it.each(["Preferences", "Recorder"])("cancels an armed shortcut test when switching to %s", async (destination) => {
@@ -1420,6 +1465,7 @@ describe("+page integration", () => {
         pasteAfterShortcutRecording: true
       });
     });
+    expect(screen.getByRole("button", { name: "Toggle auto-paste outside SpeakeX" })).toHaveAttribute("aria-pressed", "true");
 
     await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
     await user.click(screen.getByRole("button", { name: "Toggle save audio files" }));

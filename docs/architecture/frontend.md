@@ -36,6 +36,8 @@ Settings can test an active global shortcut from another app. Rust consumes the 
 
 On Wayland, **Enable global shortcut** opens the desktop’s shortcut setup. Settings displays the assigned combination and updates when the desktop remaps it or ends the session.
 
+On Wayland, the auto-paste switch in Settings and First steps shows whether pasting is available. It stays off until keyboard access is granted and switches off if the session ends. An attempted setup still copies transcripts from shortcut recordings to the clipboard when permission is missing. **Allow keyboard access** retries the request, and **Cancel auto-paste setup** clears the saved request and its clipboard fallback. The separate auto-copy preference governs clipboard copying after setup is cancelled.
+
 ## Tests
 
 Feature tests live beside their controllers and presenters. `src/integration/page.integration.test.ts` exercises the composed workspace, including local-only recording, provider selection, explicit resubmission, warnings, and local retry. The Tauri WebView and CSP need a native smoke test in addition to the JavaScript suite.

@@ -45,7 +45,8 @@
   export let providerApiKeyPrimaryActionLabel = "Save key";
   export let canRemoveProviderApiKey = false;
   export let recordingShortcutStatusMessage = "";
-  export let autoPastePermission: AutoPastePermission = "native";
+  export let autoPastePermission: AutoPastePermission | null = null;
+  export let isAutoPasteEnabled = false;
   export let isAutoPasteBusy = false;
   export let canTestRecordingShortcut = false;
   export let usesDesktopShortcutSetup = false;
@@ -59,6 +60,7 @@
   export let onUpdateMicrophone: (value: string) => void;
   export let onUpdateLanguage: (value: string) => void;
   export let onToggleSetting: (key: DraftToggleKey) => void;
+  export let onToggleAutoPaste: () => void;
   export let onRequestAutoPastePermission: () => void;
   export let onSubmitRecordingShortcut: () => void;
   export let onReapplyRecordingShortcut: () => void;
@@ -423,40 +425,46 @@
         <div class="setting-description">
           When you stop a shortcut recording in another app, SpeakeX copies the transcript
           to the clipboard and tries to paste it into the active text field.
-          {#if autoPastePermission !== "native" && !settingsDraft.pasteAfterShortcutRecording}
+          {#if autoPastePermission === "needsPermission" && !settingsDraft.pasteAfterShortcutRecording}
             Your desktop will ask for keyboard permission when you enable this.
           {/if}
         </div>
-        {#if settingsDraft.pasteAfterShortcutRecording && autoPastePermission !== "native"}
+        {#if settingsDraft.pasteAfterShortcutRecording && autoPastePermission && autoPastePermission !== "native"}
           <p class="status-copy" aria-live="polite">
             {#if autoPastePermission === "requesting"}
               Waiting for your desktop to confirm keyboard access…
             {:else if autoPastePermission === "ready"}
               Keyboard access is enabled.
             {:else}
-              Transcripts will be copied to the clipboard until you allow keyboard access.
+              Auto-paste is off. Transcripts will be copied to the clipboard until you allow keyboard access.
             {/if}
           </p>
           {#if autoPastePermission === "needsPermission"}
-            <button class="secondary-pill" type="button" disabled={isAutoPasteBusy}
-              on:click={onRequestAutoPastePermission}>
-              Allow keyboard access
-            </button>
+            <div class="action-group">
+              <button class="secondary-pill" type="button" disabled={isAutoPasteBusy}
+                on:click={onRequestAutoPastePermission}>
+                Allow keyboard access
+              </button>
+              <button class="secondary-pill" type="button" disabled={isAutoPasteBusy}
+                on:click={() => onToggleSetting("pasteAfterShortcutRecording")}>
+                Cancel auto-paste setup
+              </button>
+            </div>
           {/if}
         {/if}
       </div>
       <button
         id={settingsControls.autoPaste.controlId}
-        class:toggle-on={settingsDraft.pasteAfterShortcutRecording}
+        class:toggle-on={isAutoPasteEnabled}
         class="toggle"
         type="button"
-        aria-pressed={settingsDraft.pasteAfterShortcutRecording}
+        aria-pressed={isAutoPasteEnabled}
         aria-label="Toggle auto-paste outside SpeakeX"
         disabled={isAutoPasteBusy}
-        on:click={() => onToggleSetting("pasteAfterShortcutRecording")}
+        on:click={onToggleAutoPaste}
       >
         <span
-          class:thumb-on={settingsDraft.pasteAfterShortcutRecording}
+          class:thumb-on={isAutoPasteEnabled}
           class="toggle-thumb"
         ></span>
       </button>

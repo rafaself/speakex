@@ -39,7 +39,7 @@ interface SettingsState {
   recordingShortcutStatus: RecordingShortcutStatus | null;
   recordingShortcutActionState: ShortcutActionState;
   recordingShortcutError: string;
-  autoPastePermission: AutoPastePermission;
+  autoPastePermission: AutoPastePermission | null;
   isRequestingAutoPastePermission: boolean;
 }
 
@@ -180,8 +180,11 @@ function presentSettings(state: SettingsState) {
         recordingShortcutActionState, recordingShortcutStatus, savedShortcut, recordingShortcutError
       ),
       autoPastePermission: state.autoPastePermission,
+      isAutoPasteEnabled: draft.pasteAfterShortcutRecording &&
+        (state.autoPastePermission === "native" || state.autoPastePermission === "ready"),
       isAutoPasteBusy: status === "loading" || status === "saving" ||
-        state.isRequestingAutoPastePermission || state.autoPastePermission === "requesting",
+        state.isRequestingAutoPastePermission || state.autoPastePermission === null ||
+        state.autoPastePermission === "requesting",
       usesDesktopShortcutSetup,
       isRecordingShortcutBusy,
       recordingShortcutPrimaryActionLabel: usesDesktopShortcutSetup
@@ -234,7 +237,7 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     recordingShortcutStatus: null,
     recordingShortcutActionState: "loading",
     recordingShortcutError: "",
-    autoPastePermission: "native",
+    autoPastePermission: null,
     isRequestingAutoPastePermission: false
   });
   const view = derived(state, presentSettings);
@@ -285,6 +288,18 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     }
   }
 
+  async function requestKeyboardAccess() {
+    if (get(view).props.isAutoPasteBusy) return;
+    patch({ isRequestingAutoPastePermission: true });
+    try {
+      await requestAutoPastePermission();
+    } catch {
+      patch({ autoPastePermission: "needsPermission" });
+    } finally {
+      patch({ isRequestingAutoPastePermission: false });
+    }
+  }
+
   return {
     view,
     recordingPreferences,
@@ -305,9 +320,10 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
         receivedPermissionUpdate = true;
         patch({ autoPastePermission });
       }).catch(() => undefined);
-      void permissionListener.then(getAutoPastePermission).then((autoPastePermission) => {
-        if (!receivedPermissionUpdate) patch({ autoPastePermission });
-      }).catch(() => undefined);
+      void permissionListener.then(getAutoPastePermission).catch(() => "needsPermission" as const)
+        .then((autoPastePermission) => {
+          if (!receivedPermissionUpdate) patch({ autoPastePermission });
+        });
       return () => {
         void shortcutListener.then((unlisten) => unlisten?.());
         void permissionListener.then((unlisten) => unlisten?.());
@@ -336,16 +352,15 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
       onUpdateMicrophone: controller.updateMicrophone,
       onUpdateLanguage: controller.updateLanguage,
       onToggleSetting: controller.toggleSetting,
-      async onRequestAutoPastePermission() {
-        if (get(view).props.isAutoPasteBusy) return;
-        patch({ isRequestingAutoPastePermission: true });
-        try {
-          await requestAutoPastePermission();
-        } catch {
-          patch({ autoPastePermission: "needsPermission" });
-        } finally {
-          patch({ isRequestingAutoPastePermission: false });
+      onRequestAutoPastePermission: requestKeyboardAccess,
+      onToggleAutoPaste() {
+        const props = get(view).props;
+        if (props.isAutoPasteBusy) return;
+        if (props.settingsDraft.pasteAfterShortcutRecording && !props.isAutoPasteEnabled) {
+          void requestKeyboardAccess();
+          return;
         }
+        controller.toggleSetting("pasteAfterShortcutRecording");
       },
       onSubmitRecordingShortcut: () => controller.submitRecordingShortcut(get(view).suggestedRecordingShortcut),
       onApplyCapturedRecordingShortcut: (shortcut: string) => controller.submitRecordingShortcut(null, shortcut),
