@@ -557,7 +557,7 @@ describe("+page integration", () => {
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Transcription" })).toBeVisible();
-    expect(screen.getByText(/Preferences are stored locally/i)).toBeTruthy();
+    expect(screen.queryByText(/Preferences are stored locally/i)).not.toBeInTheDocument();
     expect(await screen.findByText("Auto-detect (English (US))")).toBeTruthy();
   });
 
@@ -832,6 +832,7 @@ describe("+page integration", () => {
 
       await waitFor(() => expect(screen.getByRole("button", { name: "Microphone" })).toHaveTextContent("USB Mic"));
       expect(screen.queryByText(/Saved microphone disconnected/)).toBeNull();
+      expect(screen.queryByText(/microphones? ready to use/)).not.toBeInTheDocument();
       expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
     } finally {
       mounted.unmount();

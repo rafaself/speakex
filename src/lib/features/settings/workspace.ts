@@ -174,7 +174,7 @@ function presentSettings(state: SettingsState) {
           ? "Saving changes locally…"
           : status === "error"
             ? error
-            : "Preferences are stored locally and secrets stay in the OS keychain.",
+            : "",
       canRemoveProviderApiKey: !isProviderSetupBusy && status !== "saving" && providerReady,
       recordingShortcutStatusMessage: buildRecordingShortcutStatusMessage(
         recordingShortcutActionState, recordingShortcutStatus, savedShortcut, recordingShortcutError

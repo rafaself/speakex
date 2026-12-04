@@ -86,8 +86,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
           ? state.deviceError
           : !selectedMicrophone
             ? "No microphones are available right now."
-            : microphoneFallbackMessage ||
-              `${recordingInputOptions.length} microphone${recordingInputOptions.length === 1 ? "" : "s"} ready to use.`
+            : microphoneFallbackMessage
     },
     props: {
       workflowError: state.status.phase === "error" ? state.status.transcriptPreview : "",

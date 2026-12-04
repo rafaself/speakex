@@ -254,7 +254,7 @@
     padding: 0.45rem;
   }
 
-  .settings-status {
+  .settings-status:not(:empty) {
     margin-top: auto;
     padding: 1rem 0.5rem 0;
   }
