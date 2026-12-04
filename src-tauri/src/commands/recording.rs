@@ -20,10 +20,13 @@ pub async fn list_recording_input_devices(
 
 #[tauri::command]
 pub async fn start_recording(
-    app: AppHandle,
+    window: WebviewWindow,
+    live_preview: bool,
 ) -> Result<ActiveRecordingSession, StartRecordingError> {
+    let preview_requested = window.label() == tray::MAIN_WINDOW_LABEL && live_preview;
+    let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = recording_control::start(&app);
+        let result = recording_control::start_with_preview(&app, preview_requested);
         app.state::<RecordingMonitor>().wake();
         result
     })

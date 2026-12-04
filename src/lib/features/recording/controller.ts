@@ -9,6 +9,7 @@ import {
   startRecording,
   stopRecording,
   type ActiveRecordingSession,
+  type LivePreviewUpdate,
   type RecordingInputDevice,
   type RecordingStatus,
   type RecordingUpdate
@@ -106,6 +107,7 @@ interface RecordingControllerContext {
   setRecordingDevicesError: (message: string) => void;
   getActiveRecordingSession: () => ActiveRecordingSession | null;
   setActiveRecordingSession: (session: ActiveRecordingSession | null) => void;
+  onLivePreview: (update: LivePreviewUpdate) => void;
   getAppStatusPhase: () => string;
   getRecordedAudio: () => RecordedAudioMetadata | null;
   setAppStatus: (status: ReturnType<typeof getAppStatusForPhase>) => void;
@@ -215,6 +217,9 @@ export function createRecordingController(context: RecordingControllerContext) {
         statusRevision += 1;
         context.setLatestRecordingStatus(update.value);
         void applyNativeRecordingStatus(update.value);
+        break;
+      case "livePreview":
+        context.onLivePreview(update.value);
         break;
       case "captureError":
         statusRevision += 1;
@@ -379,7 +384,7 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
   }
 
-  async function beginRecording() {
+  async function beginRecording(livePreview = false) {
     if (!context.getCanStartRecording()) {
       return;
     }
@@ -387,7 +392,7 @@ export function createRecordingController(context: RecordingControllerContext) {
     context.setRecordingCommandState("starting");
 
     try {
-      const session = await startRecording();
+      const session = await startRecording(livePreview);
       context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
       context.setActiveRecordingSession(session);
       context.setAppStatus(

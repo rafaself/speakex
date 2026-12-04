@@ -1,3 +1,4 @@
+use crate::live_preview::LivePreviewUpdate;
 use crate::recorder::{RecorderPhase, RecorderService, RecorderSnapshot, RecordingInputDevice};
 use crate::single_instance::SingleInstance;
 use crate::tray;
@@ -25,6 +26,7 @@ enum RecordingUpdate {
     InputDevicesError(String),
     CaptureError(String),
     ShortcutTranscriptionFinished(String),
+    LivePreview(LivePreviewUpdate),
 }
 
 #[derive(Default)]
@@ -179,6 +181,14 @@ fn query_devices(recorder: &RecorderService) -> InputDevices {
 
 fn emit<R: Runtime>(app: &AppHandle<R>, event: RecordingUpdate) {
     let _ = app.emit(EVENT, event);
+}
+
+pub(crate) fn emit_live_preview<R: Runtime>(app: &AppHandle<R>, update: LivePreviewUpdate) {
+    let _ = app.emit_to(
+        tray::MAIN_WINDOW_LABEL,
+        EVENT,
+        RecordingUpdate::LivePreview(update),
+    );
 }
 
 pub(crate) fn notify_shortcut_transcription_finished<R: Runtime>(

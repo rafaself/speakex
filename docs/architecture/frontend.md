@@ -32,6 +32,8 @@ First steps fills the application content area on first launch and can be reopen
 
 The Recorder subscribes to native session, device, and shortcut-transcription updates and loads an initial snapshot. While the Recorder is visible, it uses native elapsed time and input peaks to render the small timer and background wave. The wave settles during silence and stays still when reduced motion is enabled. The transcript editor holds its draft across navigation and copies the edited text explicitly. History follows the configured transcription save preferences.
 
+Recordings started in Recorder with Local Whisper can show a live preview of the three latest phrases. Each update belongs to a recording session. The preview clears when the session ends, and a slow or unavailable preview leaves **Stop and transcribe** available for the full recording.
+
 Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Shortcuts cancels the test.
 
 On Wayland, **Enable global shortcut** opens the desktop’s shortcut setup. Settings displays the assigned combination and updates when the desktop remaps it or ends the session.

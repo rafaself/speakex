@@ -48,41 +48,61 @@ impl<R: Read> PcmWav<R> {
         let frame_bytes = usize::from(self.channels) * 2;
         let mut frames = vec![0; (64 * 1024 / frame_bytes).max(1) * frame_bytes];
         let mut remaining = self.frame_count;
-        let mut weight_used = 0;
-        let mut sum = 0i64;
+        let mut resampler = MonoResampler::new(self.sample_rate, output_rate);
         while remaining > 0 {
             let batch_size = remaining.min((frames.len() / frame_bytes) as u64) as usize;
             let batch = &mut frames[..batch_size * frame_bytes];
             self.recording.read_exact(batch)?;
             for frame in batch.chunks_exact(frame_bytes) {
-                let (samples, _) = frame.as_chunks::<2>();
-                let mono = samples
-                    .iter()
-                    .map(|&sample| i64::from(i16::from_le_bytes(sample)))
-                    .sum::<i64>()
-                    / i64::from(self.channels);
-
-                // Average over each output interval, including fractional input frames.
-                let mut weight_left = output_rate;
-                while weight_left > 0 {
-                    let weight = weight_left.min(self.sample_rate - weight_used);
-                    sum += mono * i64::from(weight);
-                    weight_used += weight;
-                    weight_left -= weight;
-                    if weight_used == self.sample_rate {
-                        write_sample((sum / i64::from(self.sample_rate)) as i16);
-                        weight_used = 0;
-                        sum = 0;
-                    }
-                }
+                resampler.push_frame(frame, &mut write_sample);
             }
             remaining -= batch_size as u64;
         }
-        if weight_used > 0 {
-            write_sample((sum / i64::from(weight_used)) as i16);
+        if resampler.weight_used > 0 {
+            write_sample((resampler.sum / i64::from(resampler.weight_used)) as i16);
         }
 
         Ok(())
+    }
+}
+
+pub(crate) struct MonoResampler {
+    input_rate: u32,
+    output_rate: u32,
+    weight_used: u32,
+    sum: i64,
+}
+
+impl MonoResampler {
+    pub(crate) fn new(input_rate: u32, output_rate: u32) -> Self {
+        Self {
+            input_rate,
+            output_rate,
+            weight_used: 0,
+            sum: 0,
+        }
+    }
+
+    pub(crate) fn push_frame(&mut self, frame: &[u8], mut write_sample: impl FnMut(i16)) {
+        let (samples, _) = frame.as_chunks::<2>();
+        let mono = samples
+            .iter()
+            .map(|&sample| i64::from(i16::from_le_bytes(sample)))
+            .sum::<i64>()
+            / samples.len() as i64;
+        // Average over each output interval, carrying fractional input frames between packets.
+        let mut weight_left = self.output_rate;
+        while weight_left > 0 {
+            let weight = weight_left.min(self.input_rate - self.weight_used);
+            self.sum += mono * i64::from(weight);
+            self.weight_used += weight;
+            weight_left -= weight;
+            if self.weight_used == self.input_rate {
+                write_sample((self.sum / i64::from(self.input_rate)) as i16);
+                self.weight_used = 0;
+                self.sum = 0;
+            }
+        }
     }
 }
 

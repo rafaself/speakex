@@ -49,16 +49,22 @@ export async function listRecordingInputDevices(): Promise<RecordingInputDevice[
   return invoke<RecordingInputDevice[]>("list_recording_input_devices");
 }
 
-export async function startRecording(): Promise<ActiveRecordingSession> {
-  return invoke<ActiveRecordingSession>("start_recording");
+export async function startRecording(livePreview = false): Promise<ActiveRecordingSession> {
+  return invoke<ActiveRecordingSession>("start_recording", { livePreview });
 }
 
 export async function getRecordingStatus(): Promise<RecordingStatus> {
   return invoke<RecordingStatus>("get_recording_status");
 }
 
+export interface LivePreviewUpdate {
+  sessionId: string;
+  phrase: string | null;
+}
+
 export type RecordingUpdate =
   | { kind: "status"; value: RecordingStatus }
+  | { kind: "livePreview"; value: LivePreviewUpdate }
   | { kind: "inputDevices"; value: RecordingInputDevice[] }
   | { kind: "inputDevicesError" | "captureError" | "shortcutTranscriptionFinished"; value: string };
 

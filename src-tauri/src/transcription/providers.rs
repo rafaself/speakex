@@ -6,7 +6,7 @@ use self::gemini::GeminiProvider;
 pub(crate) use self::local_whisper::models::{ModelDownloadProgress, WhisperModels};
 #[cfg(test)]
 pub(crate) use self::local_whisper::models::{DEFAULT_WHISPER_MODEL, WHISPER_MODELS};
-use self::local_whisper::LocalWhisperProvider;
+pub(crate) use self::local_whisper::LocalWhisperProvider;
 #[cfg(test)]
 pub(crate) use self::multipart::OPENROUTER_MODELS;
 use self::multipart::{MultipartEndpoint, MultipartTranscriptionProvider};
@@ -18,23 +18,20 @@ use std::sync::Arc;
 pub(crate) fn register_providers(
     secrets: &SecretStoreService,
     database: HistoryDatabase,
-    models: WhisperModels,
+    whisper: LocalWhisperProvider,
 ) -> TranscriptionService {
     let gemini = GeminiProvider::with_cleanup_recovery(secrets.clone(), database);
     gemini.schedule_cleanup_recovery();
-    build_registry(secrets, gemini, models)
+    build_registry(secrets, gemini, whisper)
 }
 
 fn build_registry(
     secrets: &SecretStoreService,
     gemini: GeminiProvider,
-    models: WhisperModels,
+    whisper: LocalWhisperProvider,
 ) -> TranscriptionService {
     let providers: [(ProviderId, Arc<dyn TranscriptionProvider>); 4] = [
-        (
-            ProviderId::LocalWhisper,
-            Arc::new(LocalWhisperProvider::new(models)),
-        ),
+        (ProviderId::LocalWhisper, Arc::new(whisper)),
         (ProviderId::Gemini, Arc::new(gemini)),
         (
             ProviderId::OpenAi,
@@ -62,6 +59,6 @@ pub(crate) fn test_registry() -> TranscriptionService {
     build_registry(
         &secrets,
         gemini,
-        WhisperModels::new(std::path::PathBuf::new()),
+        LocalWhisperProvider::new(WhisperModels::new(std::path::PathBuf::new())),
     )
 }

@@ -10,6 +10,7 @@ mod wav;
 use self::capture::{RecordingBackend, StartRecordingRequest, StartedRecordingCapture};
 use self::cpal_backend::CpalRecordingBackend;
 use self::lifecycle::{RecorderLifecycle, RecordingSession};
+use crate::live_preview::LivePreview;
 use crate::recording_files::{check_pending_capacity, remove_recording};
 use crate::recording_transcription::RecordingTranscriptionState;
 use crate::transcription::AudioInput;
@@ -308,6 +309,14 @@ impl RecorderService {
         &self,
         selected_device_name: Option<String>,
     ) -> Result<ActiveRecordingSession, RecorderError> {
+        self.start_with_preview(selected_device_name, None)
+    }
+
+    pub(crate) fn start_with_preview(
+        &self,
+        selected_device_name: Option<String>,
+        live_preview: Option<LivePreview>,
+    ) -> Result<ActiveRecordingSession, RecorderError> {
         if selected_device_name
             .as_ref()
             .is_some_and(|name| name.len() > 512 || name.chars().any(char::is_control))
@@ -350,6 +359,7 @@ impl RecorderService {
                 selected_device_name: device.name.clone(),
                 recordings_dir: self.recordings_dir.clone(),
                 max_duration: self.max_recording_duration,
+                live_preview: live_preview.clone(),
             })
         };
         let started_capture = match start_capture(selected) {

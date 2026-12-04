@@ -1,8 +1,12 @@
 use crate::app_settings::{load_selected_microphone_name, load_transcription_settings};
+use crate::live_preview::LivePreview;
 use crate::recorder::{ActiveRecordingSession, RecorderService};
+use crate::recording_monitor::emit_live_preview;
 use crate::secret_store::SecretStoreService;
+use crate::transcription::providers::LocalWhisperProvider;
 use crate::transcription::{ProviderId, ProviderReadiness, TranscriptionService};
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
 
 #[derive(Debug, Serialize)]
@@ -48,17 +52,38 @@ impl std::fmt::Display for StartRecordingError {
 pub(crate) fn start<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<ActiveRecordingSession, StartRecordingError> {
+    start_with_preview(app, false)
+}
+
+pub(crate) fn start_with_preview<R: Runtime>(
+    app: &AppHandle<R>,
+    preview_requested: bool,
+) -> Result<ActiveRecordingSession, StartRecordingError> {
     let settings = load_transcription_settings(app).map_err(StartRecordingError::setup)?;
     require_ready_provider(settings.provider, |provider| {
         app.state::<TranscriptionService>()
             .readiness(provider, settings.model, &app.state::<SecretStoreService>())
             .map_err(|error| error.to_string())
     })?;
-    app.state::<RecorderService>()
-        .start(load_selected_microphone_name(app))
-        .map_err(|error| {
-            StartRecordingError::capture(format!("failed to start recording: {error}"))
-        })
+    let microphone = load_selected_microphone_name(app);
+    let recorder = app.state::<RecorderService>();
+    let result = if preview_requested && settings.provider == Some(ProviderId::LocalWhisper) {
+        let handle = app.clone();
+        recorder.start_with_preview(
+            microphone,
+            Some(LivePreview {
+                whisper: app.state::<LocalWhisperProvider>().inner().clone(),
+                model: settings.model,
+                language: settings.default_language,
+                publish: Arc::new(move |update| emit_live_preview(&handle, update)),
+            }),
+        )
+    } else {
+        recorder.start(microphone)
+    };
+    result.map_err(|error| {
+        StartRecordingError::capture(format!("failed to start recording: {error}"))
+    })
 }
 
 fn require_ready_provider(

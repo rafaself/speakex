@@ -84,6 +84,7 @@ function createControllerHarness() {
     setActiveRecordingSession: (value) => {
       state.activeRecordingSession = value;
     },
+    onLivePreview: () => undefined,
     getAppStatusPhase: () => state.appStatus?.phase ?? "idle",
     getRecordedAudio: () => state.appStatus?.recordedAudio ?? null,
     setAppStatus: (value) => {

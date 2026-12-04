@@ -27,6 +27,8 @@ interface RecorderState {
   command: "starting" | "stopping" | "cancelling" | null;
   session: ActiveRecordingSession | null;
   nativeStatus: RecordingStatus | null;
+  livePhrases: string[];
+  livePreviewPaused: boolean;
 }
 
 function presentRecorder(state: RecorderState, preferences: RecordingPreferences) {
@@ -93,6 +95,8 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
       outcomeWarnings: state.outcome ? collectOutcomeWarnings(state.outcome) : [],
       recordingSession: state.session,
       recordingStatus: state.nativeStatus,
+      livePhrases: state.livePhrases,
+      livePreviewPaused: state.livePreviewPaused,
       recordingCommand: state.command,
       isRunningTranscription,
       isRetryingLocal: canRetryLocalSteps,
@@ -146,7 +150,9 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     devices: [],
     command: null,
     session: null,
-    nativeStatus: null
+    nativeStatus: null,
+    livePhrases: [],
+    livePreviewPaused: false
   });
   const read = () => get(state);
   const preferences = () => get(context.preferences);
@@ -183,7 +189,16 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     setRecordingDevicesState: (deviceStatus) => patch({ deviceStatus }),
     setRecordingDevicesError: (deviceError) => patch({ deviceError }),
     getActiveRecordingSession: () => read().session,
-    setActiveRecordingSession: (session) => patch({ session }),
+    setActiveRecordingSession: (session) => patch({
+      session,
+      ...(session?.id === read().session?.id ? {} : { livePhrases: [], livePreviewPaused: false })
+    }),
+    onLivePreview({ sessionId, phrase }) {
+      const { session, command, livePhrases } = read();
+      if (session?.id !== sessionId || command === "stopping" || command === "cancelling") return;
+      if (phrase === null) patch({ livePreviewPaused: true });
+      else patch({ livePhrases: [...livePhrases.slice(-2), phrase] });
+    },
     getAppStatusPhase: () => read().status.phase,
     getRecordedAudio: () => read().status.recordedAudio,
     setAppStatus: (status) => patch({ status }),

@@ -113,10 +113,14 @@ fn capture_command(source: &str) -> Result<Command, RecorderError> {
     Ok(command)
 }
 
-fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadChannels) {
+fn run_capture(path: PathBuf, source: String, limit: Duration, mut channels: ThreadChannels) {
+    let stop_preview = channels
+        .preview_input
+        .as_ref()
+        .map(|input| input.stop_on_source_change());
     let writer =
         match WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS, channels.input_peak.clone()) {
-            Ok(writer) => writer,
+            Ok(writer) => writer.with_preview(channels.preview_input.take()),
             Err(error) => {
                 let _ = channels.startup.send(Err(error));
                 return;
@@ -150,7 +154,13 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, channels: ThreadC
     let routing = thread::spawn({
         let expected = source.clone();
         let source_changed = source_changed.clone();
-        move || monitor_source(stderr, &expected, route_check, &source_changed)
+        move || {
+            monitor_source(stderr, &expected, route_check, &source_changed, || {
+                if let Some(stop) = &stop_preview {
+                    stop();
+                }
+            })
+        }
     });
     let startup_deadline = Instant::now() + STARTUP_TIMEOUT;
     let ready = startup.recv_timeout(STARTUP_TIMEOUT).is_ok()
@@ -273,6 +283,7 @@ fn monitor_source(
     expected: &str,
     verified: mpsc::SyncSender<bool>,
     source_changed: &AtomicBool,
+    stop_preview: impl Fn(),
 ) {
     let mut buffer = [0; 1024];
     let mut line = Vec::with_capacity(256);
@@ -283,6 +294,7 @@ fn monitor_source(
             Ok(read) => read,
             Err(_) => {
                 source_changed.store(true, Ordering::Release);
+                stop_preview();
                 return;
             }
         };
@@ -293,6 +305,7 @@ fn monitor_source(
                         let correct_source = device == expected;
                         if !correct_source {
                             source_changed.store(true, Ordering::Release);
+                            stop_preview();
                         }
                         if initial {
                             let _ = verified.try_send(correct_source);
@@ -483,16 +496,19 @@ mod tests {
         let diagnostics = b"Connected to device selected (index: 42, suspended: no).\nTime: 0.4 sec.\rStream moved to device fallback (41, not suspended).\n";
         let (route_check, verified) = mpsc::sync_channel(1);
         let source_changed = AtomicBool::new(false);
+        let preview_stopped = AtomicBool::new(false);
 
         monitor_source(
             diagnostics.as_slice(),
             "selected",
             route_check,
             &source_changed,
+            || preview_stopped.store(true, Ordering::Relaxed),
         );
 
         assert!(verified.try_recv().unwrap());
         assert!(source_changed.load(Ordering::Acquire));
+        assert!(preview_stopped.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -541,6 +557,7 @@ mod tests {
                     recordings_dir: recordings_dir.clone(),
                     selected_device_name: "source::speakex_test_selected".into(),
                     max_duration: Duration::from_secs(2),
+                    live_preview: None,
                 },
                 source,
             )

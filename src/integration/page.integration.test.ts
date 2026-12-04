@@ -870,7 +870,7 @@ describe("+page integration", () => {
       const start = await screen.findByRole("button", { name: "Start recording" });
       expect(start).toBeEnabled();
       await user.click(start);
-      expect(recordingMocks.startRecording).toHaveBeenCalledWith();
+      expect(recordingMocks.startRecording).toHaveBeenCalledWith(true);
 
       await user.click(sidebar.getByRole("button", { name: "Settings" }));
       publishRecordingUpdate({ kind: "inputDevices", value: [backup, systemDefault, saved] });
@@ -1011,8 +1011,14 @@ describe("+page integration", () => {
     await user.click(start);
 
     await waitFor(() => {
-      expect(recordingMocks.startRecording).toHaveBeenCalledWith();
+      expect(recordingMocks.startRecording).toHaveBeenCalledWith(true);
     });
+    await screen.findByRole("heading", { name: "Recording" });
+    publishRecordingUpdate({ kind: "livePreview", value: { sessionId: "session-1", phrase: "First phrase." } });
+    const preview = await screen.findByRole("log", { name: "Live transcript" });
+    expect(preview).toHaveTextContent("First phrase.");
+    publishRecordingUpdate({ kind: "livePreview", value: { sessionId: "previous", phrase: "Stale phrase." } });
+    expect(preview).not.toHaveTextContent("Stale phrase.");
 
     await user.click(screen.getByRole("button", { name: "Discard recording" }));
 
@@ -1023,6 +1029,8 @@ describe("+page integration", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
     });
+    publishRecordingUpdate({ kind: "livePreview", value: { sessionId: "session-1", phrase: "Late phrase." } });
+    expect(screen.queryByRole("log", { name: "Live transcript" })).not.toBeInTheDocument();
   });
 
   it("requires an explicit action to start the microphone", async () => {
@@ -1365,7 +1373,7 @@ describe("+page integration", () => {
     await user.click(start);
 
     await waitFor(() => {
-      expect(recordingMocks.startRecording).toHaveBeenCalledWith();
+      expect(recordingMocks.startRecording).toHaveBeenCalledWith(true);
     });
 
     await user.click(screen.getByRole("button", { name: "Stop and transcribe with Gemini" }));

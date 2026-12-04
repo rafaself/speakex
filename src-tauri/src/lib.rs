@@ -5,6 +5,7 @@ pub mod history_database;
 pub mod history_repository;
 #[cfg(target_os = "linux")]
 mod linux_portal;
+mod live_preview;
 mod notifications;
 pub mod recorder;
 mod recording_audio;
@@ -29,7 +30,7 @@ use shortcut::ShortcutService;
 use single_instance::SingleInstance;
 use std::io;
 use tauri::{Manager, WindowEvent};
-use transcription::providers::{register_providers, WhisperModels};
+use transcription::providers::{register_providers, LocalWhisperProvider, WhisperModels};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -67,8 +68,10 @@ pub fn run() {
             app.manage(RecorderService::new(pending_dir));
             let secret_store = SecretStoreService::new();
             let models = WhisperModels::new(app_data);
+            let whisper = LocalWhisperProvider::new(models.clone());
             let transcription_service =
-                register_providers(&secret_store, history_database.clone(), models.clone());
+                register_providers(&secret_store, history_database.clone(), whisper.clone());
+            app.manage(whisper);
             app.manage(models);
             app.manage(RecordingTranscription::new(
                 transcription_service.clone(),

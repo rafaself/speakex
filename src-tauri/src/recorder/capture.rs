@@ -1,4 +1,5 @@
 use super::{RecorderError, RecordingInputDevice};
+use crate::live_preview::{LivePreview, PreviewInput, PreviewWorker};
 use crate::recording_files::remove_recording;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ pub(super) struct StartRecordingRequest {
     pub(super) selected_device_name: String,
     pub(super) recordings_dir: PathBuf,
     pub(super) max_duration: Duration,
+    pub(super) live_preview: Option<LivePreview>,
 }
 
 pub(super) struct StartedRecordingCapture {
@@ -59,6 +61,7 @@ pub(super) struct ThreadChannels {
     pub(super) control: Receiver<CaptureThreadCommand>,
     pub(super) result: SyncSender<Result<CaptureThreadResult, RecorderError>>,
     pub(super) input_peak: Arc<AtomicU16>,
+    pub(super) preview_input: Option<PreviewInput>,
 }
 
 pub(super) fn start_threaded_capture(
@@ -84,6 +87,10 @@ pub(super) fn start_threaded_capture(
     let thread_audio_path = audio_path.clone();
     let input_peak = Arc::new(AtomicU16::new(0));
     let capture_peak = input_peak.clone();
+    let (preview_worker, preview_input) = request
+        .live_preview
+        .and_then(|config| PreviewWorker::spawn(config, request.session_id.clone()).ok())
+        .map_or((None, None), |(worker, input)| (Some(worker), Some(input)));
     let join_handle = thread::Builder::new()
         .name(format!("recorder-{}", request.session_id))
         .spawn(move || {
@@ -95,6 +102,7 @@ pub(super) fn start_threaded_capture(
                     control: control_receiver,
                     result: result_sender,
                     input_peak: capture_peak,
+                    preview_input,
                 },
             );
         })
@@ -104,18 +112,24 @@ pub(super) fn start_threaded_capture(
         })?;
 
     match startup_receiver.recv() {
-        Ok(Ok(())) => Ok(StartedRecordingCapture {
-            audio_path,
-            input_device_name,
-            sample_rate_hz,
-            channels,
-            runtime: Box::new(ThreadRecordingRuntime {
-                control_sender,
-                result_receiver,
-                join_handle: Some(join_handle),
-                input_peak,
-            }),
-        }),
+        Ok(Ok(())) => {
+            if let Some(worker) = &preview_worker {
+                worker.arm();
+            }
+            Ok(StartedRecordingCapture {
+                audio_path,
+                input_device_name,
+                sample_rate_hz,
+                channels,
+                runtime: Box::new(ThreadRecordingRuntime {
+                    control_sender,
+                    result_receiver,
+                    join_handle: Some(join_handle),
+                    input_peak,
+                    preview_worker,
+                }),
+            })
+        }
         Ok(Err(error)) => {
             let _ = join_handle.join();
             Err(error)
@@ -135,6 +149,7 @@ struct ThreadRecordingRuntime {
     result_receiver: Receiver<Result<CaptureThreadResult, RecorderError>>,
     join_handle: Option<JoinHandle<()>>,
     input_peak: Arc<AtomicU16>,
+    preview_worker: Option<PreviewWorker>,
 }
 
 pub(super) enum CaptureThreadCommand {
@@ -253,15 +268,25 @@ impl RecordingRuntime for ThreadRecordingRuntime {
     }
 
     fn finish(mut self: Box<Self>) -> Result<FinishedRecordingArtifact, RecorderError> {
+        if let Some(worker) = &self.preview_worker {
+            worker.stop();
+        }
         self.finish_inner()
     }
 
     fn cancel(mut self: Box<Self>) -> Result<CancelledRecordingArtifact, RecorderError> {
+        if let Some(worker) = &self.preview_worker {
+            worker.stop();
+        }
         self.cancel_inner()
     }
 
     fn poll_completion(&mut self) -> Result<Option<RuntimeCompletion>, RecorderError> {
-        self.try_receive_ready_result().map(|result| {
+        let result = self.try_receive_ready_result();
+        if !matches!(&result, Ok(None)) {
+            drop(self.preview_worker.take());
+        }
+        result.map(|result| {
             result.map(|value| match value {
                 CaptureThreadResult::Stopped(artifact) => RuntimeCompletion::Stopped(artifact),
                 CaptureThreadResult::Cancelled(_) => RuntimeCompletion::Cancelled,

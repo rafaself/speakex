@@ -1,0 +1,342 @@
+use crate::recording_audio::MonoResampler;
+use crate::transcription::providers::LocalWhisperProvider;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const RATE: u32 = 16_000;
+const FRAME_SAMPLES: usize = 320;
+const PRE_ROLL_FRAMES: usize = 8;
+const PAUSE_FRAMES: usize = 22;
+const MIN_SPEECH_FRAMES: usize = 8;
+const MAX_FRAMES: usize = 250;
+const QUIET_TAIL_FRAMES: usize = 6;
+const RMS_THRESHOLD: u64 = 350 * 350;
+const MAX_PACKET_AGE: Duration = Duration::from_secs(3);
+
+#[derive(Clone)]
+pub(crate) struct LivePreview {
+    pub(crate) whisper: LocalWhisperProvider,
+    pub(crate) model: Option<&'static str>,
+    pub(crate) language: Option<String>,
+    pub(crate) publish: Arc<dyn Fn(LivePreviewUpdate) + Send + Sync>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LivePreviewUpdate {
+    session_id: String,
+    phrase: Option<String>,
+}
+
+struct Packet {
+    bytes: Vec<u8>,
+    captured_at: Instant,
+    rate: u32,
+    channels: u16,
+}
+
+#[derive(Default)]
+struct PreviewState {
+    active: AtomicBool,
+    closed: AtomicBool,
+    overflowed: AtomicBool,
+}
+
+impl PreviewState {
+    fn stop(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+        self.active.store(false, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct PreviewInput {
+    sender: SyncSender<Packet>,
+    state: Arc<PreviewState>,
+}
+
+impl PreviewInput {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stop_on_source_change(&self) -> impl Fn() + Send + 'static {
+        let state = self.state.clone();
+        move || state.stop()
+    }
+
+    pub(crate) fn push(&self, bytes: &[u8], rate: u32, channels: u16) {
+        if bytes.is_empty()
+            || !self.state.active.load(Ordering::Relaxed)
+            || self.state.closed.load(Ordering::Relaxed)
+            || self.state.overflowed.load(Ordering::Relaxed)
+        {
+            return;
+        }
+        if bytes.len() > 64 * 1024
+            || matches!(
+                self.sender.try_send(Packet {
+                    bytes: bytes.to_vec(),
+                    captured_at: Instant::now(),
+                    rate,
+                    channels,
+                }),
+                Err(TrySendError::Full(_))
+            )
+        {
+            self.state.overflowed.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+pub(super) struct PreviewWorker {
+    state: Arc<PreviewState>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PreviewWorker {
+    pub(crate) fn spawn(
+        config: LivePreview,
+        session_id: String,
+    ) -> std::io::Result<(Self, PreviewInput)> {
+        let (sender, receiver) = mpsc::sync_channel(512);
+        let state: Arc<PreviewState> = Arc::default();
+        let worker_state = state.clone();
+        let thread = thread::Builder::new()
+            .name("speakex-live-preview".into())
+            .spawn(move || {
+                run_preview(config, session_id, receiver, &worker_state);
+            })?;
+        let input = PreviewInput {
+            sender,
+            state: state.clone(),
+        };
+        Ok((
+            Self {
+                state,
+                thread: Some(thread),
+            },
+            input,
+        ))
+    }
+
+    pub(crate) fn arm(&self) {
+        self.state.active.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn stop(&self) {
+        self.state.stop();
+    }
+}
+
+impl Drop for PreviewWorker {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn run_preview(
+    config: LivePreview,
+    session_id: String,
+    receiver: Receiver<Packet>,
+    state: &PreviewState,
+) {
+    // The capture backend arms the sender only after startup and device verification.
+    let publish = |phrase| {
+        (config.publish)(LivePreviewUpdate {
+            session_id: session_id.clone(),
+            phrase,
+        })
+    };
+    let first_packet = loop {
+        if state.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        if state.overflowed.load(Ordering::Relaxed) {
+            publish(None);
+            state.active.store(false, Ordering::Relaxed);
+            return;
+        }
+        match receiver.recv_timeout(Duration::from_millis(40)) {
+            Ok(packet) => break packet,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    };
+    let (rate, channels) = (first_packet.rate, first_packet.channels);
+    if !(8_000..=384_000).contains(&rate) || !(1..=32).contains(&channels) {
+        publish(None);
+        state.active.store(false, Ordering::Relaxed);
+        return;
+    }
+    let frame_bytes = usize::from(channels) * 2;
+    let mut resampler = MonoResampler::new(rate, RATE);
+    let mut segmenter = PhraseBuffer::default();
+    let mut frame = Vec::with_capacity(FRAME_SAMPLES);
+    let mut next_packet = Some(first_packet);
+    let measure =
+        cfg!(debug_assertions) && std::env::var_os("SPEAKEX_MEASURE_LIVE_PREVIEW").is_some();
+
+    while state.active.load(Ordering::Relaxed) {
+        if state.overflowed.load(Ordering::Relaxed) {
+            publish(None);
+            break;
+        }
+        let packet = match next_packet
+            .take()
+            .map(Ok)
+            .unwrap_or_else(|| receiver.recv_timeout(Duration::from_millis(40)))
+        {
+            Ok(packet) => packet,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if packet.captured_at.elapsed() > MAX_PACKET_AGE
+            || (packet.rate, packet.channels) != (rate, channels)
+            || !packet.bytes.len().is_multiple_of(frame_bytes)
+        {
+            publish(None);
+            break;
+        }
+        let frames = packet.bytes.chunks_exact(frame_bytes);
+        let frame_count = frames.len();
+        for (index, input_frame) in frames.enumerate() {
+            let mut phrase = None;
+            resampler.push_frame(input_frame, |sample| {
+                frame.push(sample);
+                if frame.len() == FRAME_SAMPLES {
+                    let pending =
+                        Duration::from_secs_f64((frame_count - index - 1) as f64 / f64::from(rate));
+                    let captured_at = packet
+                        .captured_at
+                        .checked_sub(pending)
+                        .unwrap_or(packet.captured_at);
+                    phrase = segmenter.push(&frame, captured_at);
+                    frame.clear();
+                }
+            });
+            let Some((audio, speech_end)) = phrase else {
+                continue;
+            };
+            if !state.active.load(Ordering::Relaxed) || state.overflowed.load(Ordering::Relaxed) {
+                break;
+            }
+            let started = Instant::now();
+            let result =
+                config
+                    .whisper
+                    .decode_preview(&audio, config.model, config.language.as_deref());
+            if !state.active.load(Ordering::Relaxed) || state.overflowed.load(Ordering::Relaxed) {
+                break;
+            }
+            match result {
+                Ok(text) if !text.is_empty() => {
+                    publish(Some(text));
+                    if measure {
+                        eprintln!(
+                            "Live preview: phrase={}ms decode={}ms",
+                            speech_end.elapsed().as_millis(),
+                            started.elapsed().as_millis()
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    publish(None);
+                    state.active.store(false, Ordering::Relaxed);
+                    break;
+                }
+            }
+        }
+    }
+    state.active.store(false, Ordering::Relaxed);
+}
+
+#[derive(Default)]
+struct PhraseBuffer {
+    pre_roll: VecDeque<i16>,
+    samples: Vec<i16>,
+    voiced_frames: usize,
+    quiet_frames: usize,
+    last_speech: Option<Instant>,
+}
+
+impl PhraseBuffer {
+    fn push(&mut self, frame: &[i16], captured_at: Instant) -> Option<(Vec<f32>, Instant)> {
+        let voiced = frame
+            .iter()
+            .map(|&sample| i64::from(sample).pow(2) as u64)
+            .sum::<u64>()
+            >= RMS_THRESHOLD * FRAME_SAMPLES as u64;
+        if voiced {
+            if self.samples.is_empty() {
+                self.samples.extend(self.pre_roll.drain(..));
+            }
+            self.voiced_frames += 1;
+            self.quiet_frames = 0;
+            self.last_speech = Some(captured_at);
+        } else if self.samples.is_empty() {
+            if self.pre_roll.len() == PRE_ROLL_FRAMES * FRAME_SAMPLES {
+                self.pre_roll.drain(..FRAME_SAMPLES);
+            }
+            self.pre_roll.extend(frame);
+            return None;
+        } else {
+            self.quiet_frames += 1;
+        }
+        self.samples.extend_from_slice(frame);
+        if self.quiet_frames < PAUSE_FRAMES && self.samples.len() < MAX_FRAMES * FRAME_SAMPLES {
+            return None;
+        }
+        let speech_end = self.last_speech.take().unwrap_or(captured_at);
+        let voiced_frames = std::mem::take(&mut self.voiced_frames);
+        let trim = std::mem::take(&mut self.quiet_frames).saturating_sub(QUIET_TAIL_FRAMES)
+            * FRAME_SAMPLES;
+        let audio = (voiced_frames >= MIN_SPEECH_FRAMES).then(|| {
+            self.samples[..self.samples.len() - trim]
+                .iter()
+                .map(|&s| f32::from(s) / 32768.0)
+                .collect()
+        });
+        self.samples.clear();
+        audio.map(|samples| (samples, speech_end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emits_once_after_a_pause_and_ignores_silence_and_short_noise() {
+        let mut phrases = PhraseBuffer::default();
+        let at = Instant::now();
+        let mut feed = |sample, frames| {
+            (0..frames)
+                .filter_map(|_| phrases.push(&[sample; FRAME_SAMPLES], at))
+                .count()
+        };
+        assert_eq!(feed(0, 40), 0);
+        assert_eq!(feed(1000, 2), 0);
+        assert_eq!(feed(0, PAUSE_FRAMES), 0);
+        assert_eq!(feed(1000, MIN_SPEECH_FRAMES), 0);
+        assert_eq!(feed(0, PAUSE_FRAMES - 1), 0);
+        assert_eq!(feed(0, 1), 1);
+        assert_eq!(feed(0, 40), 0);
+    }
+
+    #[test]
+    fn bounds_a_phrase_during_continuous_speech() {
+        let mut phrases = PhraseBuffer::default();
+        let at = Instant::now();
+        for _ in 0..MAX_FRAMES - 1 {
+            assert!(phrases.push(&[1000; FRAME_SAMPLES], at).is_none());
+        }
+        let (audio, _) = phrases.push(&[1000; FRAME_SAMPLES], at).unwrap();
+        assert_eq!(audio.len(), MAX_FRAMES * FRAME_SAMPLES);
+    }
+}

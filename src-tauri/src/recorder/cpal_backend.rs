@@ -121,6 +121,7 @@ fn run_capture_thread(
         control: control_receiver,
         result: result_sender,
         input_peak,
+        preview_input,
     } = channels;
     let mut file_created = false;
     let setup_result = (|| -> Result<(Stream, Arc<Mutex<CaptureSharedState>>), RecorderError> {
@@ -137,7 +138,8 @@ fn run_capture_thread(
             supported_config.sample_rate().0,
             supported_config.channels(),
             input_peak,
-        )?;
+        )?
+        .with_preview(preview_input);
         file_created = true;
         let shared_state = Arc::new(Mutex::new(CaptureSharedState::new(writer)));
         let stream = build_input_stream(

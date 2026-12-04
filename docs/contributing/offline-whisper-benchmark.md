@@ -38,3 +38,17 @@ Timed **Stop and transcribe** through the appearance of the transcript in a debu
 | Brazilian Portuguese, FLEURS 1960 (17.8 s) | 16.79 s | 3.09 s | 16.03 s | 1.84 s |
 
 The transcript text matched across the two backends for both clips. These timings are single runs per condition on this machine.
+
+## Live Recorder preview prototype
+
+Ran the Linux debug desktop app on a Ryzen 7 6800H with the bundled AVX2 backend in an isolated GNOME Wayland session. An isolated PipeWire microphone played six short eSpeak NG sentences per run. Recorder displayed all six updates before Stop, and **Stop and transcribe** produced the full transcript. Each run started a fresh app process, then kept one model context for the five later phrases.
+
+| Model | Speech | Cold phrase | Warm median | Warm range |
+| --- | --- | ---: | ---: | ---: |
+| Base Q5_1 | English | 2,769 ms | 828 ms | 728–880 ms |
+| Tiny Q5_1 | English | 1,651 ms | 624 ms | 561–691 ms |
+| Base Q5_1 | Brazilian Portuguese | 2,824 ms | 891 ms | 725–919 ms |
+
+With `SPEAKEX_MEASURE_LIVE_PREVIEW=1`, a debug build reports milliseconds from the last detected speech frame to the native preview event. That interval includes pause detection and inference. WebView visibility was checked separately while capture was active. This sample used synthetic speech and pauses between phrases. The Portuguese fixture yielded substantial substitutions in both the preview and the full-WAV transcript. Release-level p95, word error rate on human speech, and portable-backend performance still need measurement.
+
+An isolated IBus engine on GNOME 49 committed test phrases into GTK 4 entries. The experiment required a matching focus generation and an eligible content type. It rejected a delayed phrase after changing fields in the same window or switching to another app, and rejected insertion in a password field. The experiment exercised known GTK input contexts. Browser and Electron behavior and races before focus notifications are processed are still open. The Recorder prototype presents its live phrases inside SpeakeX.

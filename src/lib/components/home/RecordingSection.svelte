@@ -11,6 +11,8 @@
 
   export let recordingSession: ActiveRecordingSession | null;
   export let recordingStatus: RecordingStatus | null;
+  export let livePhrases: string[];
+  export let livePreviewPaused: boolean;
   export let recordingCommand: "starting" | "stopping" | "cancelling" | null;
   export let isRunningTranscription: boolean;
   export let isRetryingLocal: boolean;
@@ -37,7 +39,7 @@
   export let setup: RecorderSetup;
   export let providerKey: ProviderKeyView;
   export let recordingShortcut: string | null;
-  export let onBeginRecording: () => Promise<void>;
+  export let onBeginRecording: (livePreview: boolean) => Promise<void>;
   export let onDiscardRecording: () => void;
   export let onConfirmRecordingAndTranscribe: () => void;
   export let onStartManualTranscription: () => void;
@@ -130,7 +132,7 @@
     } else if (hasTranscribableRecordedAudio) {
       onStartManualTranscription();
     } else {
-      onBeginRecording();
+      onBeginRecording(true);
     }
   }
 
@@ -158,7 +160,7 @@
       return;
     }
     confirmRecordAgain = false;
-    onBeginRecording();
+    onBeginRecording(true);
   }
 </script>
 
@@ -350,6 +352,16 @@
         {/if}
 
         {#if recordingSession}
+          {#if livePhrases.length || livePreviewPaused}
+            <div class="live-preview">
+              <div role="log" aria-label="Live transcript">
+                <p>{livePhrases.join(" ")}</p>
+              </div>
+              {#if livePreviewPaused}
+                <p class="preview-status" role="status">Live preview paused. Stop to transcribe the full recording.</p>
+              {/if}
+            </div>
+          {/if}
           <footer class="capture-footer metadata">
             <span>{recordingSession.inputDeviceName}</span>
             {#if activeStatus?.maxDurationMs}<span>{formatTimer(activeStatus.maxDurationMs)} max</span>{/if}
@@ -528,6 +540,20 @@
   }
 
   .capture.active .quiet, .capture-footer { background: var(--canvas); }
+
+  .live-preview {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--canvas);
+    text-align: start;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+  }
+  .live-preview p { margin: 0; }
+  .preview-status { color: var(--muted); font-size: 0.83rem; }
 
   .metadata {
     display: flex;

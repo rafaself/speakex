@@ -20,12 +20,15 @@ fn open_new_recording(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+use crate::live_preview::PreviewInput;
+
 pub(super) struct WavFileWriter {
     file: File,
     sample_rate_hz: u32,
     channels: u16,
     data_bytes_written: u32,
     input_peak: Arc<AtomicU16>,
+    preview_input: Option<PreviewInput>,
 }
 
 impl WavFileWriter {
@@ -55,7 +58,13 @@ impl WavFileWriter {
             channels,
             data_bytes_written: 0,
             input_peak,
+            preview_input: None,
         })
+    }
+
+    pub(super) fn with_preview(mut self, preview_input: Option<PreviewInput>) -> Self {
+        self.preview_input = preview_input;
+        self
     }
 
     pub(super) fn write_samples(&mut self, samples: &[i16]) -> io::Result<()> {
@@ -76,6 +85,9 @@ impl WavFileWriter {
         }
         self.file.write_all(bytes)?;
         self.data_bytes_written = total as u32;
+        if let Some(input) = &self.preview_input {
+            input.push(bytes, self.sample_rate_hz, self.channels);
+        }
         let (samples, _) = bytes.as_chunks::<2>();
         if let Some(peak) = samples
             .iter()

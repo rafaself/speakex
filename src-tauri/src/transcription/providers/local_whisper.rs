@@ -43,11 +43,57 @@ impl LocalWhisperProvider {
         input: AudioInput,
         options: TranscriptionOptions,
     ) -> Result<TranscriptionOutcome, TranscriptionProviderError> {
+        let audio = prepare_audio(&input)?;
+        let (text, detected_language) = self.decode(
+            &audio,
+            options.model.as_deref(),
+            options.language.as_deref(),
+            None,
+        )?;
+        if text.is_empty() {
+            return Err("Local Whisper did not find speech in the recording.".into());
+        }
+
+        Ok(TranscriptionOutcome {
+            transcript: Transcript {
+                text,
+                provider: self.name().to_owned(),
+                model: Some(
+                    options
+                        .model
+                        .unwrap_or_else(|| DEFAULT_WHISPER_MODEL.into()),
+                ),
+                language: detected_language,
+                duration_ms: input.duration_ms,
+            },
+            remote_cleanup_error: None,
+        })
+    }
+
+    pub(crate) fn decode_preview(
+        &self,
+        audio: &[f32],
+        model: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, TranscriptionProviderError> {
+        // Preview phrases are capped at five seconds. 320 encoder frames cover
+        // 6.4 seconds at Whisper's 20 ms encoder step, including room for padding.
+        self.decode(audio, model, language, Some(320))
+            .map(|(text, _)| text)
+    }
+
+    fn decode(
+        &self,
+        audio: &[f32],
+        model: Option<&str>,
+        language: Option<&str>,
+        audio_context: Option<i32>,
+    ) -> Result<(String, Option<String>), TranscriptionProviderError> {
         let mut loaded = self.loaded.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => "Local Whisper is already transcribing another recording.",
             TryLockError::Poisoned(_) => "Local Whisper is unavailable. Restart SpeakeX and retry.",
         })?;
-        let model = options.model.as_deref().unwrap_or(DEFAULT_WHISPER_MODEL);
+        let model = model.unwrap_or(DEFAULT_WHISPER_MODEL);
         if loaded.as_ref().is_none_or(|cached| cached.id != model) {
             let bytes = self.models.load_verified(model)?;
             whisper_rs::install_logging_hooks();
@@ -62,8 +108,7 @@ impl LocalWhisperProvider {
         }
         let context = &loaded.as_ref().unwrap().context;
 
-        let audio = prepare_audio(&input)?;
-        let language = whisper_language(options.language.as_deref());
+        let language = whisper_language(language);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         let threads = thread::available_parallelism().map_or(1, |count| count.get().min(4));
         params.set_n_threads(threads as i32);
@@ -72,11 +117,14 @@ impl LocalWhisperProvider {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
+        if let Some(context) = audio_context {
+            params.set_audio_ctx(context);
+        }
         let mut state = context
             .create_state()
             .map_err(|_| "SpeakeX could not initialize Local Whisper for this recording.")?;
         state
-            .full(params, &audio)
+            .full(params, audio)
             .map_err(|_| "Local Whisper could not transcribe this recording.")?;
 
         let mut transcript = String::new();
@@ -86,22 +134,11 @@ impl LocalWhisperProvider {
                 .map_err(|_| "SpeakeX could not read the Local Whisper transcript.")?;
             transcript.push_str(&text);
         }
-        let text = transcript.trim();
-        if text.is_empty() {
-            return Err("Local Whisper did not find speech in the recording.".into());
-        }
-
         let detected_language = whisper_rs::get_lang_str(state.full_lang_id_from_state());
-        Ok(TranscriptionOutcome {
-            transcript: Transcript {
-                text: text.to_owned(),
-                provider: self.name().to_owned(),
-                model: Some(model.to_owned()),
-                language: detected_language.map(str::to_owned),
-                duration_ms: input.duration_ms,
-            },
-            remote_cleanup_error: None,
-        })
+        Ok((
+            transcript.trim().to_owned(),
+            detected_language.map(str::to_owned),
+        ))
     }
 }
 
