@@ -7,9 +7,9 @@ const COMPLETION_TITLE: &str = "Transcription complete";
 const COMPLETION_BODY: &str = "Your recording has been transcribed.";
 const FAILURE_TITLE: &str = "Transcription failed";
 const FAILURE_BODY: &str = "SpeakeX could not transcribe your recording. Open the app for details.";
-const SHORTCUT_FAILURE_TITLE: &str = "Shortcut paste failed";
+const SHORTCUT_FAILURE_TITLE: &str = "Shortcut transcription failed";
 const SHORTCUT_FAILURE_BODY: &str =
-    "SpeakeX could not finish pasting the shortcut transcription. Open the app for details.";
+    "SpeakeX could not deliver the shortcut transcript. Open the app for details.";
 
 pub(crate) fn notify_shortcut_recording_started<R: Runtime>(app: &AppHandle<R>) {
     if show_if_main_window_inactive(
@@ -170,6 +170,9 @@ mod tests {
 
     #[test]
     fn shortcut_failure_notifications_use_generic_body() {
-        assert_eq!(SHORTCUT_FAILURE_BODY, "SpeakeX could not finish pasting the shortcut transcription. Open the app for details.");
+        assert_eq!(
+            SHORTCUT_FAILURE_BODY,
+            "SpeakeX could not deliver the shortcut transcript. Open the app for details."
+        );
     }
 }

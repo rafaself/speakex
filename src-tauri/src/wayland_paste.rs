@@ -18,11 +18,6 @@ const INTERFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 const STATUS_EVENT: &str = "wayland-paste-permission-changed";
 const KEYBOARD: u32 = 1;
 const PERSIST_UNTIL_REVOKED: u32 = 2;
-const CONTROL_L: i32 = 0xffe3;
-const V_KEY: i32 = b'v' as i32;
-const PRESS: u32 = 1;
-const RELEASE: u32 = 0;
-
 #[derive(Default)]
 pub(crate) struct WaylandPaste {
     session: async_runtime::Mutex<Option<Session>>,
@@ -30,7 +25,6 @@ pub(crate) struct WaylandPaste {
 
 struct Session {
     connection: Connection,
-    portal: Proxy<'static>,
     path: OwnedObjectPath,
     listener: async_runtime::JoinHandle<()>,
 }
@@ -40,27 +34,15 @@ impl Session {
         self.listener.abort();
         close_object(&self.connection, self.path.as_str(), SESSION).await;
     }
-
-    async fn key(&self, keysym: i32, state: u32) -> zbus::Result<()> {
-        let options = HashMap::<&str, Value<'_>>::new();
-        self.portal
-            .call(
-                "NotifyKeyboardKeysym",
-                &(&self.path, options, keysym, state),
-            )
-            .await
-    }
-
-    async fn paste(&self) -> zbus::Result<()> {
-        self.key(CONTROL_L, PRESS).await?;
-        let press = self.key(V_KEY, PRESS).await;
-        let release = self.key(V_KEY, RELEASE).await;
-        let modifier_release = self.key(CONTROL_L, RELEASE).await;
-        press.and(release).and(modifier_release)
-    }
 }
 
 impl WaylandPaste {
+    pub(crate) fn granted(&self) -> bool {
+        self.session
+            .try_lock()
+            .is_ok_and(|session| session.is_some())
+    }
+
     pub(crate) async fn permission(&self) -> Permission {
         if self.session.lock().await.is_some() {
             Permission::Ready
@@ -117,28 +99,6 @@ impl WaylandPaste {
             eprintln!("Failed to clear the Wayland keyboard permission token: {error}");
         }
         publish(app, Permission::NeedsPermission);
-    }
-
-    pub(crate) async fn paste<R: Runtime>(&self, app: &AppHandle<R>) -> Result<bool, String> {
-        // Never wait for an in-progress permission prompt to finish a recording.
-        let Ok(mut session) = self.session.try_lock() else {
-            return Ok(false);
-        };
-        let Some(active) = session.as_ref() else {
-            return Ok(false);
-        };
-        if !auto_paste_enabled(app)? || !crate::notifications::is_main_window_inactive(app)? {
-            return Ok(false);
-        }
-        if let Err(error) = active.paste().await {
-            eprintln!("Wayland keyboard session could not send the paste shortcut: {error}");
-            if let Some(previous) = session.take() {
-                previous.close().await;
-            }
-            publish(app, Permission::NeedsPermission);
-            return Ok(false);
-        }
-        Ok(true)
     }
 }
 
@@ -232,7 +192,6 @@ async fn start_session<R: Runtime>(
     Ok((
         Session {
             connection,
-            portal,
             path,
             listener,
         },

@@ -1,4 +1,5 @@
 export type ProviderId = string;
+export type ExternalTranscriptDelivery = "automatic" | "clipboard";
 
 export interface TranscriptionLanguage {
   code: string;
@@ -21,7 +22,7 @@ export interface AppSettings {
   defaultLanguage: string;
   whisperLanguage: string;
   shortcut: string | null;
-  pasteAfterShortcutRecording: boolean;
+  externalTranscriptDelivery: ExternalTranscriptDelivery;
   autoCopy: boolean;
   saveAudioFiles: boolean;
   saveTranscriptionHistory: boolean;
@@ -43,7 +44,7 @@ export interface StoredAppSettings {
   default_language: string;
   whisper_language: string;
   shortcut: string | null;
-  paste_after_shortcut_recording: boolean;
+  external_transcript_delivery: ExternalTranscriptDelivery;
   auto_copy: boolean;
   save_audio_files: boolean;
   save_transcription_history: boolean;
@@ -57,7 +58,7 @@ const defaultAppSettings: AppSettings = Object.freeze({
   defaultLanguage: "auto",
   whisperLanguage: "auto",
   shortcut: null,
-  pasteAfterShortcutRecording: false,
+  externalTranscriptDelivery: "automatic",
   autoCopy: true,
   saveAudioFiles: false,
   saveTranscriptionHistory: false,
@@ -76,10 +77,8 @@ export function normalizeAppSettings(value: Partial<Record<keyof AppSettings, un
     defaultLanguage: normalizeStringSetting(value.defaultLanguage, defaultAppSettings.defaultLanguage),
     whisperLanguage: normalizeStringSetting(value.whisperLanguage, defaultAppSettings.whisperLanguage),
     shortcut: normalizeOptionalStringSetting(value.shortcut),
-    pasteAfterShortcutRecording: normalizeBooleanSetting(
-      value.pasteAfterShortcutRecording,
-      defaultAppSettings.pasteAfterShortcutRecording
-    ),
+    externalTranscriptDelivery: value.externalTranscriptDelivery === undefined ||
+      value.externalTranscriptDelivery === "automatic" ? "automatic" : "clipboard",
     autoCopy: normalizeBooleanSetting(value.autoCopy, defaultAppSettings.autoCopy),
     saveAudioFiles: normalizeBooleanSetting(value.saveAudioFiles, defaultAppSettings.saveAudioFiles),
     saveTranscriptionHistory: normalizeBooleanSetting(
@@ -103,7 +102,7 @@ export function normalizeStoredAppSettings(
     defaultLanguage: value.default_language,
     whisperLanguage: value.whisper_language,
     shortcut: value.shortcut,
-    pasteAfterShortcutRecording: value.paste_after_shortcut_recording,
+    externalTranscriptDelivery: value.external_transcript_delivery,
     autoCopy: value.auto_copy,
     saveAudioFiles: value.save_audio_files,
     saveTranscriptionHistory: value.save_transcription_history,
@@ -119,7 +118,7 @@ export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
     default_language: settings.defaultLanguage,
     whisper_language: settings.whisperLanguage,
     shortcut: settings.shortcut,
-    paste_after_shortcut_recording: settings.pasteAfterShortcutRecording,
+    external_transcript_delivery: settings.externalTranscriptDelivery,
     auto_copy: settings.autoCopy,
     save_audio_files: settings.saveAudioFiles,
     save_transcription_history: settings.saveTranscriptionHistory,
@@ -158,5 +157,4 @@ function normalizeBooleanSetting(value: unknown, fallback: boolean): boolean {
 export type DraftToggleKey =
   | "autoCopy"
   | "saveAudioFiles"
-  | "saveTranscriptionHistory"
-  | "pasteAfterShortcutRecording";
+  | "saveTranscriptionHistory";

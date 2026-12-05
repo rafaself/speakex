@@ -3,6 +3,7 @@
   import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
   import type { Theme } from "$lib/features/settings/theme";
   import DownloadProgress from "$lib/components/ui/ModelDownloadProgress.svelte";
+  import ExternalTranscriptDeliveryControl from "$lib/components/ui/ExternalTranscriptDelivery.svelte";
   import MenuList from "$lib/components/ui/MenuList.svelte";
   import ProviderApiKeyInput from "$lib/components/ui/ProviderApiKeyInput.svelte";
   import ShortcutTest from "./ShortcutTest.svelte";
@@ -12,7 +13,7 @@
   } from "$lib/features/shortcut/presenter";
   import type { RecordingInputOption, SettingsDraft } from "$lib/types/app-shell";
   import { selectedTranscriptionModel, type ProviderId, type TranscriptionProvider } from "$lib/settings/schema";
-  import type { DraftToggleKey } from "$lib/settings/schema";
+  import type { DraftToggleKey, ExternalTranscriptDelivery } from "$lib/settings/schema";
 
   export let section: Exclude<SettingsSectionId, "diagnostics">;
   export let theme: Theme;
@@ -46,7 +47,6 @@
   export let canRemoveProviderApiKey = false;
   export let recordingShortcutStatusMessage = "";
   export let autoPastePermission: AutoPastePermission | null = null;
-  export let isAutoPasteEnabled = false;
   export let isAutoPasteBusy = false;
   export let canTestRecordingShortcut = false;
   export let usesDesktopShortcutSetup = false;
@@ -60,7 +60,7 @@
   export let onUpdateMicrophone: (value: string) => void;
   export let onUpdateLanguage: (value: string) => void;
   export let onToggleSetting: (key: DraftToggleKey) => void;
-  export let onToggleAutoPaste: () => void;
+  export let onUpdateExternalTranscriptDelivery: (value: ExternalTranscriptDelivery) => void;
   export let onRequestAutoPastePermission: () => void;
   export let onSubmitRecordingShortcut: () => void;
   export let onReapplyRecordingShortcut: () => void;
@@ -419,60 +419,24 @@
         />
       </div>
     </div>
-    <div class="setting-row preference-row">
-      <div>
-        <div class="setting-title">{settingsControls.autoPaste.label}</div>
-        <div class="setting-description">
-          When you stop a shortcut recording in another app, SpeakeX copies the transcript
-          to the clipboard and tries to paste it into the active text field.
-          {#if autoPastePermission === "needsPermission" && !settingsDraft.pasteAfterShortcutRecording}
-            Your desktop will ask for keyboard permission when you enable this.
-          {/if}
-        </div>
-        {#if settingsDraft.pasteAfterShortcutRecording && autoPastePermission && autoPastePermission !== "native"}
-          <p class="status-copy" aria-live="polite">
-            {#if autoPastePermission === "requesting"}
-              Waiting for your desktop to confirm keyboard access…
-            {:else if autoPastePermission === "ready"}
-              Keyboard access is enabled.
-            {:else}
-              Auto-paste is off. Transcripts will be copied to the clipboard until you allow keyboard access.
-            {/if}
-          </p>
-          {#if autoPastePermission === "needsPermission"}
-            <div class="action-group">
-              <button class="secondary-pill" type="button" disabled={isAutoPasteBusy}
-                on:click={onRequestAutoPastePermission}>
-                Allow keyboard access
-              </button>
-              <button class="secondary-pill" type="button" disabled={isAutoPasteBusy}
-                on:click={() => onToggleSetting("pasteAfterShortcutRecording")}>
-                Cancel auto-paste setup
-              </button>
-            </div>
-          {/if}
-        {/if}
+    <div class="setting-row">
+      <div class="external-delivery">
+        <ExternalTranscriptDeliveryControl
+          triggerId={settingsControls.externalTranscriptDelivery.controlId}
+          value={settingsDraft.externalTranscriptDelivery}
+          permission={autoPastePermission}
+          busy={isAutoPasteBusy}
+          onSelect={onUpdateExternalTranscriptDelivery}
+          onRequestPermission={onRequestAutoPastePermission}
+        />
       </div>
-      <button
-        id={settingsControls.autoPaste.controlId}
-        class:toggle-on={isAutoPasteEnabled}
-        class="toggle"
-        type="button"
-        aria-pressed={isAutoPasteEnabled}
-        aria-label="Toggle auto-paste outside SpeakeX"
-        disabled={isAutoPasteBusy}
-        on:click={onToggleAutoPaste}
-      >
-        <span
-          class:thumb-on={isAutoPasteEnabled}
-          class="toggle-thumb"
-        ></span>
-      </button>
     </div>
   </div>
 {/if}
 
 <style>
+  .external-delivery { grid-column: 1 / -1; }
+
   .setting-row {
     display: grid;
     align-items: start;

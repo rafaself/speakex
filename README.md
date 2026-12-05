@@ -15,7 +15,9 @@ The current MVP lets you record audio from the main window, tray, or global shor
 
 ## Choose a transcription provider
 
-On first launch, **First steps** opens in its own view. Install Whisper or connect a cloud provider, choose a microphone, and record a test to see your transcript in the same view. Global shortcuts and auto-paste are optional. Choose **Set up later** to open Recorder and keep your progress. Reopen the setup from **Settings → Preferences → Open First steps**.
+On first launch, **First steps** opens in its own view. Install Whisper or connect a cloud provider, choose a microphone, and record a test to see your transcript in the same view. Choose **Set up later** to open Recorder and keep your progress. Reopen the setup from **Settings → Preferences → Open First steps**.
+
+Set up a global shortcut in **Settings → Shortcuts** and start a recording with the cursor in another app. **Transcript outside SpeakeX** defaults to **Insert automatically**. On GNOME Wayland, choose **Allow keyboard access** to enable live Local Whisper phrases in supported GTK text fields. The complete transcript is copied when you stop. **Clipboard only** copies the result for Ctrl+V or ⌘V. On Windows, macOS, and X11, automatic delivery uses the final transcript when you stop.
 
 SpeakeX defaults to **Local Whisper** with **Whisper Base**. Choose **Install Whisper Base** in Recorder to download the model and enable recording. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. You can change the model and language in **Settings → Transcription**. SpeakeX remembers the Whisper and cloud language choices separately.
 

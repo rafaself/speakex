@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import ShortcutTest from "$lib/components/home/ShortcutTest.svelte";
+  import ExternalTranscriptDelivery from "$lib/components/ui/ExternalTranscriptDelivery.svelte";
   import type { SettingsWorkspace } from "$lib/features/settings/workspace";
   import {
     buildModifierTokens, captureShortcutFromKeyboardEvent, getRecordingShortcutDisplayTokens
@@ -193,33 +194,13 @@
   <div class="shortcut-extras">
     <ShortcutTest enabled={canTest && !saving} bind:waiting={isTesting} />
 
-    <label class="auto-paste">
-      <span>
-        <strong>Auto-paste</strong>
-        <small>Paste your transcript into the active app after shortcut recordings.</small>
-      </span>
-      <input type="checkbox" checked={props.isAutoPasteEnabled}
-        disabled={props.isAutoPasteBusy}
-        onclick={(event) => {
-          event.preventDefault();
-          actions.onToggleAutoPaste();
-        }} />
-    </label>
-    {#if props.settingsDraft.pasteAfterShortcutRecording && props.autoPastePermission && props.autoPastePermission !== "native"}
-      <p class="ob-note" aria-live="polite">
-        {props.autoPastePermission === "requesting" ? "Waiting for keyboard access…"
-          : props.autoPastePermission === "ready" ? "Keyboard access is enabled."
-          : "Auto-paste is off. Transcripts go to the clipboard until you allow keyboard access."}
-      </p>
-      {#if props.autoPastePermission === "needsPermission"}
-        <div class="permission-actions">
-          <button class="ob-button secondary" type="button" disabled={props.isAutoPasteBusy}
-            onclick={actions.onRequestAutoPastePermission}>Allow keyboard access</button>
-          <button class="ob-button quiet" type="button" disabled={props.isAutoPasteBusy}
-            onclick={() => actions.onToggleSetting("pasteAfterShortcutRecording")}>Cancel auto-paste setup</button>
-        </div>
-      {/if}
-    {/if}
+    <ExternalTranscriptDelivery
+      value={props.settingsDraft.externalTranscriptDelivery}
+      permission={props.autoPastePermission}
+      busy={props.isAutoPasteBusy}
+      onSelect={actions.onUpdateExternalTranscriptDelivery}
+      onRequestPermission={actions.onRequestAutoPastePermission}
+    />
   </div>
 {/if}
 
@@ -261,12 +242,6 @@
   .shortcut-status { min-height: 2lh; max-inline-size: 43ch; }
   .shortcut-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; min-height: 2.3rem; }
   .shortcut-extras { display: grid; align-items: start; gap: 0.65rem; border-top: 1px solid var(--line); padding-top: 0.65rem; }
-  .auto-paste { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
-  .auto-paste strong, .auto-paste small { display: block; }
-  .auto-paste strong { font-size: 0.875rem; }
-  .auto-paste small { color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
-  .auto-paste input { inline-size: 1rem; block-size: 1rem; accent-color: var(--ink); flex: none; }
-  .permission-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   @media (prefers-reduced-motion: reduce) {
     .keys, kbd { transition: none; }
     kbd.pressed { transform: none; }

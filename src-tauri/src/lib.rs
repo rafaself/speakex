@@ -20,6 +20,8 @@ mod single_instance;
 pub mod transcription;
 pub mod tray;
 #[cfg(target_os = "linux")]
+mod wayland_dictation;
+#[cfg(target_os = "linux")]
 mod wayland_paste;
 
 use recorder::RecorderService;

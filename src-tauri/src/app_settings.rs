@@ -13,7 +13,7 @@ const WHISPER_MODEL_KEY: &str = "whisper_model";
 const DEFAULT_LANGUAGE_KEY: &str = "default_language";
 const WHISPER_LANGUAGE_KEY: &str = "whisper_language";
 const AUTO_LANGUAGE: &str = "auto";
-const PASTE_AFTER_SHORTCUT_RECORDING_KEY: &str = "paste_after_shortcut_recording";
+const EXTERNAL_TRANSCRIPT_DELIVERY_KEY: &str = "external_transcript_delivery";
 #[cfg(target_os = "linux")]
 const WAYLAND_PASTE_TOKEN_KEY: &str = "wayland_paste_restore_token";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
@@ -28,7 +28,7 @@ const SETTINGS_KEYS: [&str; 11] = [
     DEFAULT_LANGUAGE_KEY,
     WHISPER_LANGUAGE_KEY,
     SHORTCUT_KEY,
-    PASTE_AFTER_SHORTCUT_RECORDING_KEY,
+    EXTERNAL_TRANSCRIPT_DELIVERY_KEY,
     AUTO_COPY_KEY,
     SAVE_AUDIO_FILES_KEY,
     SAVE_TRANSCRIPTION_HISTORY_KEY,
@@ -83,15 +83,30 @@ pub(crate) fn write_settings<R: Runtime>(
     store.save().map_err(|_| "Unable to save settings.".into())
 }
 
-#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ExternalTranscriptDelivery {
+    #[default]
+    Automatic,
+    Clipboard,
+}
+
+fn external_delivery(value: Option<&JsonValue>) -> ExternalTranscriptDelivery {
+    match value {
+        None => ExternalTranscriptDelivery::default(),
+        Some(value) => ExternalTranscriptDelivery::deserialize(value)
+            .unwrap_or(ExternalTranscriptDelivery::Clipboard),
+    }
+}
+
 pub(crate) fn auto_paste_enabled<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     let store = app
         .store(SETTINGS_STORE_PATH)
         .map_err(|_| "Unable to open settings.")?;
-    Ok(store
-        .get(PASTE_AFTER_SHORTCUT_RECORDING_KEY)
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false))
+    Ok(
+        external_delivery(store.get(EXTERNAL_TRANSCRIPT_DELIVERY_KEY).as_ref())
+            == ExternalTranscriptDelivery::Automatic,
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -130,10 +145,12 @@ fn validate_settings(
     }
     for (key, value) in settings {
         let valid = match key.as_str() {
-            AUTO_COPY_KEY
-            | SAVE_AUDIO_FILES_KEY
-            | SAVE_TRANSCRIPTION_HISTORY_KEY
-            | PASTE_AFTER_SHORTCUT_RECORDING_KEY => value.is_boolean(),
+            AUTO_COPY_KEY | SAVE_AUDIO_FILES_KEY | SAVE_TRANSCRIPTION_HISTORY_KEY => {
+                value.is_boolean()
+            }
+            EXTERNAL_TRANSCRIPT_DELIVERY_KEY => {
+                ExternalTranscriptDelivery::deserialize(value).is_ok()
+            }
             PROVIDER_KEY => valid_provider_preference(value),
             OPENROUTER_MODEL_KEY | WHISPER_MODEL_KEY => model_catalog_for_key(registry, key)
                 .is_some_and(|catalog| valid_model_preference(value, catalog)),
@@ -219,7 +236,7 @@ pub struct TranscriptionSettings {
     pub save_transcription_history: bool,
     pub save_audio_files: bool,
     pub default_language: Option<String>,
-    pub paste_after_shortcut_recording: bool,
+    pub(crate) external_transcript_delivery: ExternalTranscriptDelivery,
 }
 
 pub fn load_transcription_settings<R: Runtime>(
@@ -244,10 +261,8 @@ pub fn load_transcription_settings<R: Runtime>(
         .get(SAVE_TRANSCRIPTION_HISTORY_KEY)
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    let paste_after_shortcut_recording = store
-        .get(PASTE_AFTER_SHORTCUT_RECORDING_KEY)
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
+    let external_transcript_delivery =
+        external_delivery(store.get(EXTERNAL_TRANSCRIPT_DELIVERY_KEY).as_ref());
     let provider = resolve_provider_preference(store.get(PROVIDER_KEY).as_ref());
     let default_language = transcription_language(&registry, provider, |key| store.get(key));
     let preferred_model =
@@ -269,7 +284,7 @@ pub fn load_transcription_settings<R: Runtime>(
         save_transcription_history,
         save_audio_files,
         default_language,
-        paste_after_shortcut_recording,
+        external_transcript_delivery,
     })
 }
 

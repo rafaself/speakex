@@ -65,12 +65,16 @@ pub fn get_completed_recording(
 
 #[tauri::command]
 pub async fn stop_recording(app: AppHandle) -> Result<StoppedRecording, String> {
-    recording_transition(app, "stop", RecorderService::stop).await
+    let result = recording_transition(app.clone(), "stop", RecorderService::stop).await?;
+    crate::shortcut_flow::clear_external_recording(&app, &result.session_id);
+    Ok(result)
 }
 
 #[tauri::command]
 pub async fn cancel_recording(app: AppHandle) -> Result<CancelledRecording, String> {
-    recording_transition(app, "cancel", RecorderService::cancel).await
+    let result = recording_transition(app.clone(), "cancel", RecorderService::cancel).await?;
+    crate::shortcut_flow::clear_external_recording(&app, &result.session_id);
+    Ok(result)
 }
 
 #[tauri::command]

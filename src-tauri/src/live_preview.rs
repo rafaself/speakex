@@ -23,14 +23,16 @@ pub(crate) struct LivePreview {
     pub(crate) whisper: LocalWhisperProvider,
     pub(crate) model: Option<&'static str>,
     pub(crate) language: Option<String>,
-    pub(crate) publish: Arc<dyn Fn(LivePreviewUpdate) + Send + Sync>,
+    pub(crate) publish: PreviewPublisher,
 }
+
+pub(crate) type PreviewPublisher = Arc<dyn Fn(LivePreviewUpdate) + Send + Sync>;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LivePreviewUpdate {
     session_id: String,
-    phrase: Option<String>,
+    pub(crate) phrase: Option<String>,
 }
 
 struct Packet {

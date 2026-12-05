@@ -11,7 +11,7 @@ import {
   requestAutoPastePermission, type AutoPastePermission, type ModelDownloadProgress
 } from "$lib/native/settings";
 import { listenForRecordingShortcutChanges, type RecordingShortcutStatus } from "$lib/native/shortcut";
-import { createDefaultAppSettings, selectedTranscriptionModel, type TranscriptionProvider } from "$lib/settings/schema";
+import { createDefaultAppSettings, selectedTranscriptionModel, type ExternalTranscriptDelivery, type TranscriptionProvider } from "$lib/settings/schema";
 import type { ProviderReadinessState, ProviderSetupActionState, SettingsDraft } from "$lib/types/app-shell";
 import { createSettingsController } from "./controller";
 
@@ -180,8 +180,6 @@ function presentSettings(state: SettingsState) {
         recordingShortcutActionState, recordingShortcutStatus, savedShortcut, recordingShortcutError
       ),
       autoPastePermission: state.autoPastePermission,
-      isAutoPasteEnabled: draft.pasteAfterShortcutRecording &&
-        (state.autoPastePermission === "native" || state.autoPastePermission === "ready"),
       isAutoPasteBusy: status === "loading" || status === "saving" ||
         state.isRequestingAutoPastePermission || state.autoPastePermission === null ||
         state.autoPastePermission === "requesting",
@@ -353,14 +351,10 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
       onUpdateLanguage: controller.updateLanguage,
       onToggleSetting: controller.toggleSetting,
       onRequestAutoPastePermission: requestKeyboardAccess,
-      onToggleAutoPaste() {
-        const props = get(view).props;
-        if (props.isAutoPasteBusy) return;
-        if (props.settingsDraft.pasteAfterShortcutRecording && !props.isAutoPasteEnabled) {
-          void requestKeyboardAccess();
-          return;
-        }
-        controller.toggleSetting("pasteAfterShortcutRecording");
+      onUpdateExternalTranscriptDelivery(externalTranscriptDelivery: ExternalTranscriptDelivery) {
+        const { isAutoPasteBusy, settingsDraft } = get(view).props;
+        if (isAutoPasteBusy || settingsDraft.externalTranscriptDelivery === externalTranscriptDelivery) return;
+        void controller.persistSettings({ ...settingsDraft, externalTranscriptDelivery });
       },
       onSubmitRecordingShortcut: () => controller.submitRecordingShortcut(get(view).suggestedRecordingShortcut),
       onApplyCapturedRecordingShortcut: (shortcut: string) => controller.submitRecordingShortcut(null, shortcut),

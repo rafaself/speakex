@@ -1,4 +1,7 @@
-use crate::app_settings::{load_transcription_settings, TranscriptionSettings};
+use crate::app_settings::{
+    load_transcription_settings, ExternalTranscriptDelivery, TranscriptionSettings,
+};
+use crate::live_preview::PreviewPublisher;
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::recording_control;
@@ -7,8 +10,95 @@ use crate::recording_transcription::{
     RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings,
 };
 use crate::secret_store::SecretStoreService;
+use crate::shortcut::ShortcutService;
 use crate::transcription::{ProviderId, ProviderReadiness, TranscriptionService};
+#[cfg(target_os = "linux")]
+use crate::{
+    app_settings::auto_paste_enabled, wayland_dictation::DictationTarget,
+    wayland_paste::WaylandPaste,
+};
+#[cfg(target_os = "linux")]
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, Runtime};
+
+pub(crate) struct ExternalRecording {
+    session_id: String,
+    settings: TranscriptionSettings,
+    delivery: Delivery,
+}
+
+enum Delivery {
+    Clipboard,
+    NativePaste,
+    #[cfg(target_os = "linux")]
+    Wayland(Arc<Mutex<DictationTarget>>),
+}
+
+impl Delivery {
+    fn capture<R: Runtime>(app: &AppHandle<R>, preference: ExternalTranscriptDelivery) -> Self {
+        if preference == ExternalTranscriptDelivery::Clipboard {
+            return Self::Clipboard;
+        }
+        #[cfg(target_os = "linux")]
+        if crate::shortcut::uses_wayland_portal() {
+            if wayland_insertion_allowed(app) {
+                if let Some(target) = DictationTarget::capture() {
+                    return Self::Wayland(Arc::new(Mutex::new(target)));
+                }
+            }
+            return Self::Clipboard;
+        }
+        let _ = app;
+        Self::NativePaste
+    }
+
+    fn preview<R: Runtime>(&self, _app: &AppHandle<R>) -> Option<PreviewPublisher> {
+        #[cfg(target_os = "linux")]
+        if let Self::Wayland(target) = self {
+            let target = target.clone();
+            let app = _app.clone();
+            return Some(Arc::new(move |update| {
+                if let Some(phrase) = update.phrase {
+                    if let Ok(mut target) = target.lock() {
+                        if wayland_insertion_allowed(&app) {
+                            target.phrase(&phrase);
+                        } else {
+                            target.stop();
+                        }
+                    }
+                }
+            }));
+        }
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_insertion_allowed<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<WaylandPaste>().granted()
+        && auto_paste_enabled(app).unwrap_or(false)
+        && notifications::is_main_window_inactive(app).unwrap_or(false)
+}
+
+pub(crate) fn clear_external_recording<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+    let _ = take_external_recording(app, session_id);
+}
+
+fn take_external_recording<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+) -> Option<ExternalRecording> {
+    let shortcut = app.state::<ShortcutService>();
+    let mut tracked = shortcut.external_recording.lock().ok()?;
+    if tracked
+        .as_ref()
+        .is_some_and(|recording| recording.session_id == session_id)
+    {
+        tracked.take()
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ShortcutToggleAction {
@@ -39,9 +129,25 @@ pub fn toggle_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 }
 
 fn start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let result = recording_control::start(app)
-        .map(|_| ())
-        .map_err(|error| format!("failed to start recording from shortcut: {error}"));
+    let result = (|| {
+        let (settings, delivery) = if notifications::is_main_window_inactive(app)? {
+            let settings = load_transcription_settings(app)?;
+            let delivery = Delivery::capture(app, settings.external_transcript_delivery);
+            (Some(settings), delivery)
+        } else {
+            (None, Delivery::Clipboard)
+        };
+        let session = recording_control::start_with_preview_output(app, delivery.preview(app))
+            .map_err(|error| format!("failed to start recording from shortcut: {error}"))?;
+        if let Ok(mut tracked) = app.state::<ShortcutService>().external_recording.lock() {
+            *tracked = settings.map(|settings| ExternalRecording {
+                session_id: session.id,
+                settings,
+                delivery,
+            });
+        }
+        Ok(())
+    })();
     if result.is_ok() {
         notifications::notify_shortcut_recording_started(app);
     } else {
@@ -59,23 +165,17 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .stop()
         .map_err(|error| format!("failed to stop recording from shortcut: {error}"))?;
 
-    let settings = load_transcription_settings(app)?;
-    let Some(provider) = settings.provider else {
+    let Some(external) = take_external_recording(app, &stopped_recording.session_id) else {
         return Ok(());
     };
-    if !settings.paste_after_shortcut_recording || !notifications::is_main_window_inactive(app)? {
+    let Some(provider) = external.settings.provider else {
         return Ok(());
-    }
+    };
     let completed = recorder_service.completed_recording(&stopped_recording.session_id)?;
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = transcribe_and_paste_shortcut_recording(
-            app_handle.clone(),
-            completed,
-            settings,
-            provider,
-        )
-        .await
+        if let Err(error) =
+            transcribe_shortcut_recording(app_handle.clone(), completed, external, provider).await
         {
             notifications::notify_shortcut_transcription_failed(&app_handle);
             eprintln!("failed to finish shortcut transcription flow: {error}");
@@ -86,12 +186,17 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
-async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
+async fn transcribe_shortcut_recording<R: Runtime>(
     app: AppHandle<R>,
     completed: CompletedRecording,
-    settings: TranscriptionSettings,
+    external: ExternalRecording,
     provider: ProviderId,
 ) -> Result<(), String> {
+    let ExternalRecording {
+        session_id: _session_id,
+        settings,
+        delivery,
+    } = external;
     let secret_store = app.state::<SecretStoreService>().inner().clone();
     let transcription_service = app
         .try_state::<TranscriptionService>()
@@ -121,7 +226,8 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
         .run_recording(
             completed,
             RecordingTranscriptionSettings {
-                paste_after_transcription: true,
+                auto_copy: true,
+                paste_after_transcription: matches!(&delivery, Delivery::NativePaste),
                 ..settings.into()
             },
             RecordingSubmission::Transcribe {
@@ -134,23 +240,36 @@ async fn transcribe_and_paste_shortcut_recording<R: Runtime>(
         notifications::notify_remote_cleanup_warning(&app, true);
     }
 
-    if !result.pasted_to_active_input {
-        if let Some(error) = result.paste_error {
-            return Err(format!("automatic paste failed: {error}"));
-        }
-
-        if let Some(error) = result.clipboard_error {
-            return Err(format!(
-                "automatic paste could not write the transcript to the clipboard: {error}"
-            ));
-        }
-
-        if !result.copied_to_clipboard {
-            return Err(
-                "automatic paste did not complete after shortcut transcription".to_string(),
-            );
-        }
-
+    let inserted = result.pasted_to_active_input;
+    #[cfg(target_os = "linux")]
+    let inserted = if let Delivery::Wayland(target) = delivery {
+        let handle = app.clone();
+        let transcript = result.transcript.text.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !wayland_insertion_allowed(&handle)
+                || handle
+                    .state::<RecorderService>()
+                    .completed_recording(&_session_id)
+                    .is_err()
+            {
+                return false;
+            }
+            target
+                .lock()
+                .is_ok_and(|mut target| target.finish(&transcript))
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        inserted
+    };
+    if let Some(error) = result.paste_error {
+        eprintln!("Shortcut automatic paste failed: {error}");
+    }
+    if let Some(error) = result.clipboard_error {
+        return Err(format!("could not copy the shortcut transcript: {error}"));
+    }
+    if !inserted && result.copied_to_clipboard {
         notifications::notify_shortcut_transcript_copied(&app);
     }
 

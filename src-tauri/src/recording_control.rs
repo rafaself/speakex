@@ -1,5 +1,5 @@
 use crate::app_settings::{load_selected_microphone_name, load_transcription_settings};
-use crate::live_preview::LivePreview;
+use crate::live_preview::{LivePreview, PreviewPublisher};
 use crate::recorder::{ActiveRecordingSession, RecorderService};
 use crate::recording_monitor::emit_live_preview;
 use crate::secret_store::SecretStoreService;
@@ -52,12 +52,23 @@ impl std::fmt::Display for StartRecordingError {
 pub(crate) fn start<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<ActiveRecordingSession, StartRecordingError> {
-    start_with_preview(app, false)
+    start_with_preview_output(app, None)
 }
 
 pub(crate) fn start_with_preview<R: Runtime>(
     app: &AppHandle<R>,
     preview_requested: bool,
+) -> Result<ActiveRecordingSession, StartRecordingError> {
+    let publish: Option<PreviewPublisher> = preview_requested.then(|| {
+        let handle = app.clone();
+        Arc::new(move |update| emit_live_preview(&handle, update)) as PreviewPublisher
+    });
+    start_with_preview_output(app, publish)
+}
+
+pub(crate) fn start_with_preview_output<R: Runtime>(
+    app: &AppHandle<R>,
+    publish: Option<PreviewPublisher>,
 ) -> Result<ActiveRecordingSession, StartRecordingError> {
     let settings = load_transcription_settings(app).map_err(StartRecordingError::setup)?;
     require_ready_provider(settings.provider, |provider| {
@@ -67,17 +78,16 @@ pub(crate) fn start_with_preview<R: Runtime>(
     })?;
     let microphone = load_selected_microphone_name(app);
     let recorder = app.state::<RecorderService>();
-    let result = if preview_requested && settings.provider == Some(ProviderId::LocalWhisper) {
-        let handle = app.clone();
-        recorder.start_with_preview(
-            microphone,
-            Some(LivePreview {
-                whisper: app.state::<LocalWhisperProvider>().inner().clone(),
-                model: settings.model,
-                language: settings.default_language,
-                publish: Arc::new(move |update| emit_live_preview(&handle, update)),
-            }),
-        )
+    let preview = publish
+        .filter(|_| settings.provider == Some(ProviderId::LocalWhisper))
+        .map(|publish| LivePreview {
+            whisper: app.state::<LocalWhisperProvider>().inner().clone(),
+            model: settings.model,
+            language: settings.default_language,
+            publish,
+        });
+    let result = if preview.is_some() {
+        recorder.start_with_preview(microphone, preview)
     } else {
         recorder.start(microphone)
     };

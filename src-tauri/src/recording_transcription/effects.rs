@@ -260,8 +260,6 @@ pub(crate) fn write_transcript_to_clipboard<R: Runtime>(
 }
 
 struct ActiveInputPaster<R: Runtime> {
-    // The native Windows, macOS and X11 paste path uses Enigo directly.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     app: AppHandle<R>,
 }
 
@@ -270,12 +268,12 @@ impl<R: Runtime> InputPasteSink for ActiveInputPaster<R> {
     async fn paste_current_clipboard(&self) -> Result<bool, String> {
         #[cfg(target_os = "linux")]
         if crate::shortcut::uses_wayland_portal() {
-            use tauri::Manager;
-            return self
-                .app
-                .state::<crate::wayland_paste::WaylandPaste>()
-                .paste(&self.app)
-                .await;
+            return Ok(false);
+        }
+        if !crate::app_settings::auto_paste_enabled(&self.app)?
+            || !crate::notifications::is_main_window_inactive(&self.app)?
+        {
+            return Ok(false);
         }
         let mut enigo = Enigo::new(&InputSettings::default())
             .map_err(|error| format!("failed to start keyboard automation: {error}"))?;

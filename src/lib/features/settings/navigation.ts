@@ -70,9 +70,9 @@ export const settingsControls = {
     section: "shortcuts", label: "Test shortcut", controlId: "test-recording-shortcut",
     keywords: "keyboard hotkey global"
   },
-  autoPaste: {
-    section: "shortcuts", label: "Auto-paste outside SpeakeX", controlId: "auto-paste-transcript",
-    keywords: "clipboard active text field accessibility input automation"
+  externalTranscriptDelivery: {
+    section: "shortcuts", label: "Transcript outside SpeakeX", controlId: "external-transcript-delivery",
+    keywords: "automatic auto paste clipboard ctrl v dictation live active text field keyboard access"
   }
 } as const satisfies Record<string, SettingsSearchResult & { controlId: string }>;
 

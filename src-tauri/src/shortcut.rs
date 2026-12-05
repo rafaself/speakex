@@ -64,6 +64,7 @@ pub struct ShortcutService {
     key_down: AtomicBool,
     activation_in_progress: AtomicBool,
     capturing_in_main_window: AtomicBool,
+    pub(crate) external_recording: Mutex<Option<crate::shortcut_flow::ExternalRecording>>,
     #[cfg(target_os = "linux")]
     wayland_session: tauri::async_runtime::Mutex<Option<wayland::Session>>,
 }
