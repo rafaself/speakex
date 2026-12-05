@@ -240,8 +240,8 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     setActiveTranscriptionCommand: (activeTranscription) => patch({ activeTranscription }),
     getTranscribableRecordedAudio: () => read().status.recordedAudio,
     getManualOutcomeSettingsSnapshot: () => {
-      const { autoCopy, saveAudioFiles, saveTranscriptionHistory } = preferences().draft;
-      return { autoCopy, saveAudioFiles, saveTranscriptionHistory };
+      const { autoCopy, saveAudioFiles } = preferences().draft;
+      return { autoCopy, saveAudioFiles };
     },
     loadHistoryEntries: context.loadHistoryEntries,
     formatDuration,

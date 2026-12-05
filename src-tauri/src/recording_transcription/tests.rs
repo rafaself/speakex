@@ -11,7 +11,10 @@ use crate::transcription::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 #[test]
@@ -41,7 +44,6 @@ fn run_saves_history_copies_clipboard_and_deletes_audio_by_default() {
                 default_language: Some("en-US".to_string()),
                 auto_copy: true,
                 save_audio_files: false,
-                save_transcription_history: true,
                 paste_after_transcription: false,
             },
         ),
@@ -90,7 +92,7 @@ fn run_saves_history_copies_clipboard_and_deletes_audio_by_default() {
 #[test]
 fn run_retains_audio_and_skips_optional_side_effects_when_disabled() {
     let clipboard = Arc::new(FakeClipboard::default());
-    let history = Arc::new(FakeHistoryRepository::default());
+    let history = Arc::new(FakeHistoryRepository::disabled());
     let file_system = Arc::new(FakeFileSystem::default());
     let flow = transcription_for_tests(
         Arc::new(FakeTranscriptionProvider::succeed_with("Transcript text")),
@@ -114,7 +116,6 @@ fn run_retains_audio_and_skips_optional_side_effects_when_disabled() {
                 default_language: None,
                 auto_copy: false,
                 save_audio_files: true,
-                save_transcription_history: false,
                 paste_after_transcription: false,
             },
         ),
@@ -182,7 +183,6 @@ fn run_surfaces_non_fatal_clipboard_and_audio_cleanup_errors() {
                 default_language: None,
                 auto_copy: true,
                 save_audio_files: false,
-                save_transcription_history: true,
                 paste_after_transcription: false,
             },
         ),
@@ -248,7 +248,6 @@ fn run_reports_history_save_failures_without_failing_transcription() {
                 default_language: None,
                 auto_copy: false,
                 save_audio_files: false,
-                save_transcription_history: true,
                 paste_after_transcription: false,
             },
         ),
@@ -275,6 +274,15 @@ fn run_reports_history_save_failures_without_failing_transcription() {
 
 #[test]
 fn retry_after_database_failure_reuses_transcript_without_repeating_side_effects() {
+    retry_after_database_failure(true);
+}
+
+#[test]
+fn retry_respects_history_being_turned_off_after_database_failure() {
+    retry_after_database_failure(false);
+}
+
+fn retry_after_database_failure(history_enabled_at_retry: bool) {
     let history = Arc::new(FakeHistoryRepository {
         save_error: Mutex::new(Some("database busy".into())),
         ..Default::default()
@@ -309,7 +317,6 @@ fn retry_after_database_failure_reuses_transcript_without_repeating_side_effects
         default_language: None,
         auto_copy: true,
         save_audio_files: false,
-        save_transcription_history: true,
         paste_after_transcription: false,
     };
     let in_progress = transcription.try_lock().unwrap();
@@ -333,6 +340,9 @@ fn retry_after_database_failure_reuses_transcript_without_repeating_side_effects
     .unwrap();
     assert!(first.history_error.is_some());
     assert!(files.deleted_paths.lock().unwrap().is_empty());
+    history
+        .disabled
+        .store(!history_enabled_at_retry, Ordering::Relaxed);
     let retry = tauri::async_runtime::block_on(flow.run_recording(
         completed(),
         RecordingTranscriptionSettings {
@@ -342,7 +352,8 @@ fn retry_after_database_failure_reuses_transcript_without_repeating_side_effects
         RecordingSubmission::RetryLocal,
     ))
     .unwrap();
-    assert!(retry.history_saved);
+    assert_eq!(retry.history_saved, history_enabled_at_retry);
+    assert_eq!(retry.history_error, None);
     assert!(retry.audio_deleted);
     assert_eq!(retry.transcript, first.transcript);
     assert_eq!(
@@ -357,7 +368,10 @@ fn retry_after_database_failure_reuses_transcript_without_repeating_side_effects
         retry
     );
     assert_eq!(provider.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
-    assert_eq!(history.saved_entries.lock().unwrap().len(), 1);
+    assert_eq!(
+        history.saved_entries.lock().unwrap().len(),
+        usize::from(history_enabled_at_retry)
+    );
     assert_eq!(clipboard.writes.lock().unwrap().len(), 1);
     assert_eq!(files.deleted_paths.lock().unwrap().len(), 1);
 }
@@ -408,7 +422,6 @@ fn a_recording_pins_the_selected_model_through_retries_and_provider_switches() {
                 provider,
                 model,
                 save_audio_files: true,
-                save_transcription_history: true,
                 ..Default::default()
             },
             submission,
@@ -535,7 +548,6 @@ fn failed_local_transcription_keeps_audio_and_retries_the_pinned_model() {
                 provider: Some(provider),
                 model: Some(model),
                 auto_copy: true,
-                save_transcription_history: true,
                 ..Default::default()
             },
             RecordingSubmission::Transcribe {
@@ -594,7 +606,6 @@ fn run_returns_error_when_local_audio_file_is_missing() {
                 default_language: None,
                 auto_copy: true,
                 save_audio_files: false,
-                save_transcription_history: true,
                 paste_after_transcription: false,
             },
         ),
@@ -628,7 +639,7 @@ fn run_pastes_after_copying_when_requested() {
     let input_paster = Arc::new(FakeInputPaster::default());
     let flow = transcription_for_tests(
         Arc::new(FakeTranscriptionProvider::succeed_with("Transcript text")),
-        Arc::new(FakeHistoryRepository::default()),
+        Arc::new(FakeHistoryRepository::disabled()),
         clipboard.clone(),
         input_paster.clone(),
         Arc::new(FakeFileSystem::default()),
@@ -647,7 +658,6 @@ fn run_pastes_after_copying_when_requested() {
                 default_language: None,
                 auto_copy: false,
                 save_audio_files: false,
-                save_transcription_history: false,
                 paste_after_transcription: true,
             },
         ),
@@ -686,7 +696,7 @@ fn run_surfaces_non_fatal_paste_errors() {
         let clipboard = Arc::new(FakeClipboard::default());
         let flow = transcription_for_tests(
             Arc::new(FakeTranscriptionProvider::succeed_with("Transcript text")),
-            Arc::new(FakeHistoryRepository::default()),
+            Arc::new(FakeHistoryRepository::disabled()),
             clipboard.clone(),
             input_paster,
             Arc::new(FakeFileSystem::default()),
@@ -705,7 +715,6 @@ fn run_surfaces_non_fatal_paste_errors() {
                     default_language: None,
                     auto_copy: false,
                     save_audio_files: false,
-                    save_transcription_history: false,
                     paste_after_transcription: true,
                 },
             ),
@@ -798,12 +807,25 @@ impl TranscriptionProvider for FakeTranscriptionProvider {
 
 #[derive(Default)]
 struct FakeHistoryRepository {
+    disabled: AtomicBool,
     saved_entries: Mutex<Vec<NewHistoryTranscription>>,
     save_error: Mutex<Option<String>>,
 }
 
+impl FakeHistoryRepository {
+    fn disabled() -> Self {
+        Self {
+            disabled: AtomicBool::new(true),
+            ..Self::default()
+        }
+    }
+}
+
 impl HistorySink for FakeHistoryRepository {
-    fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<(), String> {
+    fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<bool, String> {
+        if self.disabled.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         if let Some(error) = self
             .save_error
             .lock()
@@ -817,7 +839,7 @@ impl HistorySink for FakeHistoryRepository {
             .lock()
             .expect("saved_entries lock should succeed")
             .push(entry.clone());
-        Ok(())
+        Ok(true)
     }
 
     fn update_audio(

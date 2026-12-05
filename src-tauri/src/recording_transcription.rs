@@ -29,7 +29,6 @@ pub struct RecordingTranscriptionSettings {
     pub default_language: Option<String>,
     pub auto_copy: bool,
     pub save_audio_files: bool,
-    pub save_transcription_history: bool,
     pub paste_after_transcription: bool,
 }
 
@@ -41,7 +40,6 @@ impl From<TranscriptionSettings> for RecordingTranscriptionSettings {
             default_language: settings.default_language,
             auto_copy: settings.auto_copy,
             save_audio_files: settings.save_audio_files,
-            save_transcription_history: settings.save_transcription_history,
             paste_after_transcription: false,
         }
     }

@@ -1,6 +1,7 @@
 use crate::transcription::{ProviderDescriptor, ProviderId, TranscriptionService};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_store::{JsonValue, StoreExt};
 
@@ -20,6 +21,9 @@ const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
 const SAVE_TRANSCRIPTION_HISTORY_KEY: &str = "save_transcription_history";
 const SELECTED_MICROPHONE_KEY: &str = "selected_microphone";
 const SHORTCUT_KEY: &str = "shortcut";
+
+// Serialize an opt-out with the history insert it controls.
+static HISTORY_PREFERENCE: Mutex<()> = Mutex::new(());
 
 const SETTINGS_KEYS: [&str; 11] = [
     PROVIDER_KEY,
@@ -74,13 +78,46 @@ pub(crate) fn write_settings<R: Runtime>(
     registry: &TranscriptionService,
 ) -> Result<(), String> {
     validate_settings(&settings, registry)?;
+    let _guard = HISTORY_PREFERENCE
+        .lock()
+        .map_err(|_| "Settings are unavailable.")?;
     let store = app
         .store(SETTINGS_STORE_PATH)
         .map_err(|_| "Unable to open settings.")?;
+    let previous_history_preference = store.get(SAVE_TRANSCRIPTION_HISTORY_KEY);
     for (key, value) in settings {
         store.set(key, value);
     }
-    store.save().map_err(|_| "Unable to save settings.".into())
+    if store.save().is_err() {
+        // The store keeps in-memory changes even if the disk write fails.
+        if let Some(value) = previous_history_preference {
+            store.set(SAVE_TRANSCRIPTION_HISTORY_KEY, value);
+        } else {
+            store.delete(SAVE_TRANSCRIPTION_HISTORY_KEY);
+        }
+        return Err("Unable to save settings.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn save_history_if_enabled<R: Runtime>(
+    app: &AppHandle<R>,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    let _guard = HISTORY_PREFERENCE
+        .lock()
+        .map_err(|_| "Settings are unavailable.")?;
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    let enabled = store
+        .get(SAVE_TRANSCRIPTION_HISTORY_KEY)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if enabled {
+        save()?;
+    }
+    Ok(enabled)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -233,7 +270,6 @@ pub struct TranscriptionSettings {
     pub provider: Option<ProviderId>,
     pub model: Option<&'static str>,
     pub auto_copy: bool,
-    pub save_transcription_history: bool,
     pub save_audio_files: bool,
     pub default_language: Option<String>,
     pub(crate) external_transcript_delivery: ExternalTranscriptDelivery,
@@ -257,10 +293,6 @@ pub fn load_transcription_settings<R: Runtime>(
         .get(SAVE_AUDIO_FILES_KEY)
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    let save_transcription_history = store
-        .get(SAVE_TRANSCRIPTION_HISTORY_KEY)
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
     let external_transcript_delivery =
         external_delivery(store.get(EXTERNAL_TRANSCRIPT_DELIVERY_KEY).as_ref());
     let provider = resolve_provider_preference(store.get(PROVIDER_KEY).as_ref());
@@ -281,7 +313,6 @@ pub fn load_transcription_settings<R: Runtime>(
         provider,
         model,
         auto_copy,
-        save_transcription_history,
         save_audio_files,
         default_language,
         external_transcript_delivery,

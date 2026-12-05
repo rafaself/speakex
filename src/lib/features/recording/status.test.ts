@@ -135,8 +135,7 @@ describe("recording status helpers", () => {
       },
       settings: {
         autoCopy: true,
-        saveAudioFiles: true,
-        saveTranscriptionHistory: true
+        saveAudioFiles: true
       },
       hiddenManualNotificationCompletedMessage: "Notification note.",
       formatDuration

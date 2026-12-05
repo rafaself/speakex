@@ -1,4 +1,5 @@
 use super::{RecordingTranscriptionSettings, RunCompletedRecordingTranscriptionResult};
+use crate::app_settings::save_history_if_enabled;
 use crate::history_repository::{HistoryRepository, NewHistoryTranscription};
 use crate::recording_files::{open_recording, remove_recording, retain_recording};
 use crate::transcription::TranscriptionOutcome;
@@ -28,7 +29,10 @@ impl LocalEffects {
         app: AppHandle<R>,
     ) -> Self {
         Self {
-            history_repository: Arc::new(history_repository),
+            history_repository: Arc::new(AppHistorySink {
+                repository: history_repository,
+                app: app.clone(),
+            }),
             clipboard_writer: Arc::new(AppClipboardSink::new(app.clone())),
             input_paster: Arc::new(ActiveInputPaster { app }),
             clipboard_operation: Default::default(),
@@ -119,17 +123,18 @@ impl LocalEffects {
             }
         }
 
-        if settings.save_transcription_history && !result.history_saved {
+        if !result.history_saved {
             // Pending audio remains recoverable until the database has the transcript.
             let stored_path = result
                 .retained_audio_path
                 .as_deref()
                 .filter(|_| settings.save_audio_files && result.audio_delete_error.is_none());
             match self.save_history_entry(history_id, result, stored_path) {
-                Ok(()) => {
+                Ok(true) => {
                     result.history_id = Some(history_id.into());
                     result.history_saved = true;
                 }
+                Ok(false) => {}
                 Err(error) => {
                     result.history_error =
                         Some(format!("failed to save transcription history: {error}"));
@@ -176,7 +181,7 @@ impl LocalEffects {
         id: &str,
         result: &RunCompletedRecordingTranscriptionResult,
         stored_path: Option<&Path>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         self.history_repository
             .save_transcription(&NewHistoryTranscription {
                 id: id.into(),
@@ -199,7 +204,7 @@ impl LocalEffects {
 }
 
 pub(super) trait HistorySink: Send + Sync {
-    fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<(), String>;
+    fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<bool, String>;
     fn update_audio(
         &self,
         id: &str,
@@ -209,9 +214,14 @@ pub(super) trait HistorySink: Send + Sync {
     ) -> Result<(), String>;
 }
 
-impl HistorySink for HistoryRepository {
-    fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<(), String> {
-        HistoryRepository::save_transcription(self, entry)
+struct AppHistorySink<R: Runtime> {
+    repository: HistoryRepository,
+    app: AppHandle<R>,
+}
+
+impl<R: Runtime> HistorySink for AppHistorySink<R> {
+    fn save_transcription(&self, entry: &NewHistoryTranscription) -> Result<bool, String> {
+        save_history_if_enabled(&self.app, || self.repository.save_transcription(entry))
     }
 
     fn update_audio(
@@ -221,7 +231,8 @@ impl HistorySink for HistoryRepository {
         deleted: bool,
         error: Option<&str>,
     ) -> Result<(), String> {
-        self.update_transcription_audio(id, path, deleted, error)
+        self.repository
+            .update_transcription_audio(id, path, deleted, error)
     }
 }
 

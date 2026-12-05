@@ -12,7 +12,6 @@ interface FormattingDeps {
 interface ManualOutcomeSettingsSnapshot {
   autoCopy: boolean;
   saveAudioFiles: boolean;
-  saveTranscriptionHistory: boolean;
 }
 
 export function buildFallbackRecordingStatus(
@@ -146,8 +145,7 @@ export function collectOutcomeWarnings(
 }
 
 export function describeManualHistoryOutcome(
-  result: RunCompletedRecordingTranscriptionResult,
-  saveTranscriptionHistory: boolean
+  result: RunCompletedRecordingTranscriptionResult
 ): string {
   if (result.historySaved) {
     return collectOutcomeWarnings(result).length === 0
@@ -159,9 +157,7 @@ export function describeManualHistoryOutcome(
     return "Could not save to local history, so this transcript stays in the current preview.";
   }
 
-  return saveTranscriptionHistory
-    ? "Local history was not updated."
-    : "Local history was skipped because Save transcription history is turned off.";
+  return "Save history is off.";
 }
 
 export function describeManualClipboardOutcome(
@@ -211,7 +207,7 @@ export function buildCompletedManualStatus(args: {
   formatDuration: FormattingDeps["formatDuration"];
 }) {
   const outcomeSummary = [
-    describeManualHistoryOutcome(args.result, args.settings.saveTranscriptionHistory),
+    describeManualHistoryOutcome(args.result),
     describeManualClipboardOutcome(args.result, args.settings.autoCopy),
     describeManualAudioOutcome(args.result, args.settings.saveAudioFiles),
     args.result.remoteCleanupError

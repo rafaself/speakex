@@ -98,7 +98,6 @@ function summarizeRecordingFailure(detail: string): string {
 export interface LatestManualOutcomeSettings {
   autoCopy: boolean;
   saveAudioFiles: boolean;
-  saveTranscriptionHistory: boolean;
 }
 
 interface RecordingControllerContext {

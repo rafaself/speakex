@@ -128,8 +128,7 @@ function createControllerHarness() {
     getTranscribableRecordedAudio: () => state.transcribableRecordedAudio,
     getManualOutcomeSettingsSnapshot: () => ({
       autoCopy: state.settingsDraft.autoCopy,
-      saveAudioFiles: state.settingsDraft.saveAudioFiles,
-      saveTranscriptionHistory: state.settingsDraft.saveTranscriptionHistory
+      saveAudioFiles: state.settingsDraft.saveAudioFiles
     }),
     loadHistoryEntries: async (preferredSelectionId) => {
       state.loadedHistoryId = preferredSelectionId;
