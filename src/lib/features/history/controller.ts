@@ -30,6 +30,7 @@ interface HistoryControllerContext {
 }
 
 export function createHistoryController(context: HistoryControllerContext) {
+  let latestHistoryListRequest = 0;
   let latestHistoryDetailRequest = 0;
 
   function reportHistoryError(summary: string, detail: string) {
@@ -94,11 +95,14 @@ export function createHistoryController(context: HistoryControllerContext) {
   }
 
   async function loadHistoryEntries(preferredSelectionId: string | null = null) {
+    const requestId = ++latestHistoryListRequest;
     context.setHistoryState("loading");
     context.setHistoryError("");
 
     try {
-      const historyEntries = (await getHistory()).map(context.mapHistoryEntry);
+      const entries = await getHistory();
+      if (requestId !== latestHistoryListRequest) return;
+      const historyEntries = entries.map(context.mapHistoryEntry);
       context.setHistoryEntries(historyEntries);
       context.setHistoryState("ready");
 
@@ -118,6 +122,7 @@ export function createHistoryController(context: HistoryControllerContext) {
 
       await selectHistoryEntry(nextSelectedId);
     } catch (error) {
+      if (requestId !== latestHistoryListRequest) return;
       const detail = error instanceof Error ? error.message : "Unable to load saved transcripts";
       context.setHistoryEntries([]);
       clearHistorySelection();
@@ -147,10 +152,16 @@ export function createHistoryController(context: HistoryControllerContext) {
       const nextEntries = currentEntries.filter((entry) => entry.id !== id);
       context.setHistoryEntries(nextEntries);
 
-      if (context.getSelectedHistoryEntryId() === id) {
-        const fallbackEntry =
-          nextEntries[removedIndex] ?? nextEntries[Math.max(removedIndex - 1, 0)] ?? null;
+      const wasLoading = context.getHistoryState() === "loading";
+      const fallbackEntry =
+        nextEntries[removedIndex] ?? nextEntries[Math.max(removedIndex - 1, 0)] ?? null;
+      if (wasLoading) {
+        await loadHistoryEntries(context.getSelectedHistoryEntryId() === id ? fallbackEntry?.id ?? null : null);
+        return;
+      }
 
+      context.setHistoryState("ready");
+      if (context.getSelectedHistoryEntryId() === id) {
         if (fallbackEntry) {
           await selectHistoryEntry(fallbackEntry.id);
         } else {
@@ -158,7 +169,6 @@ export function createHistoryController(context: HistoryControllerContext) {
         }
       }
 
-      context.setHistoryState("ready");
     } catch (error) {
       const detail =
         error instanceof Error ? error.message : "Unable to delete the selected transcript";
@@ -185,6 +195,10 @@ export function createHistoryController(context: HistoryControllerContext) {
       await clearHistory();
       context.setHistoryEntries([]);
       clearHistorySelection();
+      if (context.getHistoryState() === "loading") {
+        await loadHistoryEntries();
+        return;
+      }
       context.setHistoryState("ready");
     } catch (error) {
       const detail = error instanceof Error ? error.message : "Unable to clear transcript history";

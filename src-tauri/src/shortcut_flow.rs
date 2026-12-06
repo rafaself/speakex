@@ -5,7 +5,9 @@ use crate::live_preview::PreviewPublisher;
 use crate::notifications;
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::recording_control;
-use crate::recording_monitor::{notify_shortcut_transcription_finished, RecordingMonitor};
+use crate::recording_monitor::{
+    notify_history_changed, notify_shortcut_transcription_finished, RecordingMonitor,
+};
 use crate::recording_transcription::{
     RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings,
 };
@@ -235,6 +237,10 @@ async fn transcribe_shortcut_recording<R: Runtime>(
             },
         )
         .await?;
+
+    if result.history_saved {
+        notify_history_changed(&app);
+    }
 
     if result.remote_cleanup_error.is_some() {
         notifications::notify_remote_cleanup_warning(&app, true);

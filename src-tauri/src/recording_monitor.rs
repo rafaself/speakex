@@ -26,6 +26,7 @@ enum RecordingUpdate {
     InputDevicesError(String),
     CaptureError(String),
     ShortcutTranscriptionFinished(String),
+    HistoryChanged,
     LivePreview(LivePreviewUpdate),
 }
 
@@ -199,4 +200,8 @@ pub(crate) fn notify_shortcut_transcription_finished<R: Runtime>(
         app,
         RecordingUpdate::ShortcutTranscriptionFinished(session_id),
     );
+}
+
+pub(crate) fn notify_history_changed<R: Runtime>(app: &AppHandle<R>) {
+    emit(app, RecordingUpdate::HistoryChanged);
 }

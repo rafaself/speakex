@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
@@ -1377,6 +1378,27 @@ describe("+page integration", () => {
     await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 
     expect(await screen.findByText("Auto-detect (English (US))")).toBeTruthy();
+  });
+
+  it("refreshes an open History view when a shortcut transcript is saved", async () => {
+    const user = userEvent.setup();
+    const entry = createHistorySummary("shortcut-1", "Dictated with the shortcut");
+    let finishInitialHistoryLoad!: (entries: typeof entry[]) => void;
+    historyMocks.getHistory.mockImplementationOnce(() => new Promise((resolve) => {
+      finishInitialHistoryLoad = resolve;
+    })).mockResolvedValue([entry]);
+    historyMocks.getTranscription.mockResolvedValue(createHistoryEntry(entry.id, entry.text));
+    render(Page);
+
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    expect(await screen.findByText("Loading history...")).toBeVisible();
+    publishRecordingUpdate({ kind: "historyChanged" });
+    expect(await screen.findByRole("button", { name: /^Dictated with the shortcut/ })).toBeVisible();
+
+    finishInitialHistoryLoad([]);
+    await tick();
+    expect(historyMocks.getHistory).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: /^Dictated with the shortcut/ })).toBeVisible();
   });
 
   it("manages settings actions for Gemini, audio retention, and shortcuts", async () => {

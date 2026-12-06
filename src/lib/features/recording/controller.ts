@@ -239,6 +239,9 @@ export function createRecordingController(context: RecordingControllerContext) {
           void refreshCompletedStatus(update.value);
         }
         break;
+      case "historyChanged":
+        void context.loadHistoryEntries(null);
+        break;
     }
   }
 

@@ -65,6 +65,7 @@ export interface LivePreviewUpdate {
 export type RecordingUpdate =
   | { kind: "status"; value: RecordingStatus }
   | { kind: "livePreview"; value: LivePreviewUpdate }
+  | { kind: "historyChanged" }
   | { kind: "inputDevices"; value: RecordingInputDevice[] }
   | { kind: "inputDevicesError" | "captureError" | "shortcutTranscriptionFinished"; value: string };
 
