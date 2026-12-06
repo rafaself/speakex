@@ -2,7 +2,13 @@ import { derived, get, writable, type Readable } from "svelte/store";
 import { buildIdleAppStatus } from "$lib/features/home/idle-status";
 import { formatDuration, formatFileName, resolveLanguageOptionLabel } from "$lib/features/home/presenters";
 import type { RecordingPreferences } from "$lib/features/settings/workspace";
-import { setRecordingMeterEnabled, type ActiveRecordingSession, type RecordingInputDevice, type RecordingStatus } from "$lib/native/recording";
+import {
+  setRecordingMeterEnabled,
+  type ActiveRecordingSession,
+  type RecordingInputDevice,
+  type RecordingStatus,
+  type ShortcutHistoryWarning
+} from "$lib/native/recording";
 import type {
   CompletedTranscriptionStatus, RecordingSubmission, RunCompletedRecordingTranscriptionResult, Transcript
 } from "$lib/native/transcription";
@@ -29,6 +35,7 @@ interface RecorderState {
   nativeStatus: RecordingStatus | null;
   livePhrases: string[];
   livePreviewPaused: boolean;
+  shortcutHistoryWarning: ShortcutHistoryWarning | null;
 }
 
 function presentRecorder(state: RecorderState, preferences: RecordingPreferences) {
@@ -77,6 +84,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
   return {
     recorderIdle,
     manualSubmission,
+    shortcutHistoryWarning: state.shortcutHistoryWarning,
     systemDefaultInput: state.devices.find((device) => device.isDefault)?.label,
     detectedLanguage: state.transcript?.language ?? state.outcome?.transcript.language ?? null,
     microphone: {
@@ -152,7 +160,8 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     session: null,
     nativeStatus: null,
     livePhrases: [],
-    livePreviewPaused: false
+    livePreviewPaused: false,
+    shortcutHistoryWarning: null
   });
   const read = () => get(state);
   const preferences = () => get(context.preferences);
@@ -199,6 +208,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
       if (phrase === null) patch({ livePreviewPaused: true });
       else patch({ livePhrases: [...livePhrases.slice(-2), phrase] });
     },
+    onShortcutHistoryWarning: (shortcutHistoryWarning) => patch({ shortcutHistoryWarning }),
     getAppStatusPhase: () => read().status.phase,
     getRecordedAudio: () => read().status.recordedAudio,
     setAppStatus: (status) => patch({ status }),
@@ -236,7 +246,12 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
         patch({ transcript });
       }
     },
-    setLatestManualTranscriptionResult: (outcome) => patch({ outcome }),
+    setLatestManualTranscriptionResult: (outcome) => {
+      const { shortcutHistoryWarning, status } = read();
+      const retryFinished = outcome?.historyError === null && shortcutHistoryWarning !== null &&
+        shortcutHistoryWarning.sessionId === status.recordedAudio?.sessionId;
+      patch({ outcome, ...(retryFinished ? { shortcutHistoryWarning: null } : {}) });
+    },
     setActiveTranscriptionCommand: (activeTranscription) => patch({ activeTranscription }),
     getTranscribableRecordedAudio: () => read().status.recordedAudio,
     getManualOutcomeSettingsSnapshot: () => {
@@ -265,6 +280,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     },
     dispose: controller.dispose,
     refreshMicrophones: controller.loadRecordingDevices,
+    dismissShortcutHistoryWarning: () => patch({ shortcutHistoryWarning: null }),
     actions: {
       onBeginRecording: controller.beginRecording,
       onDiscardRecording: controller.discardRecording,

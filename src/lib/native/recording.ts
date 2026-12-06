@@ -62,10 +62,17 @@ export interface LivePreviewUpdate {
   phrase: string | null;
 }
 
+export interface ShortcutHistoryWarning {
+  sessionId: string;
+  title: string;
+  body: string;
+}
+
 export type RecordingUpdate =
   | { kind: "status"; value: RecordingStatus }
   | { kind: "livePreview"; value: LivePreviewUpdate }
   | { kind: "historyChanged" }
+  | { kind: "shortcutHistoryWarning"; value: ShortcutHistoryWarning }
   | { kind: "inputDevices"; value: RecordingInputDevice[] }
   | { kind: "inputDevicesError" | "captureError" | "shortcutTranscriptionFinished"; value: string };
 

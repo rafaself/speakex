@@ -254,6 +254,20 @@
     />
 
     <section class="workspace">
+      {#if $recorderView.shortcutHistoryWarning}
+        <div class="history-warning">
+          <div role="alert">
+            <strong>{$recorderView.shortcutHistoryWarning.title}</strong>
+            <p>{$recorderView.shortcutHistoryWarning.body}</p>
+          </div>
+          <div class="history-warning-actions">
+            {#if activeSection !== "recording"}
+              <button type="button" on:click={() => showSection("recording")}>Open Recorder</button>
+            {/if}
+            <button type="button" on:click={recorder.dismissShortcutHistoryWarning}>Dismiss</button>
+          </div>
+        </div>
+      {/if}
       {#if activeSection === "recording"}
         <RecordingSection
           {...$recorderView.props}
@@ -499,6 +513,29 @@
     position: relative;
     background: var(--canvas);
   }
+
+  .history-warning {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 0.6rem 1rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    font-size: 0.85rem;
+  }
+
+  .history-warning strong { color: var(--warning); }
+  .history-warning p { margin: 0.2rem 0 0; color: var(--muted); }
+  .history-warning-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .history-warning button {
+    padding: 0.35rem 0.65rem;
+    border: 1px solid var(--field-border);
+    border-radius: 0.5rem;
+  }
+  .history-warning button:hover { background: var(--hover); }
 
   @media (max-width: 650px) {
     .app-shell {

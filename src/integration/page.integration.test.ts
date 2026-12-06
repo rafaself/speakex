@@ -1401,6 +1401,30 @@ describe("+page integration", () => {
     expect(screen.getByRole("button", { name: /^Dictated with the shortcut/ })).toBeVisible();
   });
 
+  it("shows a failed shortcut history save with a way back to Recorder", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+
+    publishRecordingUpdate({
+      kind: "shortcutHistoryWarning",
+      value: {
+        sessionId: "shortcut-1",
+        title: "Could not save transcript to History",
+        body: "Your transcript is on the clipboard. Open Recorder and choose Retry local save."
+      }
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not save transcript to History");
+    expect(alert).toHaveTextContent("Your transcript is on the clipboard");
+    expect(alert).toHaveTextContent("Retry local save");
+
+    await user.click(screen.getByRole("button", { name: "Open Recorder" }));
+    expect(await screen.findByRole("heading", { name: "Recorder" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("manages settings actions for Gemini, audio retention, and shortcuts", async () => {
     const user = userEvent.setup();
     const persistedSettings = {

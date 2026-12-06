@@ -34,6 +34,8 @@ The Recorder subscribes to native session, device, and shortcut-transcription up
 
 Recordings started in Recorder with Local Whisper can show a live preview of the three latest phrases. Each update belongs to a recording session. The preview clears when the session ends, and a slow or unavailable preview leaves **Stop and transcribe** available for the full recording.
 
+If a shortcut transcript fails to save, the main workspace shows a warning that reports the clipboard outcome and links back to Recorder. The desktop notification carries the same warning while SpeakeX is inactive. **Retry local save** uses the completed transcript, and a successful retry clears the warning for that recording.
+
 Settings can test an active global shortcut from another app. Rust consumes the activation while the test is waiting, and Settings reports success when the main window is out of focus. Leaving Shortcuts cancels the test.
 
 On Wayland, **Enable global shortcut** opens the desktop’s shortcut setup. Settings displays the assigned combination and updates when the desktop remaps it or ends the session.

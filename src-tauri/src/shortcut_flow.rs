@@ -2,11 +2,12 @@ use crate::app_settings::{
     load_transcription_settings, ExternalTranscriptDelivery, TranscriptionSettings,
 };
 use crate::live_preview::PreviewPublisher;
-use crate::notifications;
+use crate::notifications::{self, ShortcutHistoryWarning};
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::recording_control;
 use crate::recording_monitor::{
-    notify_history_changed, notify_shortcut_transcription_finished, RecordingMonitor,
+    emit_shortcut_history_warning, notify_history_changed, notify_shortcut_transcription_finished,
+    RecordingMonitor,
 };
 use crate::recording_transcription::{
     RecordingSubmission, RecordingTranscription, RecordingTranscriptionSettings,
@@ -195,7 +196,7 @@ async fn transcribe_shortcut_recording<R: Runtime>(
     provider: ProviderId,
 ) -> Result<(), String> {
     let ExternalRecording {
-        session_id: _session_id,
+        session_id,
         settings,
         delivery,
     } = external;
@@ -246,6 +247,18 @@ async fn transcribe_shortcut_recording<R: Runtime>(
         notifications::notify_remote_cleanup_warning(&app, true);
     }
 
+    let history_failed = result.history_error.is_some();
+    if let Some(error) = &result.history_error {
+        eprintln!("shortcut transcription history warning: {error}");
+        let warning = ShortcutHistoryWarning::new(
+            session_id.clone(),
+            result.history_saved,
+            result.copied_to_clipboard,
+        );
+        notifications::notify_shortcut_history_warning(&app, &warning);
+        emit_shortcut_history_warning(&app, warning);
+    }
+
     let inserted = result.pasted_to_active_input;
     #[cfg(target_os = "linux")]
     let inserted = if let Delivery::Wayland(target) = delivery {
@@ -255,7 +268,7 @@ async fn transcribe_shortcut_recording<R: Runtime>(
             if !wayland_insertion_allowed(&handle)
                 || handle
                     .state::<RecorderService>()
-                    .completed_recording(&_session_id)
+                    .completed_recording(&session_id)
                     .is_err()
             {
                 return false;
@@ -273,14 +286,13 @@ async fn transcribe_shortcut_recording<R: Runtime>(
         eprintln!("Shortcut automatic paste failed: {error}");
     }
     if let Some(error) = result.clipboard_error {
-        return Err(format!("could not copy the shortcut transcript: {error}"));
+        if !history_failed {
+            return Err(format!("could not copy the shortcut transcript: {error}"));
+        }
+        eprintln!("could not copy the shortcut transcript: {error}");
     }
-    if !inserted && result.copied_to_clipboard {
+    if !history_failed && !inserted && result.copied_to_clipboard {
         notifications::notify_shortcut_transcript_copied(&app);
-    }
-
-    if let Some(history_error) = result.history_error {
-        eprintln!("shortcut transcription history warning: {history_error}");
     }
 
     if let Some(audio_delete_error) = result.audio_delete_error {

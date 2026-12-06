@@ -1,4 +1,5 @@
 use crate::live_preview::LivePreviewUpdate;
+use crate::notifications::ShortcutHistoryWarning;
 use crate::recorder::{RecorderPhase, RecorderService, RecorderSnapshot, RecordingInputDevice};
 use crate::single_instance::SingleInstance;
 use crate::tray;
@@ -27,6 +28,7 @@ enum RecordingUpdate {
     CaptureError(String),
     ShortcutTranscriptionFinished(String),
     HistoryChanged,
+    ShortcutHistoryWarning(ShortcutHistoryWarning),
     LivePreview(LivePreviewUpdate),
 }
 
@@ -204,4 +206,11 @@ pub(crate) fn notify_shortcut_transcription_finished<R: Runtime>(
 
 pub(crate) fn notify_history_changed<R: Runtime>(app: &AppHandle<R>) {
     emit(app, RecordingUpdate::HistoryChanged);
+}
+
+pub(crate) fn emit_shortcut_history_warning<R: Runtime>(
+    app: &AppHandle<R>,
+    warning: ShortcutHistoryWarning,
+) {
+    emit(app, RecordingUpdate::ShortcutHistoryWarning(warning));
 }

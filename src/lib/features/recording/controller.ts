@@ -12,7 +12,8 @@ import {
   type LivePreviewUpdate,
   type RecordingInputDevice,
   type RecordingStatus,
-  type RecordingUpdate
+  type RecordingUpdate,
+  type ShortcutHistoryWarning
 } from "$lib/native/recording";
 import {
   getCompletedTranscriptionStatus,
@@ -107,6 +108,7 @@ interface RecordingControllerContext {
   getActiveRecordingSession: () => ActiveRecordingSession | null;
   setActiveRecordingSession: (session: ActiveRecordingSession | null) => void;
   onLivePreview: (update: LivePreviewUpdate) => void;
+  onShortcutHistoryWarning: (warning: ShortcutHistoryWarning) => void;
   getAppStatusPhase: () => string;
   getRecordedAudio: () => RecordedAudioMetadata | null;
   setAppStatus: (status: ReturnType<typeof getAppStatusForPhase>) => void;
@@ -241,6 +243,9 @@ export function createRecordingController(context: RecordingControllerContext) {
         break;
       case "historyChanged":
         void context.loadHistoryEntries(null);
+        break;
+      case "shortcutHistoryWarning":
+        context.onShortcutHistoryWarning(update.value);
         break;
     }
   }
