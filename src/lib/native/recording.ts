@@ -59,7 +59,10 @@ export async function getRecordingStatus(): Promise<RecordingStatus> {
 
 export interface LivePreviewUpdate {
   sessionId: string;
-  phrase: string | null;
+  update:
+    | { kind: "draft"; stable: string; tail: string }
+    | { kind: "phrase"; text: string }
+    | { kind: "paused" };
 }
 
 export interface ShortcutHistoryWarning {

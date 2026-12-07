@@ -5,7 +5,7 @@ import userEvent, { type UserEvent } from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 
 import { createDefaultAppSettings, normalizeStoredAppSettings, toStoredAppSettings } from "$lib/settings/schema";
-import type { RecordingUpdate } from "$lib/native/recording";
+import type { LivePreviewUpdate, RecordingUpdate } from "$lib/native/recording";
 import Page from "../routes/+page.svelte";
 
 const historyMocks = vi.hoisted(() => ({
@@ -1005,11 +1005,21 @@ describe("+page integration", () => {
       expect(recordingMocks.startRecording).toHaveBeenCalledWith(true);
     });
     await screen.findByRole("heading", { name: "Recording" });
-    publishRecordingUpdate({ kind: "livePreview", value: { sessionId: "session-1", phrase: "First phrase." } });
+    const previewUpdate = (update: LivePreviewUpdate["update"], sessionId = "session-1") =>
+      publishRecordingUpdate({ kind: "livePreview", value: { sessionId, update } });
+    previewUpdate({ kind: "draft", stable: "", tail: "First try" });
     const preview = await screen.findByRole("log", { name: "Live transcript" });
-    expect(preview).toHaveTextContent("First phrase.");
-    publishRecordingUpdate({ kind: "livePreview", value: { sessionId: "previous", phrase: "Stale phrase." } });
+    expect(preview).toHaveTextContent("First try");
+    previewUpdate({ kind: "draft", stable: "First", tail: " phrase" });
+    await waitFor(() => expect(preview).toHaveTextContent(/^First phrase$/));
+    previewUpdate({ kind: "phrase", text: "First phrase." });
+    previewUpdate({ kind: "draft", stable: "", tail: "Second phrase" });
+    await waitFor(() => expect(preview).toHaveTextContent(/^First phrase\. Second phrase$/));
+    previewUpdate({ kind: "phrase", text: "Stale phrase." }, "previous");
     expect(preview).not.toHaveTextContent("Stale phrase.");
+    previewUpdate({ kind: "paused" });
+    await screen.findByText(/live preview paused/i);
+    expect(preview).toHaveTextContent(/^First phrase\.$/);
 
     await user.click(screen.getByRole("button", { name: "Discard recording" }));
 
@@ -1020,7 +1030,7 @@ describe("+page integration", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Start recording" })).toBeTruthy();
     });
-    publishRecordingUpdate({ kind: "livePreview", value: { sessionId: "session-1", phrase: "Late phrase." } });
+    previewUpdate({ kind: "draft", stable: "", tail: "Late phrase." });
     expect(screen.queryByRole("log", { name: "Live transcript" })).not.toBeInTheDocument();
   });
 

@@ -1,7 +1,7 @@
 use crate::app_settings::{
     load_transcription_settings, ExternalTranscriptDelivery, TranscriptionSettings,
 };
-use crate::live_preview::PreviewPublisher;
+use crate::live_preview::PreviewOutput;
 use crate::notifications::{self, ShortcutHistoryWarning};
 use crate::recorder::{CompletedRecording, RecorderPhase, RecorderService};
 use crate::recording_control;
@@ -55,22 +55,20 @@ impl Delivery {
         Self::NativePaste
     }
 
-    fn preview<R: Runtime>(&self, _app: &AppHandle<R>) -> Option<PreviewPublisher> {
+    fn preview<R: Runtime>(&self, _app: &AppHandle<R>) -> Option<PreviewOutput> {
         #[cfg(target_os = "linux")]
         if let Self::Wayland(target) = self {
             let target = target.clone();
             let app = _app.clone();
-            return Some(Arc::new(move |update| {
-                if let Some(phrase) = update.phrase {
-                    if let Ok(mut target) = target.lock() {
-                        if wayland_insertion_allowed(&app) {
-                            target.phrase(&phrase);
-                        } else {
-                            target.stop();
-                        }
+            return Some(PreviewOutput::External(Arc::new(move |phrase| {
+                if let Ok(mut target) = target.lock() {
+                    if wayland_insertion_allowed(&app) {
+                        target.phrase(phrase);
+                    } else {
+                        target.stop();
                     }
                 }
-            }));
+            })));
         }
         None
     }

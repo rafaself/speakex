@@ -1,5 +1,5 @@
 use crate::app_settings::{load_selected_microphone_name, load_transcription_settings};
-use crate::live_preview::{LivePreview, PreviewPublisher};
+use crate::live_preview::{LivePreview, PreviewOutput};
 use crate::recorder::{ActiveRecordingSession, RecorderService};
 use crate::recording_monitor::emit_live_preview;
 use crate::secret_store::SecretStoreService;
@@ -59,16 +59,16 @@ pub(crate) fn start_with_preview<R: Runtime>(
     app: &AppHandle<R>,
     preview_requested: bool,
 ) -> Result<ActiveRecordingSession, StartRecordingError> {
-    let publish: Option<PreviewPublisher> = preview_requested.then(|| {
+    let output = preview_requested.then(|| {
         let handle = app.clone();
-        Arc::new(move |update| emit_live_preview(&handle, update)) as PreviewPublisher
+        PreviewOutput::Recorder(Arc::new(move |update| emit_live_preview(&handle, update)))
     });
-    start_with_preview_output(app, publish)
+    start_with_preview_output(app, output)
 }
 
 pub(crate) fn start_with_preview_output<R: Runtime>(
     app: &AppHandle<R>,
-    publish: Option<PreviewPublisher>,
+    output: Option<PreviewOutput>,
 ) -> Result<ActiveRecordingSession, StartRecordingError> {
     let settings = load_transcription_settings(app).map_err(StartRecordingError::setup)?;
     require_ready_provider(settings.provider, |provider| {
@@ -78,13 +78,13 @@ pub(crate) fn start_with_preview_output<R: Runtime>(
     })?;
     let microphone = load_selected_microphone_name(app);
     let recorder = app.state::<RecorderService>();
-    let preview = publish
+    let preview = output
         .filter(|_| settings.provider == Some(ProviderId::LocalWhisper))
-        .map(|publish| LivePreview {
+        .map(|output| LivePreview {
             whisper: app.state::<LocalWhisperProvider>().inner().clone(),
             model: settings.model,
             language: settings.default_language,
-            publish,
+            output,
         });
     let result = if preview.is_some() {
         recorder.start_with_preview(microphone, preview)

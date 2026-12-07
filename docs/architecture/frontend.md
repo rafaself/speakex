@@ -32,7 +32,7 @@ First steps fills the application content area on first launch and can be reopen
 
 The Recorder subscribes to native session, device, and shortcut-transcription updates and loads an initial snapshot. While the Recorder is visible, it uses native elapsed time and input peaks to render the small timer and background wave. The wave settles during silence and stays still when reduced motion is enabled. The transcript editor holds its draft across navigation and copies the edited text explicitly. History refreshes when a shortcut transcript is saved, including while the History view is open.
 
-Recordings started in Recorder with Local Whisper can show a live preview of the three latest phrases. Each update belongs to a recording session. The preview clears when the session ends, and a slow or unavailable preview leaves **Stop and transcribe** available for the full recording.
+Recordings started in Recorder with Local Whisper show the three latest completed phrases and a live draft of the current phrase. New draft updates replace the previous draft, with tentative words shown in muted text. Each update belongs to a recording session. The preview clears when the session ends, and a slow or unavailable preview leaves **Stop and transcribe** available for the full recording.
 
 If a shortcut transcript fails to save, the main workspace shows a warning that reports the clipboard outcome and links back to Recorder. The desktop notification carries the same warning while SpeakeX is inactive. **Retry local save** uses the completed transcript, and a successful retry clears the warning for that recording.
 

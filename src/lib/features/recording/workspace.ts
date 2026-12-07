@@ -34,6 +34,7 @@ interface RecorderState {
   session: ActiveRecordingSession | null;
   nativeStatus: RecordingStatus | null;
   livePhrases: string[];
+  liveDraft: { stable: string; tail: string } | null;
   livePreviewPaused: boolean;
   shortcutHistoryWarning: ShortcutHistoryWarning | null;
 }
@@ -104,6 +105,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
       recordingSession: state.session,
       recordingStatus: state.nativeStatus,
       livePhrases: state.livePhrases,
+      liveDraft: state.liveDraft,
       livePreviewPaused: state.livePreviewPaused,
       recordingCommand: state.command,
       isRunningTranscription,
@@ -160,6 +162,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     session: null,
     nativeStatus: null,
     livePhrases: [],
+    liveDraft: null,
     livePreviewPaused: false,
     shortcutHistoryWarning: null
   });
@@ -200,13 +203,27 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     getActiveRecordingSession: () => read().session,
     setActiveRecordingSession: (session) => patch({
       session,
-      ...(session?.id === read().session?.id ? {} : { livePhrases: [], livePreviewPaused: false })
+      ...(session?.id === read().session?.id
+        ? {}
+        : { livePhrases: [], liveDraft: null, livePreviewPaused: false })
     }),
-    onLivePreview({ sessionId, phrase }) {
+    onLivePreview({ sessionId, update }) {
       const { session, command, livePhrases } = read();
       if (session?.id !== sessionId || command === "stopping" || command === "cancelling") return;
-      if (phrase === null) patch({ livePreviewPaused: true });
-      else patch({ livePhrases: [...livePhrases.slice(-2), phrase] });
+      switch (update.kind) {
+        case "draft":
+          patch({ liveDraft: update });
+          break;
+        case "phrase":
+          patch({
+            liveDraft: null,
+            livePhrases: update.text ? [...livePhrases.slice(-2), update.text] : livePhrases
+          });
+          break;
+        case "paused":
+          patch({ liveDraft: null, livePreviewPaused: true });
+          break;
+      }
     },
     onShortcutHistoryWarning: (shortcutHistoryWarning) => patch({ shortcutHistoryWarning }),
     getAppStatusPhase: () => read().status.phase,

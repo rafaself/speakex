@@ -13,26 +13,58 @@ const FRAME_SAMPLES: usize = 320;
 const PRE_ROLL_FRAMES: usize = 8;
 const PAUSE_FRAMES: usize = 22;
 const MIN_SPEECH_FRAMES: usize = 8;
+const DRAFT_INTERVAL_FRAMES: usize = 45;
 const MAX_FRAMES: usize = 250;
 const QUIET_TAIL_FRAMES: usize = 6;
 const RMS_THRESHOLD: u64 = 350 * 350;
 const MAX_PACKET_AGE: Duration = Duration::from_secs(3);
+const MAX_DRAFT_AGE: Duration = Duration::from_millis(750);
 
 #[derive(Clone)]
 pub(crate) struct LivePreview {
     pub(crate) whisper: LocalWhisperProvider,
     pub(crate) model: Option<&'static str>,
     pub(crate) language: Option<String>,
-    pub(crate) publish: PreviewPublisher,
+    pub(crate) output: PreviewOutput,
 }
 
-pub(crate) type PreviewPublisher = Arc<dyn Fn(LivePreviewUpdate) + Send + Sync>;
+#[derive(Clone)]
+pub(crate) enum PreviewOutput {
+    Recorder(Arc<dyn Fn(LivePreviewUpdate) + Send + Sync>),
+    #[cfg(target_os = "linux")]
+    External(Arc<dyn Fn(&str) + Send + Sync>),
+}
+
+impl PreviewOutput {
+    fn publish(&self, session_id: &str, update: PreviewText) {
+        match self {
+            Self::Recorder(publish) => publish(LivePreviewUpdate {
+                session_id: session_id.into(),
+                update,
+            }),
+            #[cfg(target_os = "linux")]
+            Self::External(publish) => {
+                if let PreviewText::Phrase { text } = update {
+                    publish(&text);
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LivePreviewUpdate {
     session_id: String,
-    pub(crate) phrase: Option<String>,
+    update: PreviewText,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PreviewText {
+    Draft { stable: String, tail: String },
+    Phrase { text: String },
+    Paused,
 }
 
 struct Packet {
@@ -148,18 +180,14 @@ fn run_preview(
     state: &PreviewState,
 ) {
     // The capture backend arms the sender only after startup and device verification.
-    let publish = |phrase| {
-        (config.publish)(LivePreviewUpdate {
-            session_id: session_id.clone(),
-            phrase,
-        })
-    };
+    let publish = |update| config.output.publish(&session_id, update);
+    let drafts = matches!(&config.output, PreviewOutput::Recorder(_));
     let first_packet = loop {
         if state.closed.load(Ordering::Relaxed) {
             return;
         }
         if state.overflowed.load(Ordering::Relaxed) {
-            publish(None);
+            publish(PreviewText::Paused);
             state.active.store(false, Ordering::Relaxed);
             return;
         }
@@ -171,7 +199,7 @@ fn run_preview(
     };
     let (rate, channels) = (first_packet.rate, first_packet.channels);
     if !(8_000..=384_000).contains(&rate) || !(1..=32).contains(&channels) {
-        publish(None);
+        publish(PreviewText::Paused);
         state.active.store(false, Ordering::Relaxed);
         return;
     }
@@ -180,12 +208,13 @@ fn run_preview(
     let mut segmenter = PhraseBuffer::default();
     let mut frame = Vec::with_capacity(FRAME_SAMPLES);
     let mut next_packet = Some(first_packet);
+    let mut previous_draft = String::new();
     let measure =
         cfg!(debug_assertions) && std::env::var_os("SPEAKEX_MEASURE_LIVE_PREVIEW").is_some();
 
     while state.active.load(Ordering::Relaxed) {
         if state.overflowed.load(Ordering::Relaxed) {
-            publish(None);
+            publish(PreviewText::Paused);
             break;
         }
         let packet = match next_packet
@@ -201,13 +230,13 @@ fn run_preview(
             || (packet.rate, packet.channels) != (rate, channels)
             || !packet.bytes.len().is_multiple_of(frame_bytes)
         {
-            publish(None);
+            publish(PreviewText::Paused);
             break;
         }
         let frames = packet.bytes.chunks_exact(frame_bytes);
         let frame_count = frames.len();
         for (index, input_frame) in frames.enumerate() {
-            let mut phrase = None;
+            let mut window = None;
             resampler.push_frame(input_frame, |sample| {
                 frame.push(sample);
                 if frame.len() == FRAME_SAMPLES {
@@ -217,38 +246,54 @@ fn run_preview(
                         .captured_at
                         .checked_sub(pending)
                         .unwrap_or(packet.captured_at);
-                    phrase = segmenter.push(&frame, captured_at);
+                    window = segmenter.push(&frame, captured_at, drafts);
                     frame.clear();
                 }
             });
-            let Some((audio, speech_end)) = phrase else {
+            let Some(window) = window else {
                 continue;
             };
             if !state.active.load(Ordering::Relaxed) || state.overflowed.load(Ordering::Relaxed) {
                 break;
             }
+            if !window.complete && window.speech_end.elapsed() > MAX_DRAFT_AGE {
+                continue;
+            }
             let started = Instant::now();
-            let result =
-                config
-                    .whisper
-                    .decode_preview(&audio, config.model, config.language.as_deref());
+            let result = config.whisper.decode_preview(
+                &window.audio,
+                config.model,
+                config.language.as_deref(),
+            );
             if !state.active.load(Ordering::Relaxed) || state.overflowed.load(Ordering::Relaxed) {
                 break;
             }
             match result {
-                Ok(text) if !text.is_empty() => {
-                    publish(Some(text));
+                Ok(text) if window.complete || !text.is_empty() => {
+                    if window.complete {
+                        previous_draft.clear();
+                        publish(PreviewText::Phrase { text });
+                    } else {
+                        let (stable, tail) = split_draft(&previous_draft, &text);
+                        publish(PreviewText::Draft {
+                            stable: stable.into(),
+                            tail: tail.into(),
+                        });
+                        previous_draft = text;
+                    }
                     if measure {
                         eprintln!(
-                            "Live preview: phrase={}ms decode={}ms",
-                            speech_end.elapsed().as_millis(),
+                            "Live preview: complete={} speech_start={}ms speech_end={}ms decode={}ms",
+                            window.complete,
+                            window.speech_start.elapsed().as_millis(),
+                            window.speech_end.elapsed().as_millis(),
                             started.elapsed().as_millis()
                         );
                     }
                 }
                 Ok(_) => {}
                 Err(_) => {
-                    publish(None);
+                    publish(PreviewText::Paused);
                     state.active.store(false, Ordering::Relaxed);
                     break;
                 }
@@ -258,17 +303,38 @@ fn run_preview(
     state.active.store(false, Ordering::Relaxed);
 }
 
+fn split_draft<'a>(previous: &str, current: &'a str) -> (&'a str, &'a str) {
+    // Only mark whole words as stable and keep the last word revisable.
+    let boundary = current
+        .char_indices()
+        .zip(previous.chars())
+        .take_while(|&((_, current), previous)| current == previous)
+        .filter_map(|((offset, character), _)| character.is_whitespace().then_some(offset))
+        .last()
+        .unwrap_or(0);
+    current.split_at(boundary)
+}
+
+struct AudioWindow {
+    audio: Vec<f32>,
+    speech_start: Instant,
+    speech_end: Instant,
+    complete: bool,
+}
+
 #[derive(Default)]
 struct PhraseBuffer {
     pre_roll: VecDeque<i16>,
     samples: Vec<i16>,
     voiced_frames: usize,
+    last_draft_voiced_frames: usize,
     quiet_frames: usize,
+    first_speech: Option<Instant>,
     last_speech: Option<Instant>,
 }
 
 impl PhraseBuffer {
-    fn push(&mut self, frame: &[i16], captured_at: Instant) -> Option<(Vec<f32>, Instant)> {
+    fn push(&mut self, frame: &[i16], captured_at: Instant, drafts: bool) -> Option<AudioWindow> {
         let voiced = frame
             .iter()
             .map(|&sample| i64::from(sample).pow(2) as u64)
@@ -277,6 +343,7 @@ impl PhraseBuffer {
         if voiced {
             if self.samples.is_empty() {
                 self.samples.extend(self.pre_roll.drain(..));
+                self.first_speech = Some(captured_at);
             }
             self.voiced_frames += 1;
             self.quiet_frames = 0;
@@ -291,21 +358,36 @@ impl PhraseBuffer {
             self.quiet_frames += 1;
         }
         self.samples.extend_from_slice(frame);
-        if self.quiet_frames < PAUSE_FRAMES && self.samples.len() < MAX_FRAMES * FRAME_SAMPLES {
-            return None;
+        let complete =
+            self.quiet_frames >= PAUSE_FRAMES || self.samples.len() >= MAX_FRAMES * FRAME_SAMPLES;
+        let draft_due = drafts
+            && voiced
+            && self.voiced_frames - self.last_draft_voiced_frames >= DRAFT_INTERVAL_FRAMES;
+        let window = if (complete || draft_due) && self.voiced_frames >= MIN_SPEECH_FRAMES {
+            let trim = self.quiet_frames.saturating_sub(QUIET_TAIL_FRAMES) * FRAME_SAMPLES;
+            Some(AudioWindow {
+                audio: self.samples[..self.samples.len() - trim]
+                    .iter()
+                    .map(|&s| f32::from(s) / 32768.0)
+                    .collect(),
+                speech_start: self.first_speech.unwrap_or(captured_at),
+                speech_end: self.last_speech.unwrap_or(captured_at),
+                complete,
+            })
+        } else {
+            None
+        };
+        if complete {
+            self.samples.clear();
+            self.voiced_frames = 0;
+            self.last_draft_voiced_frames = 0;
+            self.quiet_frames = 0;
+            self.first_speech = None;
+            self.last_speech = None;
+        } else if draft_due {
+            self.last_draft_voiced_frames = self.voiced_frames;
         }
-        let speech_end = self.last_speech.take().unwrap_or(captured_at);
-        let voiced_frames = std::mem::take(&mut self.voiced_frames);
-        let trim = std::mem::take(&mut self.quiet_frames).saturating_sub(QUIET_TAIL_FRAMES)
-            * FRAME_SAMPLES;
-        let audio = (voiced_frames >= MIN_SPEECH_FRAMES).then(|| {
-            self.samples[..self.samples.len() - trim]
-                .iter()
-                .map(|&s| f32::from(s) / 32768.0)
-                .collect()
-        });
-        self.samples.clear();
-        audio.map(|samples| (samples, speech_end))
+        window
     }
 }
 
@@ -319,7 +401,7 @@ mod tests {
         let at = Instant::now();
         let mut feed = |sample, frames| {
             (0..frames)
-                .filter_map(|_| phrases.push(&[sample; FRAME_SAMPLES], at))
+                .filter_map(|_| phrases.push(&[sample; FRAME_SAMPLES], at, false))
                 .count()
         };
         assert_eq!(feed(0, 40), 0);
@@ -336,9 +418,43 @@ mod tests {
         let mut phrases = PhraseBuffer::default();
         let at = Instant::now();
         for _ in 0..MAX_FRAMES - 1 {
-            assert!(phrases.push(&[1000; FRAME_SAMPLES], at).is_none());
+            assert!(phrases.push(&[1000; FRAME_SAMPLES], at, false).is_none());
         }
-        let (audio, _) = phrases.push(&[1000; FRAME_SAMPLES], at).unwrap();
-        assert_eq!(audio.len(), MAX_FRAMES * FRAME_SAMPLES);
+        let window = phrases.push(&[1000; FRAME_SAMPLES], at, false).unwrap();
+        assert!(window.complete);
+        assert_eq!(window.audio.len(), MAX_FRAMES * FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn drafts_during_continuous_speech_and_finalizes_at_the_boundary() {
+        let mut phrases = PhraseBuffer::default();
+        let at = Instant::now();
+        let windows = (1..=MAX_FRAMES + DRAFT_INTERVAL_FRAMES)
+            .filter_map(|frame| {
+                phrases
+                    .push(&[1000; FRAME_SAMPLES], at, true)
+                    .map(|window| (frame, window.complete, window.audio.len() / FRAME_SAMPLES))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            windows,
+            [
+                (45, false, 45),
+                (90, false, 90),
+                (135, false, 135),
+                (180, false, 180),
+                (225, false, 225),
+                (250, true, 250),
+                (295, false, 45),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_marks_matching_whole_words_as_stable() {
+        assert_eq!(split_draft("", "Olá mundo"), ("", "Olá mundo"));
+        assert_eq!(split_draft("Olá mû", "Olá mundo"), ("Olá", " mundo"));
+        assert_eq!(split_draft("Olá tudo", "Olá tudo"), ("Olá", " tudo"));
+        assert_eq!(split_draft("há voz", "hà voz"), ("", "hà voz"));
     }
 }

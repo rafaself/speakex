@@ -12,6 +12,7 @@
   export let recordingSession: ActiveRecordingSession | null;
   export let recordingStatus: RecordingStatus | null;
   export let livePhrases: string[];
+  export let liveDraft: { stable: string; tail: string } | null;
   export let livePreviewPaused: boolean;
   export let recordingCommand: "starting" | "stopping" | "cancelling" | null;
   export let isRunningTranscription: boolean;
@@ -352,10 +353,10 @@
         {/if}
 
         {#if recordingSession}
-          {#if livePhrases.length || livePreviewPaused}
+          {#if livePhrases.length || liveDraft || livePreviewPaused}
             <div class="live-preview">
-              <div role="log" aria-label="Live transcript">
-                <p>{livePhrases.join(" ")}</p>
+              <div role="log" aria-live="off" aria-label="Live transcript">
+                <p>{livePhrases.join(" ")}{#if liveDraft}{livePhrases.length ? " " : ""}{liveDraft.stable}<span class="draft-tail">{liveDraft.tail}</span>{/if}</p>
               </div>
               {#if livePreviewPaused}
                 <p class="preview-status" role="status">Live preview paused. Stop to transcribe the full recording.</p>
@@ -553,6 +554,7 @@
     line-height: 1.55;
   }
   .live-preview p { margin: 0; }
+  .draft-tail { color: var(--muted); }
   .preview-status { color: var(--muted); font-size: 0.83rem; }
 
   .metadata {
