@@ -260,21 +260,34 @@ impl DictationTarget {
             return None;
         }
         self.inserted.push_str(text);
+        // GTK can advance the caret during InsertText even when SetCaretOffset is unsupported.
+        let current_position = node.number(connection, "CaretOffset")?;
+        if current_position != cursor {
+            if current_position != self.position
+                || !self.window.has_states(connection, ACTIVE | SHOWING)
+                || !node.has_states(connection, ENTRY_STATES)
+            {
+                return None;
+            }
+            let moved: bool = connection
+                .call_method(
+                    Some(node.bus.as_str()),
+                    &node.path,
+                    Some(TEXT),
+                    "SetCaretOffset",
+                    &cursor,
+                )
+                .ok()?
+                .body()
+                .deserialize()
+                .ok()?;
+            if !moved || node.number(connection, "CaretOffset") != Some(cursor) {
+                return None;
+            }
+        }
         self.position = cursor;
         self.length = length;
-        let moved: bool = connection
-            .call_method(
-                Some(node.bus.as_str()),
-                &node.path,
-                Some(TEXT),
-                "SetCaretOffset",
-                &cursor,
-            )
-            .ok()?
-            .body()
-            .deserialize()
-            .ok()?;
-        moved.then_some(())
+        Some(())
     }
 }
 
