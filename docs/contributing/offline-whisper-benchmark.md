@@ -51,4 +51,20 @@ Ran the Linux debug desktop app on a Ryzen 7 6800H with the bundled AVX2 backend
 
 With `SPEAKEX_MEASURE_LIVE_PREVIEW=1`, a debug build reports milliseconds from the last detected speech frame to the native preview event. That interval includes pause detection and inference. WebView visibility was checked separately while capture was active. This sample used synthetic speech and pauses between phrases. The Portuguese fixture yielded substantial substitutions in both the preview and the full-WAV transcript. Release-level p95, word error rate on human speech, and portable-backend performance still need measurement.
 
-An isolated IBus engine on GNOME 49 committed test phrases into GTK 4 entries. The experiment required a matching focus generation and an eligible content type. It rejected a delayed phrase after changing fields in the same window or switching to another app, and rejected insertion in a password field. The experiment exercised known GTK input contexts. Browser and Electron behavior and races before focus notifications are processed are still open. The Recorder prototype presents its live phrases inside SpeakeX.
+An isolated IBus engine on GNOME 49 committed test phrases into GTK 4 entries. The experiment required a matching focus generation and an eligible content type. It rejected a delayed phrase after changing fields in the same window or switching to another app, and rejected insertion in a password field. That experiment exercised known GTK input contexts.
+
+## Live draft and ChatGPT composer
+
+Ran the Linux debug desktop build on a Ryzen 7 6800H in an isolated GNOME 49.10 Wayland session. A PipeWire test microphone played ten seconds of continuous synthetic speech and two public recordings of read speech from the FLEURS-R test split. The app used the bundled AVX2 backend, Tiny Q5_1, and an explicit language hint. A test-only bridge observed Recorder drafts and fed them through an IBus engine to the actual guest composer at chatgpt.com in Chrome 158. Chrome used native Wayland with text-input-v3 enabled. The bridge verified the composer text and native composition events while audio was playing. No messages were sent. [FLEURS-R dataset and license](https://huggingface.co/datasets/google/fleurs-r)
+
+| Speech | Model cache | Clip duration | First text in ChatGPT | Visible updates during playback | Median update interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Synthetic English | Cold | 10.45 s | 2.18 s | 11 | 1.01 s |
+| Read English, `8756381645087147947.wav` | Warm | 12.12 s | 1.81 s | 11 | 1.02 s |
+| Read Brazilian Portuguese, `15780929422664717597.wav` | Warm | 10.00 s | 2.84 s | 7 | 1.13 s |
+
+Times start when playback is launched and include capture, inference, the test bridge, and composer delivery. These are individual runs. They do not establish a release latency percentile or word error rate. After Stop, a single Wayland commit put the exact final Recorder transcript in the composer.
+
+The test engine refused delayed updates and commits after focus moved to another field or app, and refused to arm for a password field. Chrome retained the previous draft in the original composer when it lost focus, even though the engine used IBus's clear-on-focus-out mode. Focus notifications also leave a gap before the engine observes the change. The IBus bridge is experimental. SpeakeX's production draft appears in Recorder, and native Wayland output for supported GTK fields still receives completed phrases.
+
+Separately, the shipping shortcut flow was exercised from the ChatGPT composer with **Auto-copy transcript** off. With **Clipboard only** selected, and again with **Insert automatically** selected followed by cancelling the keyboard access prompt, the composer stayed empty through Stop. The full transcript was available with Ctrl+V in both cases.
