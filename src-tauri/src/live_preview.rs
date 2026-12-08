@@ -298,7 +298,8 @@ fn run_preview(
                         );
                     }
                 }
-                Ok(_) => {}
+                // A rejected speech window breaks agreement between drafts.
+                Ok(_) => previous_draft.clear(),
                 Err(_) => {
                     publish(PreviewText::Paused);
                     state.active.store(false, Ordering::Relaxed);

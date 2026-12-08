@@ -12,10 +12,15 @@ use crate::transcription::{
 use std::io::BufReader;
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::thread;
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperSegment,
+    WhisperTokenId,
+};
 
 const SAMPLE_RATE: u32 = 16_000;
 const MAX_SAMPLES: u64 = (MAX_RECORDING_DURATION.as_secs() + 1) * SAMPLE_RATE as u64;
+const LIVE_NO_SPEECH_THRESHOLD: f32 = 0.6;
+const LIVE_MIN_TEXT_LOG_PROBABILITY: f32 = -2.0;
 // Tiny and Base use the original multilingual vocabulary with 99 language tokens.
 const MODEL_LANGUAGE_COUNT: i32 = 99;
 
@@ -129,17 +134,98 @@ impl LocalWhisperProvider {
 
         let mut transcript = String::new();
         for segment in state.as_iter() {
+            if audio_context.is_some() && !is_likely_live_speech(&segment, context.token_eot()) {
+                continue;
+            }
             let text = segment
                 .to_str_lossy()
                 .map_err(|_| "SpeakeX could not read the Local Whisper transcript.")?;
             transcript.push_str(&text);
         }
         let detected_language = whisper_rs::get_lang_str(state.full_lang_id_from_state());
-        Ok((
-            transcript.trim().to_owned(),
-            detected_language.map(str::to_owned),
-        ))
+        let mut text = strip_non_speech_captions(&transcript);
+        if audio_context.is_some() && !text.contains(char::is_alphanumeric) {
+            text.clear();
+        }
+        Ok((text, detected_language.map(str::to_owned)))
     }
+}
+
+fn is_likely_live_speech(segment: &WhisperSegment<'_>, end_of_text: WhisperTokenId) -> bool {
+    if segment.no_speech_probability() >= LIVE_NO_SPEECH_THRESHOLD {
+        return false;
+    }
+    // Music can still score low on the no-speech token. Check how confident
+    // Whisper was in the text itself, excluding timestamps and control tokens.
+    let (sum, count) = (0..segment.n_tokens())
+        .filter_map(|index| segment.get_token(index))
+        .map(|token| token.token_data())
+        .filter(|token| token.id < end_of_text)
+        .fold((0.0, 0), |(sum, count), token| {
+            (sum + token.plog, count + 1)
+        });
+    count > 0 && sum / count as f32 >= LIVE_MIN_TEXT_LOG_PROBABILITY
+}
+
+fn strip_non_speech_captions(mut text: &str) -> String {
+    let mut speech = String::with_capacity(text.len());
+    let mut removed_caption = false;
+    while let Some(start) = text.find(['[', '(']) {
+        speech.push_str(&text[..start]);
+        let open = text.as_bytes()[start];
+        let remaining = &text[start + 1..];
+        let close = if open == b'[' { ']' } else { ')' };
+        let caption_end = remaining.find(['[', ']', '(', ')']).filter(|&end| {
+            remaining[end..].starts_with(close) && is_non_speech_caption(&remaining[..end])
+        });
+        if let Some(end) = caption_end {
+            removed_caption = true;
+            text = remaining[end + 1..].trim_start_matches([' ', '\t']);
+            speech.truncate(speech.trim_end_matches([' ', '\t']).len());
+            if !speech.is_empty()
+                && !speech.ends_with(char::is_whitespace)
+                && !text.is_empty()
+                && !text.starts_with(char::is_whitespace)
+                && !text.starts_with(['.', ',', '!', '?', ':', ';', ')', ']'])
+            {
+                speech.push(' ');
+            }
+        } else {
+            speech.push(char::from(open));
+            text = remaining;
+        }
+    }
+    speech.push_str(text);
+    if removed_caption && !speech.contains(char::is_alphanumeric) {
+        return String::new();
+    }
+    speech.trim().to_owned()
+}
+
+fn is_non_speech_caption(text: &str) -> bool {
+    let label = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        label.to_lowercase().as_str(),
+        "music"
+            | "music playing"
+            | "music plays"
+            | "music fades"
+            | "music fades out"
+            | "background music"
+            | "instrumental music"
+            | "soft music"
+            | "upbeat music"
+            | "dramatic music"
+            | "mysterious music"
+            | "gentle music"
+            | "música"
+            | "música tocando"
+            | "música de fundo"
+            | "blank_audio"
+            | "blank audio"
+            | "silence"
+            | "no speech"
+    )
 }
 
 #[async_trait::async_trait]
@@ -227,6 +313,50 @@ fn whisper_language(hint: Option<&str>) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_repeated_music_captions_and_preserves_spoken_music() {
+        assert_eq!(
+            strip_non_speech_captions(
+                "[ Music ] [MUSIC PLAYING] It's not music. [ Music ] Hey, how are you?"
+            ),
+            "It's not music. Hey, how are you?"
+        );
+        assert_eq!(
+            strip_non_speech_captions("Olá (MÚSICA DE FUNDO) mundo [música tocando]."),
+            "Olá mundo."
+        );
+        assert_eq!(strip_non_speech_captions("[Music]	[Music playing]."), "");
+        assert_eq!(
+            strip_non_speech_captions("Hello[Music]world"),
+            "Hello world"
+        );
+        assert_eq!(
+            strip_non_speech_captions("(mysterious music) [music fades out]"),
+            ""
+        );
+    }
+
+    #[test]
+    fn removes_whisper_blank_audio_captions() {
+        assert_eq!(strip_non_speech_captions("[BLANK_AUDIO]"), "");
+        assert_eq!(
+            strip_non_speech_captions("There was silence. [Silence] Keep going."),
+            "There was silence. Keep going."
+        );
+    }
+
+    #[test]
+    fn leaves_other_bracketed_words_and_punctuation_in_place() {
+        assert_eq!(
+            strip_non_speech_captions("Pick [music theory] and (voice)."),
+            "Pick [music theory] and (voice)."
+        );
+        assert_eq!(
+            strip_non_speech_captions("Keep [this (phrase)] and [unfinished."),
+            "Keep [this (phrase)] and [unfinished."
+        );
+    }
 
     #[test]
     fn regional_language_hints_map_to_whisper_codes() {
