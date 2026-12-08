@@ -65,6 +65,18 @@ Ran the Linux debug desktop build on a Ryzen 7 6800H in an isolated GNOME 49.10 
 
 Times start when playback is launched and include capture, inference, the test bridge, and composer delivery. These are individual runs. They do not establish a release latency percentile or word error rate. After Stop, a single Wayland commit put the exact final Recorder transcript in the composer.
 
-The test engine refused delayed updates and commits after focus moved to another field or app, and refused to arm for a password field. Chrome retained the previous draft in the original composer when it lost focus, even though the engine used IBus's clear-on-focus-out mode. Focus notifications also leave a gap before the engine observes the change. The IBus bridge is experimental. SpeakeX's production draft appears in Recorder, and native Wayland output for supported GTK fields still receives completed phrases.
+The test engine refused delayed updates and commits after focus moved to another field or app, and refused to arm for a password field. Chrome retained the previous draft in the original composer when it lost focus, even though the engine used IBus's clear-on-focus-out mode. Focus notifications also leave a gap before the engine observes the change. The IBus bridge is experimental. At the time of this experiment, the shipping Wayland insertion sent completed phrases to supported GTK fields.
 
 Separately, the shipping shortcut flow was exercised from the ChatGPT composer with **Auto-copy transcript** off. With **Clipboard only** selected, and again with **Insert automatically** selected followed by cancelling the keyboard access prompt, the composer stayed empty through Stop. The full transcript was available with Ctrl+V in both cases.
+
+## Stable words in GNOME Text Editor
+
+In an isolated GNOME Wayland desktop, switched on **Insert automatically** in Settings → Shortcuts, approved keyboard access, focused a note in GNOME Text Editor, and started the global shortcut. The test replayed the same FLEURS-R clips through an isolated PipeWire microphone with Local Whisper Tiny Q5_1. Timings start when playback is launched and include silence at the start of each clip. [FLEURS-R dataset and license](https://huggingface.co/datasets/google/fleurs-r)
+
+| Speech | Language setting | First text in the note | Updates during playback |
+| --- | --- | ---: | ---: |
+| Read English | Auto-detect | 3.95 s | 5 |
+| Read Brazilian Portuguese | Portuguese | 3.96 s | 6 |
+| Read Brazilian Portuguese | Auto-detect | 6.78 s | 3 |
+
+The recordings show individual runs with varying early hypotheses. The first update in the auto-detected Portuguese run came from the end of the first segment. Later updates arrived during playback. All three runs copied the completed transcript on Stop. Moving the caret stopped later writes. Selecting **Clipboard only** and dismissing the keyboard access dialog each left the note empty and copied the full transcript on Stop, even with **Auto-copy transcript** off.
