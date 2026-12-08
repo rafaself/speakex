@@ -1,3 +1,4 @@
+use crate::live_preview::ExternalPreview;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use zbus::{
@@ -122,6 +123,8 @@ pub(crate) struct DictationTarget {
     position: i32,
     length: i32,
     inserted: String,
+    phrase_start: usize,
+    missed_text: bool,
     stopped: bool,
 }
 
@@ -183,22 +186,49 @@ impl DictationTarget {
             position,
             length,
             inserted: String::new(),
+            phrase_start: 0,
+            missed_text: false,
             stopped: false,
         })
     }
 
-    pub(crate) fn phrase(&mut self, phrase: &str) {
-        let phrase = phrase.trim();
-        if !phrase.is_empty() {
-            let space = if self.inserted.is_empty() { "" } else { " " };
-            self.insert(&format!("{space}{phrase}"));
+    pub(crate) fn preview(&mut self, update: ExternalPreview<'_>) {
+        let (text, complete) = match update {
+            ExternalPreview::Stable(text) => (text, false),
+            ExternalPreview::Completed(text) => (text, true),
+        };
+        let inserted_phrase = self.inserted[self.phrase_start..].trim_start();
+        match word_suffix(text.trim(), inserted_phrase) {
+            Some(suffix) if !suffix.is_empty() => {
+                if inserted_phrase.is_empty() && !self.inserted.is_empty() {
+                    self.insert(&format!(" {suffix}"));
+                } else {
+                    self.insert(suffix);
+                }
+            }
+            // The next segment starts with fresh audio. Preserve any revised
+            // words from this segment for the full transcript on the clipboard.
+            None if complete => self.missed_text = true,
+            _ => {}
+        }
+        if complete {
+            self.phrase_start = self.inserted.len();
         }
     }
 
     pub(crate) fn finish(&mut self, transcript: &str) -> bool {
         // A full decode can revise earlier phrases. Append only an exact
         // continuation, so we never duplicate, replace, or delete live text.
-        let Some(suffix) = transcript.trim().strip_prefix(self.inserted.as_str()) else {
+        if self.missed_text {
+            return false;
+        }
+        let transcript = transcript.trim();
+        let suffix = if self.phrase_start < self.inserted.len() {
+            word_suffix(transcript, &self.inserted)
+        } else {
+            transcript.strip_prefix(&self.inserted)
+        };
+        let Some(suffix) = suffix else {
             return false;
         };
         if suffix.is_empty() {
@@ -291,6 +321,15 @@ impl DictationTarget {
     }
 }
 
+fn word_suffix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let suffix = text.strip_prefix(prefix)?;
+    (prefix.is_empty()
+        || suffix.is_empty()
+        || suffix.starts_with(char::is_whitespace)
+        || suffix.starts_with(['.', ',', '!', '?', ':', ';', '…']))
+    .then_some(suffix)
+}
+
 fn find_field(
     connection: &Connection,
     root: Accessible,
@@ -337,4 +376,20 @@ fn find_field(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::word_suffix;
+
+    #[test]
+    fn appends_only_a_whole_word_continuation() {
+        assert_eq!(word_suffix("Olá mundo", ""), Some("Olá mundo"));
+        assert_eq!(word_suffix("Olá mundo", "Olá"), Some(" mundo"));
+        assert_eq!(word_suffix("Olá, mundo", "Olá"), Some(", mundo"));
+        assert_eq!(word_suffix("Olá", "Olá"), Some(""));
+        assert_eq!(word_suffix("Olá", "Olá mundo"), None);
+        assert_eq!(word_suffix("Mundial", "Mundi"), None);
+        assert_eq!(word_suffix("Olá mundo", "Tchau"), None);
+    }
 }

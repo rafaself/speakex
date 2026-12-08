@@ -25,7 +25,7 @@
       {:else if permission === "native"}
         SpeakeX pastes the transcript when you stop a shortcut recording in another app.
       {:else}
-        Local Whisper inserts phrases while you speak in supported text fields. The full transcript is copied when you stop.
+        Local Whisper inserts words as they stabilize while you speak in supported text fields. The full transcript is copied when you stop.
       {/if}
     </p>
     {#if value === "automatic"}

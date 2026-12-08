@@ -60,10 +60,10 @@ impl Delivery {
         if let Self::Wayland(target) = self {
             let target = target.clone();
             let app = _app.clone();
-            return Some(PreviewOutput::External(Arc::new(move |phrase| {
+            return Some(PreviewOutput::External(Arc::new(move |update| {
                 if let Ok(mut target) = target.lock() {
                     if wayland_insertion_allowed(&app) {
-                        target.phrase(phrase);
+                        target.preview(update);
                     } else {
                         target.stop();
                     }

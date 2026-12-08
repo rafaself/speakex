@@ -32,7 +32,13 @@ pub(crate) struct LivePreview {
 pub(crate) enum PreviewOutput {
     Recorder(Arc<dyn Fn(LivePreviewUpdate) + Send + Sync>),
     #[cfg(target_os = "linux")]
-    External(Arc<dyn Fn(&str) + Send + Sync>),
+    External(Arc<dyn Fn(ExternalPreview<'_>) + Send + Sync>),
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) enum ExternalPreview<'a> {
+    Stable(&'a str),
+    Completed(&'a str),
 }
 
 impl PreviewOutput {
@@ -43,11 +49,13 @@ impl PreviewOutput {
                 update,
             }),
             #[cfg(target_os = "linux")]
-            Self::External(publish) => {
-                if let PreviewText::Phrase { text } = update {
-                    publish(&text);
+            Self::External(publish) => match &update {
+                PreviewText::Draft { stable, .. } if !stable.is_empty() => {
+                    publish(ExternalPreview::Stable(stable))
                 }
-            }
+                PreviewText::Phrase { text } => publish(ExternalPreview::Completed(text)),
+                _ => {}
+            },
         }
     }
 }
@@ -181,7 +189,6 @@ fn run_preview(
 ) {
     // The capture backend arms the sender only after startup and device verification.
     let publish = |update| config.output.publish(&session_id, update);
-    let drafts = matches!(&config.output, PreviewOutput::Recorder(_));
     let first_packet = loop {
         if state.closed.load(Ordering::Relaxed) {
             return;
@@ -246,7 +253,7 @@ fn run_preview(
                         .captured_at
                         .checked_sub(pending)
                         .unwrap_or(packet.captured_at);
-                    window = segmenter.push(&frame, captured_at, drafts);
+                    window = segmenter.push(&frame, captured_at);
                     frame.clear();
                 }
             });
@@ -334,7 +341,7 @@ struct PhraseBuffer {
 }
 
 impl PhraseBuffer {
-    fn push(&mut self, frame: &[i16], captured_at: Instant, drafts: bool) -> Option<AudioWindow> {
+    fn push(&mut self, frame: &[i16], captured_at: Instant) -> Option<AudioWindow> {
         let voiced = frame
             .iter()
             .map(|&sample| i64::from(sample).pow(2) as u64)
@@ -360,9 +367,8 @@ impl PhraseBuffer {
         self.samples.extend_from_slice(frame);
         let complete =
             self.quiet_frames >= PAUSE_FRAMES || self.samples.len() >= MAX_FRAMES * FRAME_SAMPLES;
-        let draft_due = drafts
-            && voiced
-            && self.voiced_frames - self.last_draft_voiced_frames >= DRAFT_INTERVAL_FRAMES;
+        let draft_due =
+            voiced && self.voiced_frames - self.last_draft_voiced_frames >= DRAFT_INTERVAL_FRAMES;
         let window = if (complete || draft_due) && self.voiced_frames >= MIN_SPEECH_FRAMES {
             let trim = self.quiet_frames.saturating_sub(QUIET_TAIL_FRAMES) * FRAME_SAMPLES;
             Some(AudioWindow {
@@ -401,7 +407,7 @@ mod tests {
         let at = Instant::now();
         let mut feed = |sample, frames| {
             (0..frames)
-                .filter_map(|_| phrases.push(&[sample; FRAME_SAMPLES], at, false))
+                .filter_map(|_| phrases.push(&[sample; FRAME_SAMPLES], at))
                 .count()
         };
         assert_eq!(feed(0, 40), 0);
@@ -414,25 +420,13 @@ mod tests {
     }
 
     #[test]
-    fn bounds_a_phrase_during_continuous_speech() {
-        let mut phrases = PhraseBuffer::default();
-        let at = Instant::now();
-        for _ in 0..MAX_FRAMES - 1 {
-            assert!(phrases.push(&[1000; FRAME_SAMPLES], at, false).is_none());
-        }
-        let window = phrases.push(&[1000; FRAME_SAMPLES], at, false).unwrap();
-        assert!(window.complete);
-        assert_eq!(window.audio.len(), MAX_FRAMES * FRAME_SAMPLES);
-    }
-
-    #[test]
     fn drafts_during_continuous_speech_and_finalizes_at_the_boundary() {
         let mut phrases = PhraseBuffer::default();
         let at = Instant::now();
         let windows = (1..=MAX_FRAMES + DRAFT_INTERVAL_FRAMES)
             .filter_map(|frame| {
                 phrases
-                    .push(&[1000; FRAME_SAMPLES], at, true)
+                    .push(&[1000; FRAME_SAMPLES], at)
                     .map(|window| (frame, window.complete, window.audio.len() / FRAME_SAMPLES))
             })
             .collect::<Vec<_>>();
@@ -456,5 +450,39 @@ mod tests {
         assert_eq!(split_draft("Olá mû", "Olá mundo"), ("Olá", " mundo"));
         assert_eq!(split_draft("Olá tudo", "Olá tudo"), ("Olá", " tudo"));
         assert_eq!(split_draft("há voz", "hà voz"), ("", "hà voz"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn external_preview_sends_confirmed_words_and_segment_boundaries() {
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let received = updates.clone();
+        let output = PreviewOutput::External(Arc::new(move |update| {
+            received.lock().unwrap().push(match update {
+                ExternalPreview::Stable(text) => (text.to_owned(), false),
+                ExternalPreview::Completed(text) => (text.to_owned(), true),
+            });
+        }));
+
+        for (stable, tail) in [("", "Olá"), ("Olá", " mundo")] {
+            output.publish(
+                "session",
+                PreviewText::Draft {
+                    stable: stable.into(),
+                    tail: tail.into(),
+                },
+            );
+        }
+        output.publish(
+            "session",
+            PreviewText::Phrase {
+                text: "Olá mundo.".into(),
+            },
+        );
+
+        assert_eq!(
+            *updates.lock().unwrap(),
+            [("Olá".into(), false), ("Olá mundo.".into(), true)]
+        );
     }
 }
