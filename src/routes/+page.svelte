@@ -288,6 +288,9 @@
           historyBusyEntryId={historyBusyEntryId}
           selectedHistoryEntryId={selectedHistoryEntryId}
           selectedHistoryEntry={selectedHistoryEntry}
+          offerHistorySaving={$settingsView.offerHistorySaving}
+          settingsSavePending={$settingsView.isSaving}
+          onEnableHistoryWithAudio={settings.enableHistoryWithAudio}
           onClearAllHistory={historyController.clearAllHistory}
           onSelectHistoryEntry={historyController.selectHistoryEntry}
           onRemoveHistoryEntry={historyController.removeHistoryEntry}

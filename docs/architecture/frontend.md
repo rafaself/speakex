@@ -22,7 +22,7 @@ Audio input also offers a recording limit of 5, 10, 15, 30, or 60 minutes. Recor
 
 The app rail opens Recorder, History, and Settings. Settings keeps its section list visible at the 800 × 600 minimum window size and scrolls the selected detail pane independently. Settings opens on Transcription on the first visit and remembers the last section for the current session. The Local Whisper button in Recorder opens Transcription directly. Diagnostics is a Settings section.
 
-History opens with the latest 20 saved recordings. **Show older recordings** reveals the next group. Each row opens the full transcript and its metadata, copies the full text, and plays retained audio when available. Row actions include deleting the entry, and the History actions menu can clear the list. Playback stops when leaving History.
+History opens with the latest 20 saved recordings. When **Save history** is off, **Enable history and audio** turns on both retention preferences for future recordings through the shared Settings model. **Show older recordings** reveals the next group. Each row opens the full transcript and its metadata, copies the full text, and plays retained audio when available. Row actions include deleting the entry, and the History actions menu can clear the list. Playback stops when leaving History.
 
 Settings search uses static section labels, control labels, help text, and keywords from `src/lib/features/settings/navigation.ts`. Selecting a result opens the section and focuses the control when available or the section heading otherwise. Setting values and diagnostic logs stay out of the search index.
 

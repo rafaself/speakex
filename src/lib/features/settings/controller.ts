@@ -69,11 +69,13 @@ export function createSettingsController(context: SettingsControllerContext) {
       lastSavedSettings = persistedSettings;
       context.setRecordingShortcutDraft(persistedSettings.shortcut ?? "");
       context.setSettingsState("idle");
+      return true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : "Unable to load saved preferences";
       context.setSettingsError(detail);
       context.setSettingsState("error");
       reportSettingsError("Saved preferences could not be loaded.", detail);
+      return false;
     }
   }
 

@@ -881,8 +881,72 @@ describe("+page integration", () => {
     expect(start).toBeEnabled();
   });
 
+  it("enables local history and audio together from Recent recordings", async () => {
+    const user = userEvent.setup();
+    let stored = createDefaultAppSettings();
+    stored.recordingLimitMinutes = 30;
+    settingsMocks.loadAppSettings.mockImplementation(async () => stored);
+    settingsMocks.saveAppSettings.mockImplementation(async (next) => {
+      stored = next;
+      return stored;
+    });
+    historyMocks.getHistory.mockResolvedValue([]);
+    const launch = render(Page);
+
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    expect(await screen.findByText("Recording history is off")).toBeVisible();
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Enable history and audio" }));
+
+    expect(await screen.findByText("No saved transcripts yet.")).toBeVisible();
+    expect(settingsMocks.saveAppSettings).toHaveBeenCalledExactlyOnceWith({
+      ...createDefaultAppSettings(),
+      recordingLimitMinutes: 30,
+      saveTranscriptionHistory: true,
+      saveAudioFiles: true
+    });
+
+    launch.unmount();
+    render(Page);
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    expect(await screen.findByText("No saved transcripts yet.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Enable history and audio" })).not.toBeInTheDocument();
+    await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+    await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
+    expect(screen.getByRole("switch", { name: "Save history" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Save audio files" })).toBeChecked();
+  });
+
+  it("keeps previously saved recordings accessible and allows retrying the History opt-in", async () => {
+    const user = userEvent.setup();
+    let rejectSave!: (error: Error) => void;
+    settingsMocks.saveAppSettings.mockImplementationOnce(() => new Promise((_, reject) => {
+      rejectSave = reject;
+    }));
+    render(Page);
+
+    await user.click(workspaceNavigation().getByRole("button", { name: "History" }));
+    expect(await screen.findByRole("button", { name: /^First transcript line/ })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Enable history and audio" }));
+    expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(settingsMocks.saveAppSettings).toHaveBeenCalledTimes(1);
+    rejectSave(new Error("Unable to save preferences"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t enable recording history and audio. Try again.");
+    const retry = screen.getByRole("button", { name: "Enable history and audio" });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^First transcript line/ })).toBeVisible();
+  });
+
   it("shows recent recordings with collapsed details and keeps the full transcript available to copy", async () => {
     const user = userEvent.setup();
+    settingsMocks.loadAppSettings.mockResolvedValue({
+      ...createDefaultAppSettings(),
+      saveTranscriptionHistory: true
+    });
 
     render(Page);
 
@@ -891,6 +955,7 @@ describe("+page integration", () => {
 
     expect(await screen.findByRole("heading", { name: "Recent recordings" })).toBeVisible();
     expect(screen.getByText("Last 20 recordings on this device")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Enable history and audio" })).not.toBeInTheDocument();
     const historyEntryButton = await screen.findByRole("button", { name: /^First transcript line/ });
     expect(historyEntryButton).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Audio retained")).not.toBeInTheDocument();

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
+  import ControlButton from "$lib/components/ui/ControlButton.svelte";
   import type { HistoryEntryViewModel } from "$lib/features/history/types";
   import { getHistoryAudio, type HistoryTranscription } from "$lib/native/history";
   import { copyTranscript } from "$lib/native/transcription";
@@ -14,6 +15,9 @@
   export let historyBusyEntryId: string | null = null;
   export let selectedHistoryEntryId: string | null = null;
   export let selectedHistoryEntry: HistoryTranscription | null = null;
+  export let offerHistorySaving = false;
+  export let settingsSavePending = false;
+  export let onEnableHistoryWithAudio: () => Promise<void>;
   export let onClearAllHistory: () => Promise<void>;
   export let onSelectHistoryEntry: (id: string) => Promise<void>;
   export let onRemoveHistoryEntry: (id: string) => Promise<void>;
@@ -24,6 +28,9 @@
   let copyingId: string | null = null;
   let copiedId: string | null = null;
   let actionError = "";
+  let enablingHistory = false;
+  let saveHistoryFailed = false;
+  let historyEnabledMessage = "";
   let heading: HTMLHeadingElement;
   let audioId: string | null = null;
   let audioLoading = false;
@@ -42,6 +49,27 @@
   }
 
   onDestroy(stopAudio);
+
+  async function enableHistoryWithAudio(event: MouseEvent) {
+    if (enablingHistory || settingsSavePending) return;
+    const button = event.currentTarget;
+    enablingHistory = true;
+    saveHistoryFailed = false;
+    historyEnabledMessage = "";
+    try {
+      await onEnableHistoryWithAudio();
+      historyEnabledMessage = "Future recordings and their transcripts will be saved here.";
+    } catch {
+      saveHistoryFailed = true;
+    } finally {
+      enablingHistory = false;
+    }
+
+    await tick();
+    if (!saveHistoryFailed && (document.activeElement === document.body || document.activeElement === button)) {
+      heading?.focus();
+    }
+  }
 
   function toggleDetails(id: string) {
     expandedEntryId = expandedEntryId === id ? null : id;
@@ -184,9 +212,25 @@
     {/if}
     <span class="sr-only" role="status">{copiedId ? "Transcript copied to clipboard." : ""}</span>
 
+    {#if offerHistorySaving || enablingHistory}
+      <div class="save-history">
+        <div>
+          <p class="save-history-title">Recording history is off</p>
+          <p class="muted-copy">Keep transcripts and audio from future recordings on this device.</p>
+        </div>
+        <ControlButton variant="primary" disabled={enablingHistory || settingsSavePending} on:click={enableHistoryWithAudio}>
+          {enablingHistory ? "Saving…" : "Enable history and audio"}
+        </ControlButton>
+      </div>
+      {#if saveHistoryFailed}
+        <p class="message error-copy" role="alert">Couldn’t enable recording history and audio. Try again.</p>
+      {/if}
+    {/if}
+    <span class="sr-only" role="status">{historyEnabledMessage}</span>
+
     {#if historyState === "loading" && historyEntries.length === 0}
       <p class="message muted-copy" role="status">Loading history...</p>
-    {:else if historyState === "ready" && historyEntries.length === 0}
+    {:else if historyState === "ready" && historyEntries.length === 0 && !offerHistorySaving && !enablingHistory}
       <p class="message muted-copy">No saved transcripts yet.</p>
     {:else if historyEntries.length > 0}
       <ul class="history-list">
@@ -343,6 +387,29 @@
     list-style: none;
     padding: 0;
     margin: 0;
+  }
+
+  .save-history {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem 1rem;
+    margin-block: 0.8rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--history-line);
+    border-radius: 0.45rem;
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .save-history p {
+    margin: 0;
+  }
+
+  .save-history .save-history-title {
+    margin-bottom: 0.2rem;
+    font-weight: 600;
   }
 
   .history-item {

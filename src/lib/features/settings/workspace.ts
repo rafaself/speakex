@@ -23,6 +23,7 @@ const historicalLanguageOptions = [
 
 interface SettingsState {
   draft: SettingsDraft;
+  hasLoadedSettings: boolean;
   status: "idle" | "loading" | "saving" | "error";
   error: string;
   transcriptionProviders: TranscriptionProvider[];
@@ -122,6 +123,7 @@ function presentSettings(state: SettingsState) {
     isLoading: status === "loading",
     isSaving: status === "saving",
     settingsError: status === "error" ? error : "",
+    offerHistorySaving: state.hasLoadedSettings && !draft.saveTranscriptionHistory,
     props: {
       isProviderSetupBusy,
       transcriptionProviders,
@@ -188,6 +190,7 @@ interface SettingsWorkspaceContext {
 export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
   const state = writable<SettingsState>({
     draft: createDefaultAppSettings(),
+    hasLoadedSettings: false,
     status: "loading",
     error: "",
     transcriptionProviders: [],
@@ -267,13 +270,28 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     }
   }
 
+  async function enableHistoryWithAudio() {
+    const { hasLoadedSettings, status, draft } = read();
+    if (!hasLoadedSettings || status === "saving" || draft.saveTranscriptionHistory) return;
+
+    await controller.persistSettings({
+      ...draft,
+      saveTranscriptionHistory: true,
+      saveAudioFiles: true
+    }, { rethrow: true });
+  }
+
   return {
     view,
     recordingPreferences,
     refreshProviderReadiness: controller.refreshProviderReadiness,
+    enableHistoryWithAudio,
     async initialize() {
       await Promise.all([
-        controller.hydrateSettings().then(controller.refreshProviderReadiness),
+        controller.hydrateSettings().then((hasLoadedSettings) => {
+          patch({ hasLoadedSettings });
+          return controller.refreshProviderReadiness();
+        }),
         loadProviderCatalog(),
         controller.refreshRecordingShortcutStatus(false)
       ]);
