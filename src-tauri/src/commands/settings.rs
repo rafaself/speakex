@@ -98,15 +98,6 @@ pub fn list_transcription_providers(
 }
 
 #[tauri::command]
-pub fn save_provider_api_key(
-    provider: ProviderId,
-    api_key: String,
-    secret_store: State<'_, SecretStoreService>,
-) -> Result<(), String> {
-    secret_store.save_provider_api_key(provider, &api_key)
-}
-
-#[tauri::command]
 pub async fn get_transcription_provider_readiness(
     provider: ProviderId,
     model: Option<String>,
@@ -138,14 +129,6 @@ pub async fn install_whisper_model(
     })
     .await
     .map_err(|_| "The Whisper model download stopped unexpectedly.")?
-}
-
-#[tauri::command]
-pub fn clear_provider_api_key(
-    provider: ProviderId,
-    secret_store: State<'_, SecretStoreService>,
-) -> Result<bool, String> {
-    secret_store.clear_provider_api_key(provider)
 }
 
 #[tauri::command]

@@ -1,4 +1,5 @@
 export type ProviderId = string;
+export const localWhisperProviderId = "local-whisper";
 export type ExternalTranscriptDelivery = "automatic" | "clipboard";
 
 export interface TranscriptionLanguage {
@@ -29,14 +30,6 @@ export interface AppSettings {
   selectedMicrophone: string;
 }
 
-export function selectedTranscriptionModel(settings: AppSettings): string | null {
-  switch (settings.provider) {
-    case "openrouter": return settings.openRouterModel;
-    case "local-whisper": return settings.whisperModel;
-    default: return null;
-  }
-}
-
 export interface StoredAppSettings {
   transcription_provider: ProviderId | null;
   openrouter_model: string | null;
@@ -52,7 +45,7 @@ export interface StoredAppSettings {
 }
 
 const defaultAppSettings: AppSettings = Object.freeze({
-  provider: "local-whisper",
+  provider: localWhisperProviderId,
   openRouterModel: null,
   whisperModel: null,
   defaultLanguage: "auto",
@@ -71,7 +64,7 @@ export function createDefaultAppSettings(): AppSettings {
 
 export function normalizeAppSettings(value: Partial<Record<keyof AppSettings, unknown>>): AppSettings {
   return {
-    provider: normalizeProviderSetting(value.provider),
+    provider: localWhisperProviderId,
     openRouterModel: normalizeOptionalStringSetting(value.openRouterModel),
     whisperModel: normalizeOptionalStringSetting(value.whisperModel),
     defaultLanguage: normalizeStringSetting(value.defaultLanguage, defaultAppSettings.defaultLanguage),
@@ -144,10 +137,6 @@ function normalizeOptionalStringSetting(value: unknown): string | null {
   const normalized = value.trim();
 
   return normalized.length > 0 ? normalized : null;
-}
-
-function normalizeProviderSetting(value: unknown): ProviderId | null {
-  return value === undefined ? defaultAppSettings.provider : normalizeOptionalStringSetting(value);
 }
 
 function normalizeBooleanSetting(value: unknown, fallback: boolean): boolean {

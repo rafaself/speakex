@@ -14,7 +14,6 @@ it("loads saved preferences and fills defaults without writing settings", async 
 
   await expect(loadAppSettings()).resolves.toEqual({
     ...createDefaultAppSettings(),
-    provider: null,
     autoCopy: false,
     whisperLanguage: "ja"
   });

@@ -13,6 +13,7 @@ const FRAME_SAMPLES: usize = 320;
 const PRE_ROLL_FRAMES: usize = 8;
 const PAUSE_FRAMES: usize = 22;
 const MIN_SPEECH_FRAMES: usize = 8;
+const RECORDER_FIRST_DRAFT_FRAMES: usize = 35;
 const DRAFT_INTERVAL_FRAMES: usize = 45;
 const MAX_FRAMES: usize = 250;
 const QUIET_TAIL_FRAMES: usize = 6;
@@ -218,6 +219,16 @@ fn run_preview(
     let mut previous_draft = String::new();
     let measure =
         cfg!(debug_assertions) && std::env::var_os("SPEAKEX_MEASURE_LIVE_PREVIEW").is_some();
+    let is_recorder = matches!(config.output, PreviewOutput::Recorder(_));
+    let create_decoder = || {
+        config
+            .whisper
+            .recorder_preview_decoder(config.model, config.language.as_deref())
+    };
+    // Verify and prepare the Recorder model while the first speech frames
+    // accumulate. If another local decode is ending, retry when a draft is due.
+    let mut decoder = is_recorder.then(|| create_decoder().ok()).flatten();
+    let mut cadence = DraftCadence::new(is_recorder);
 
     while state.active.load(Ordering::Relaxed) {
         if state.overflowed.load(Ordering::Relaxed) {
@@ -253,7 +264,7 @@ fn run_preview(
                         .captured_at
                         .checked_sub(pending)
                         .unwrap_or(packet.captured_at);
-                    window = segmenter.push(&frame, captured_at);
+                    window = segmenter.push(&frame, captured_at, cadence);
                     frame.clear();
                 }
             });
@@ -267,11 +278,20 @@ fn run_preview(
                 continue;
             }
             let started = Instant::now();
-            let result = config.whisper.decode_preview(
-                &window.audio,
-                config.model,
-                config.language.as_deref(),
-            );
+            let result = if is_recorder {
+                let ready = match &mut decoder {
+                    Some(decoder) => Ok(decoder),
+                    None => create_decoder().map(|ready| decoder.insert(ready)),
+                };
+                ready.and_then(|decoder| decoder.decode(&window.audio, window.complete))
+            } else {
+                config.whisper.decode_preview(
+                    &window.audio,
+                    config.model,
+                    config.language.as_deref(),
+                )
+            };
+            cadence.observe(started.elapsed());
             if !state.active.load(Ordering::Relaxed) || state.overflowed.load(Ordering::Relaxed) {
                 break;
             }
@@ -330,6 +350,46 @@ struct AudioWindow {
     complete: bool,
 }
 
+#[derive(Clone, Copy)]
+struct DraftCadence {
+    recorder: bool,
+    decoded_once: bool,
+    interval: usize,
+}
+
+impl DraftCadence {
+    fn new(recorder: bool) -> Self {
+        Self {
+            recorder,
+            decoded_once: false,
+            interval: DRAFT_INTERVAL_FRAMES,
+        }
+    }
+
+    fn frames(self, first: bool) -> usize {
+        if self.recorder && first {
+            RECORDER_FIRST_DRAFT_FRAMES
+        } else {
+            self.interval
+        }
+    }
+
+    fn observe(&mut self, elapsed: Duration) {
+        if !self.recorder {
+            return;
+        }
+        if self.decoded_once {
+            // Give the worker at least as much time between passes as it
+            // spent decoding. Ignore the initial cold pass for scheduling.
+            const FRAME_MS: u128 = FRAME_SAMPLES as u128 * 1_000 / RATE as u128;
+            let busy_frames = (elapsed.as_millis() * 2).div_ceil(FRAME_MS);
+            self.interval =
+                busy_frames.clamp(DRAFT_INTERVAL_FRAMES as u128, MAX_FRAMES as u128) as usize;
+        }
+        self.decoded_once = true;
+    }
+}
+
 #[derive(Default)]
 struct PhraseBuffer {
     pre_roll: VecDeque<i16>,
@@ -342,7 +402,12 @@ struct PhraseBuffer {
 }
 
 impl PhraseBuffer {
-    fn push(&mut self, frame: &[i16], captured_at: Instant) -> Option<AudioWindow> {
+    fn push(
+        &mut self,
+        frame: &[i16],
+        captured_at: Instant,
+        cadence: DraftCadence,
+    ) -> Option<AudioWindow> {
         let voiced = frame
             .iter()
             .map(|&sample| i64::from(sample).pow(2) as u64)
@@ -368,8 +433,9 @@ impl PhraseBuffer {
         self.samples.extend_from_slice(frame);
         let complete =
             self.quiet_frames >= PAUSE_FRAMES || self.samples.len() >= MAX_FRAMES * FRAME_SAMPLES;
-        let draft_due =
-            voiced && self.voiced_frames - self.last_draft_voiced_frames >= DRAFT_INTERVAL_FRAMES;
+        let draft_due = voiced
+            && self.voiced_frames - self.last_draft_voiced_frames
+                >= cadence.frames(self.last_draft_voiced_frames == 0);
         let window = if (complete || draft_due) && self.voiced_frames >= MIN_SPEECH_FRAMES {
             let trim = self.quiet_frames.saturating_sub(QUIET_TAIL_FRAMES) * FRAME_SAMPLES;
             Some(AudioWindow {
@@ -408,7 +474,9 @@ mod tests {
         let at = Instant::now();
         let mut feed = |sample, frames| {
             (0..frames)
-                .filter_map(|_| phrases.push(&[sample; FRAME_SAMPLES], at))
+                .filter_map(|_| {
+                    phrases.push(&[sample; FRAME_SAMPLES], at, DraftCadence::new(false))
+                })
                 .count()
         };
         assert_eq!(feed(0, 40), 0);
@@ -427,7 +495,7 @@ mod tests {
         let windows = (1..=MAX_FRAMES + DRAFT_INTERVAL_FRAMES)
             .filter_map(|frame| {
                 phrases
-                    .push(&[1000; FRAME_SAMPLES], at)
+                    .push(&[1000; FRAME_SAMPLES], at, DraftCadence::new(false))
                     .map(|window| (frame, window.complete, window.audio.len() / FRAME_SAMPLES))
             })
             .collect::<Vec<_>>();
@@ -441,6 +509,40 @@ mod tests {
                 (225, false, 225),
                 (250, true, 250),
                 (295, false, 45),
+            ]
+        );
+    }
+
+    #[test]
+    fn recorder_starts_earlier_and_leaves_time_between_slow_drafts() {
+        let mut cadence = DraftCadence::new(true);
+        assert_eq!(cadence.frames(true), 35);
+        cadence.observe(Duration::from_secs(1));
+        assert_eq!(cadence.frames(false), 45);
+        cadence.observe(Duration::from_millis(521));
+        assert_eq!(cadence.frames(false), 53);
+        cadence.observe(Duration::from_millis(100));
+        assert_eq!(cadence.frames(false), 45);
+
+        let mut phrases = PhraseBuffer::default();
+        let at = Instant::now();
+        let drafts = (1..=MAX_FRAMES + RECORDER_FIRST_DRAFT_FRAMES)
+            .filter_map(|frame| {
+                phrases
+                    .push(&[1000; FRAME_SAMPLES], at, cadence)
+                    .map(|window| (frame, window.complete))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            drafts,
+            [
+                (35, false),
+                (80, false),
+                (125, false),
+                (170, false),
+                (215, false),
+                (250, true),
+                (285, false),
             ]
         );
     }

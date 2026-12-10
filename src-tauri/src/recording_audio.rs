@@ -32,6 +32,7 @@ impl<R: Read> PcmWav<R> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn sample_rate(&self) -> u32 {
         self.sample_rate
     }

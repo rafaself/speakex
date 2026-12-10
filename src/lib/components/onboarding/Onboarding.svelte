@@ -8,7 +8,6 @@
   import type { RecorderWorkspace } from "$lib/features/recording/workspace";
   import type { SettingsWorkspace } from "$lib/features/settings/workspace";
   import { getRecordingShortcutDisplayTokens } from "$lib/features/shortcut/presenter";
-  import type { ProviderId } from "$lib/settings/schema";
   import MicrophoneStep from "./MicrophoneStep.svelte";
   import ShortcutStep from "./ShortcutStep.svelte";
   import TranscriptionStep from "./TranscriptionStep.svelte";
@@ -22,7 +21,7 @@
   export let onExit: (exit: "deferred" | "completed") => void;
 
   const steps = [
-    { title: "Choose how to transcribe", description: "Run Whisper on this device or connect a cloud provider.", icon: "transcription" },
+    { title: "Set up live transcription", description: "Choose a Whisper model to transcribe speech on this device.", icon: "transcription" },
     { title: "Let’s hear your voice", description: "Choose a microphone and try your first recording.", icon: "recording" },
     { title: "Your voice, anywhere", description: "Start and stop dictation from any app with a global shortcut.", icon: "shortcuts" },
     { title: "", description: "", icon: null }
@@ -38,11 +37,9 @@
   let closed = false;
   let working = false;
   let shortcutBusy = false;
-  let lastCloud: ProviderId | null = null;
   let flow: HTMLElement;
 
   $: setup = $settingsView.recorderSetup;
-  $: if ($settingsView.selectedProvider?.setup === "apiKey") lastCloud = $settingsView.selectedProvider.id;
   $: providerReady = setup.kind === "ready";
   $: current = steps[step];
   $: recording = $recorderView.props;
@@ -52,7 +49,7 @@
   $: description = current.description || (providerReady
     ? !readyToRecord ? "Connect a microphone when you’re ready to record."
     : progress.hasTranscript ? "Your first transcript is ready. Keep recording in SpeakeX." : "Start a recording whenever you’re ready."
-    : "Choose a provider and make sure it’s ready before starting a recording.");
+    : "Install a Whisper model before starting a recording.");
   $: summaryModel = setup.kind === "ready" ? setup.modelLabel ?? $settingsView.selectedProvider?.defaultModel : null;
   $: recordingBusy = !!(recording.recordingCommand || recording.recordingSession || recording.isRunningTranscription);
   $: stageBusy = (step === 1 && recordingBusy) || (step === 2 && shortcutBusy);
@@ -60,13 +57,11 @@
     !$settingsView.props.isRecordingShortcutBusy && $recorderView.recorderIdle;
   $: testDone = progress.hasTranscript || Boolean(recording.transcript?.text.trim());
   $: shortcutTokens = getRecordingShortcutDisplayTokens($settingsView.activeRecordingShortcut);
-  $: shouldSaveKey = $settingsView.selectedProvider?.setup === "apiKey" &&
-    $settingsView.props.providerApiKeyDraft.trim().length > 0;
-  $: primaryLabel = step === 0 ? transcriptionActionLabel(setup, shouldSaveKey, working)
+  $: primaryLabel = step === 0 ? transcriptionActionLabel(setup)
     : step === 3 ? providerReady ? "Get started" : "Review setup"
     : "Continue";
   $: disablePrimary = restoring || transitioning || working || stageBusy ||
-    (step === 0 && !canAdvanceTranscription(setup, shouldSaveKey)) ||
+    (step === 0 && !canAdvanceTranscription(setup)) ||
     (step === 1 && (!providerReady || !testDone)) ||
     (step === 2 && shortcutTokens.length === 0);
   $: if (restoring && !$settingsView.isLoading && !$settingsView.providerCatalogLoading &&
@@ -79,24 +74,16 @@
     void focusHeading();
   }
 
-  function transcriptionActionLabel(
-    selectedSetup: typeof setup,
-    saveKey: boolean,
-    pending: boolean
-  ) {
+  function transcriptionActionLabel(selectedSetup: typeof setup) {
     switch (selectedSetup.kind) {
       case "install": return selectedSetup.error ? "Retry & continue" : "Install & continue";
       case "installing": return selectedSetup.percent >= 100 ? "Verifying model…" : "Downloading…";
-      case "configure": return saveKey ? "Save key & continue" : "Continue";
-      case "ready": return saveKey ? "Replace key & continue" : "Continue";
-      case "checking": return pending ? "Saving…" : "Continue";
       default: return "Continue";
     }
   }
 
-  function canAdvanceTranscription(selectedSetup: typeof setup, saveKey: boolean) {
-    return selectedSetup.kind === "ready" || selectedSetup.kind === "install" ||
-      (selectedSetup.kind === "configure" && saveKey);
+  function canAdvanceTranscription(selectedSetup: typeof setup) {
+    return selectedSetup.kind === "ready" || selectedSetup.kind === "install";
   }
 
   async function focusHeading() {
@@ -128,9 +115,6 @@
       try {
         if (setup.kind === "install") {
           await settings.actions.onInstallWhisperModel(setup.modelId, setup.sizeBytes);
-        } else if (shouldSaveKey) {
-          await settings.actions.onSubmitProviderApiKey();
-          if (get(settingsView).props.providerApiKeyDraft.trim()) return;
         }
         if (get(settingsView).recorderSetup.kind === "ready") setStep(1);
       } finally {
@@ -157,7 +141,6 @@
   function exit(outcome: "deferred" | "completed") {
     if (closed || stageBusy || transitioning) return;
     closed = true;
-    settings.actions.onEditProviderApiKey("");
     onExit(outcome);
   }
 
@@ -223,7 +206,7 @@
 
               <div class="step-controls">
                 {#if step === 0}
-                  <TranscriptionStep {settings} {lastCloud} />
+                  <TranscriptionStep {settings} />
                 {:else if step === 1}
                   <MicrophoneStep {settings} {recorder} onTestCompleted={reportTestCompleted} />
                 {:else if step === 2}

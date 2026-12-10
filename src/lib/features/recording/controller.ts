@@ -272,13 +272,16 @@ export function createRecordingController(context: RecordingControllerContext) {
     }
 
     const isActivePhase =
-      status.phase === "starting" ||
       status.phase === "recording" ||
       status.phase === "stopping" ||
       status.phase === "cancelling";
 
     if (isActivePhase && status.activeSessionId && status.inputDeviceName) {
       if (status.activeSessionId === lastCompletedSessionId) return;
+      if (status.phase === "recording" && context.getRecordingCommandState() === null &&
+          context.getActiveRecordingSession()?.id !== status.activeSessionId) {
+        context.resetTranscriptionRun({ clearCompletedRecordingMetadata: true });
+      }
       context.setActiveRecordingSession({
         id: status.activeSessionId,
         inputDeviceName: status.inputDeviceName

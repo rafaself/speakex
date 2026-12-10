@@ -44,7 +44,7 @@ export interface RecordingInputOption {
 
 export type ProviderReadinessState = "loading" | "present" | "missing" | "error";
 
-export type ProviderSetupActionState = "idle" | "checking" | "saving" | "clearing" | "error";
+export type ProviderSetupActionState = "idle" | "checking" | "error";
 
 export type SettingsDraft = AppSettings;
 

@@ -68,6 +68,7 @@ impl SecretStoreService {
             })
     }
 
+    #[cfg(test)]
     pub(crate) fn read_provider_api_key(&self, provider: ProviderId) -> Result<String, String> {
         match self
             .backend

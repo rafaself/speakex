@@ -11,13 +11,12 @@ import {
   requestAutoPastePermission, type AutoPastePermission, type ModelDownloadProgress
 } from "$lib/native/settings";
 import { listenForRecordingShortcutChanges, type RecordingShortcutStatus } from "$lib/native/shortcut";
-import { createDefaultAppSettings, selectedTranscriptionModel, type ExternalTranscriptDelivery, type TranscriptionProvider } from "$lib/settings/schema";
+import { createDefaultAppSettings, localWhisperProviderId, type ExternalTranscriptDelivery, type TranscriptionProvider } from "$lib/settings/schema";
 import type { ProviderReadinessState, ProviderSetupActionState, SettingsDraft } from "$lib/types/app-shell";
 import { createSettingsController } from "./controller";
 
 const autoDetectLanguage = { value: "auto", label: "Auto-detect" };
-const cloudLanguageOptions = [
-  autoDetectLanguage,
+const historicalLanguageOptions = [
   { value: "en-US", label: "English (US)" },
   { value: "pt-BR", label: "Português (Brasil)" }
 ];
@@ -29,7 +28,6 @@ interface SettingsState {
   transcriptionProviders: TranscriptionProvider[];
   providerCatalogError: string;
   providerCatalogLoading: boolean;
-  providerApiKeyDraft: string;
   providerReady: boolean;
   providerReadinessState: ProviderReadinessState;
   providerSetupActionState: ProviderSetupActionState;
@@ -47,16 +45,8 @@ export type RecorderSetup =
   | { kind: "ready"; modelLabel: string | null }
   | { kind: "checking" }
   | { kind: "choose" }
-  | { kind: "configure"; providerLabel: string }
   | { kind: "install"; modelId: string; modelLabel: string; sizeBytes: number; error: string }
   | { kind: "installing"; modelLabel: string; percent: number };
-
-export interface ProviderKeyView {
-  providerApiKeyDraft: string;
-  providerApiKeyStatusMessage: string;
-  providerApiKeyPrimaryActionLabel: string;
-  isProviderSetupBusy: boolean;
-}
 
 function presentRecorderSetup(
   state: SettingsState,
@@ -64,7 +54,7 @@ function presentRecorderSetup(
   isReady: boolean,
   isBusy: boolean
 ): RecorderSetup {
-  const modelId = selectedTranscriptionModel(state.draft) ?? provider?.defaultModel;
+  const modelId = state.draft.whisperModel ?? provider?.defaultModel;
   const model = provider?.models.find(({ id }) => id === modelId);
 
   if (isReady) return { kind: "ready", modelLabel: model?.label ?? null };
@@ -77,7 +67,6 @@ function presentRecorderSetup(
     };
   }
   if (isBusy) return { kind: "checking" };
-  if (provider?.setup === "apiKey") return { kind: "configure", providerLabel: provider.label };
   if (model?.downloadSizeBytes) {
     return {
       kind: "install",
@@ -92,23 +81,17 @@ function presentRecorderSetup(
 
 function presentSettings(state: SettingsState) {
   const {
-    draft, status, error, transcriptionProviders, providerApiKeyDraft, providerReady,
+    draft, status, error, transcriptionProviders, providerReady,
     providerReadinessState, providerSetupActionState, providerSetupStatusDetail, whisperModelDownload,
     recordingShortcutDraft, recordingShortcutStatus, recordingShortcutActionState, recordingShortcutError
   } = state;
-  const selectedProvider = transcriptionProviders.find((provider) => provider.id === draft.provider);
-  const isProviderSetupChanging = providerSetupActionState === "saving" ||
-    providerSetupActionState === "clearing" || whisperModelDownload !== null;
-  const isProviderSetupBusy = providerSetupActionState === "checking" || isProviderSetupChanging;
+  const selectedProvider = transcriptionProviders.find(({ id }) => id === localWhisperProviderId);
+  const isModelDownloading = whisperModelDownload !== null;
+  const isProviderSetupBusy = providerSetupActionState === "checking" || isModelDownloading || status === "saving";
   const readyProvider = selectedProvider && providerReady && providerReadinessState === "present" &&
-    !isProviderSetupBusy && status !== "loading" && status !== "saving" ? selectedProvider : null;
-  const whisperLanguageOptions = buildWhisperLanguageOptions(
-    transcriptionProviders.find((provider) => provider.id === "local-whisper")?.languageHints ?? []
-  );
-  const useWhisper = draft.provider === "local-whisper";
-  const selectedLanguage = useWhisper ? draft.whisperLanguage : draft.defaultLanguage;
-  const languageOptions = useWhisper ? [autoDetectLanguage, ...whisperLanguageOptions] : cloudLanguageOptions;
-  const allLanguageOptions = [...cloudLanguageOptions, ...whisperLanguageOptions];
+    !isProviderSetupBusy && status !== "loading" ? selectedProvider : null;
+  const languageOptions = [autoDetectLanguage, ...buildWhisperLanguageOptions(selectedProvider?.languageHints ?? [])];
+  const allLanguageOptions = [...languageOptions, ...historicalLanguageOptions];
 
   const savedShortcut = draft.shortcut;
   const shortcutDraft = recordingShortcutDraft.trim();
@@ -122,29 +105,14 @@ function presentSettings(state: SettingsState) {
   const activeRecordingShortcut = recordingShortcutStatus?.state === "active"
     ? recordingShortcutStatus.activeShortcut ?? recordingShortcutStatus.requestedShortcut
     : null;
-  const providerKey: ProviderKeyView = {
-    providerApiKeyDraft,
-    providerApiKeyStatusMessage: providerSetupActionState === "checking"
-      ? "Checking the OS keychain for a saved API key…"
-      : providerSetupActionState === "saving"
-        ? "Saving the API key to the OS keychain…"
-        : providerSetupActionState === "clearing"
-          ? "Clearing the API key from the OS keychain…"
-          : providerSetupStatusDetail,
-    providerApiKeyPrimaryActionLabel: providerSetupActionState === "saving"
-      ? providerReady ? "Replacing…" : "Saving…"
-      : providerReady ? "Replace saved key" : "Save key",
-    isProviderSetupBusy: isProviderSetupBusy || status === "saving"
-  };
 
   return {
     selectedProvider,
     readyProvider,
     allLanguageOptions,
     recorderSetup: presentRecorderSetup(
-      state, selectedProvider, readyProvider !== null, status === "loading" || providerKey.isProviderSetupBusy
+      state, selectedProvider, readyProvider !== null, status === "loading" || isProviderSetupBusy
     ),
-    providerKey,
     activeRecordingShortcut,
     suggestedRecordingShortcut,
     defaultRecordingShortcut,
@@ -155,18 +123,18 @@ function presentSettings(state: SettingsState) {
     isSaving: status === "saving",
     settingsError: status === "error" ? error : "",
     props: {
-      ...providerKey,
+      isProviderSetupBusy,
       transcriptionProviders,
       providerCatalogError: state.providerCatalogError,
       selectedProvider,
-      disableProviderSelection: status === "loading" || isProviderSetupChanging,
+      disableModelSelection: status === "loading" || isModelDownloading,
       whisperModelDownload,
       whisperModelStatusDetail: providerSetupStatusDetail,
       whisperModelChecking: providerSetupActionState === "checking",
       recordingShortcutDraft,
       settingsDraft: draft,
       languageOptions,
-      selectedLanguage,
+      selectedLanguage: draft.whisperLanguage,
       providerReady,
       settingsStatusMessage: status === "loading"
         ? "Loading saved preferences…"
@@ -175,7 +143,6 @@ function presentSettings(state: SettingsState) {
           : status === "error"
             ? error
             : "",
-      canRemoveProviderApiKey: !isProviderSetupBusy && status !== "saving" && providerReady,
       recordingShortcutStatusMessage: buildRecordingShortcutStatusMessage(
         recordingShortcutActionState, recordingShortcutStatus, savedShortcut, recordingShortcutError
       ),
@@ -225,7 +192,6 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     transcriptionProviders: [],
     providerCatalogError: "",
     providerCatalogLoading: true,
-    providerApiKeyDraft: "",
     providerReady: false,
     providerReadinessState: "loading",
     providerSetupActionState: "checking",
@@ -256,9 +222,6 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     setSettingsState: (status) => patch({ status }),
     setSettingsError: (error) => patch({ error }),
     syncIdleRecorder: context.syncIdleRecorder,
-    getProviderApiKeyDraft: () => read().providerApiKeyDraft,
-    setProviderApiKeyDraft: (providerApiKeyDraft) => patch({ providerApiKeyDraft }),
-    getProviderReady: () => read().providerReady,
     setProviderReady: (providerReady) => patch({ providerReady }),
     setProviderReadinessState: (providerReadinessState) => patch({ providerReadinessState }),
     setProviderSetupActionState: (providerSetupActionState) => patch({ providerSetupActionState }),
@@ -278,9 +241,14 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
   async function loadProviderCatalog() {
     patch({ providerCatalogError: "", providerCatalogLoading: true });
     try {
-      patch({ transcriptionProviders: await listTranscriptionProviders() });
+      const transcriptionProviders = (await listTranscriptionProviders())
+        .filter(({ id }) => id === localWhisperProviderId);
+      patch({
+        transcriptionProviders,
+        providerCatalogError: transcriptionProviders.length ? "" : "SpeakeX could not load Local Whisper."
+      });
     } catch {
-      patch({ providerCatalogError: "SpeakeX could not load transcription providers." });
+      patch({ providerCatalogError: "SpeakeX could not load Local Whisper." });
     } finally {
       patch({ providerCatalogLoading: false });
     }
@@ -330,23 +298,18 @@ export function createSettingsWorkspace(context: SettingsWorkspaceContext) {
     actions: {
       onReloadProviderCatalog: loadProviderCatalog,
       async listInstalledWhisperModels() {
-        const models = read().transcriptionProviders.find(({ setup }) => setup === "localModel")?.models ?? [];
+        const models = get(view).selectedProvider?.models ?? [];
         const statuses = await Promise.allSettled(
-          models.map(({ id }) => getTranscriptionProviderReadiness("local-whisper", id))
+          models.map(({ id }) => getTranscriptionProviderReadiness(localWhisperProviderId, id))
         );
         return new Set(models.filter((_, index) => {
           const status = statuses[index];
           return status.status === "fulfilled" && status.value === "ready";
         }).map(({ id }) => id));
       },
-      onUpdateProvider: controller.updateProvider,
-      onUpdateOpenRouterModel: controller.updateOpenRouterModel,
       onUpdateWhisperModel: controller.updateWhisperModel,
       onInstallWhisperModel: controller.installSelectedWhisperModel,
-      onEditProviderApiKey: (providerApiKeyDraft: string) => patch({ providerApiKeyDraft }),
       onEditRecordingShortcut: (recordingShortcutDraft: string) => patch({ recordingShortcutDraft }),
-      onSubmitProviderApiKey: controller.submitProviderApiKey,
-      onRemoveProviderApiKey: controller.removeProviderApiKey,
       onUpdateMicrophone: controller.updateMicrophone,
       onUpdateLanguage: controller.updateLanguage,
       onToggleSetting: controller.toggleSetting,

@@ -1,5 +1,5 @@
 export const settingsSections = [
-  { id: "transcription", label: "Transcription", description: "Choose how SpeakeX turns recordings into text." },
+  { id: "transcription", label: "Transcription", description: "Choose the Whisper model and language for on-device transcription." },
   { id: "audio-input", label: "Audio input", description: "Choose the microphone SpeakeX uses for recordings." },
   { id: "appearance", label: "Appearance", description: "Customize how SpeakeX looks." },
   { id: "preferences", label: "Preferences", description: "Manage clipboard behavior and what SpeakeX keeps on this device." },
@@ -18,21 +18,13 @@ export interface SettingsSearchResult {
 }
 
 export const settingsControls = {
-  provider: {
-    section: "transcription", label: "Provider", controlId: "transcription-provider",
-    keywords: "local recording only cloud offline"
-  },
   model: {
     section: "transcription", label: "Model", controlId: "transcription-model",
-    keywords: "Whisper OpenRouter"
+    keywords: "Whisper offline"
   },
   installModel: {
     section: "transcription", label: "Install model", controlId: "install-whisper-model",
     keywords: "download offline local Whisper"
-  },
-  apiKey: {
-    section: "transcription", label: "API key", controlId: "provider-api-key",
-    keywords: "Gemini OpenAI OpenRouter credentials"
   },
   language: {
     section: "transcription", label: "Language", controlId: "transcription-language",

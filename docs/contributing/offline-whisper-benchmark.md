@@ -80,3 +80,17 @@ In an isolated GNOME Wayland desktop, switched on **Insert automatically** in Se
 | Read Brazilian Portuguese | Auto-detect | 6.78 s | 3 |
 
 The recordings show individual runs with varying early hypotheses. The first update in the auto-detected Portuguese run came from the end of the first segment. Later updates arrived during playback. All three runs copied the completed transcript on Stop. Moving the caret stopped later writes. Selecting **Clipboard only** and dismissing the keyboard access dialog each left the note empty and copied the full transcript on Stop, even with **Auto-copy transcript** off.
+
+## Live Recorder MVP
+
+Compared the previous Recorder preview with the live transcript field on the same Linux host and AVX2 debug build profile. A private PipeWire source played the same 14.5-second synthetic English clip in one cold and two warm runs per build. Both builds used Tiny Q5_1 and an explicit English hint. The first-word timer started at playback, and the WebView was sampled until the first text arrived.
+
+| Measurement | Previous preview | Live transcript field |
+| --- | ---: | ---: |
+| First visible words, cold | 1.94 s | 0.86 s |
+| First visible words, warm median | 1.20 s | 0.86 s |
+| Median SpeakeX process CPU time during playback | 7.99 s | 5.39 s |
+
+Each optimized run displayed 11 or 12 native updates during playback and produced an editable full transcript after Stop. A repeat against the final MVP build showed first words at 0.93 s with Tiny and 2.32 s with Base and Auto-detect. The Base run displayed 10 updates while speech played.
+
+A separate decode-only benchmark reused identical synthetic English windows and Auto-detect. The median later-pass inference time fell from 858 to 207 ms with Tiny and from 2,294 to 464 ms with Base. These samples measure one machine and synthetic speech. They do not establish latency percentiles or accuracy for human speech.

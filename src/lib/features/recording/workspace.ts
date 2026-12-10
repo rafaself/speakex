@@ -33,11 +33,13 @@ interface RecorderState {
   command: "starting" | "stopping" | "cancelling" | null;
   session: ActiveRecordingSession | null;
   nativeStatus: RecordingStatus | null;
-  livePhrases: string[];
+  liveTranscript: string;
   liveDraft: { stable: string; tail: string } | null;
   livePreviewPaused: boolean;
   shortcutHistoryWarning: ShortcutHistoryWarning | null;
 }
+
+const emptyPreview = { liveTranscript: "", liveDraft: null, livePreviewPaused: false };
 
 function presentRecorder(state: RecorderState, preferences: RecordingPreferences) {
   const { draft, selectedProvider, readyProvider, languageOptions } = preferences;
@@ -58,29 +60,23 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
   const canRetryLocalSteps = state.completedTranscription?.canRetryLocalSteps ??
     Boolean(state.outcome?.historyError || state.outcome?.audioDeleteError);
   const attemptedProvider = state.completedTranscription?.attemptedProvider ?? null;
-  const switchingProvider = attemptedProvider !== null && selectedProvider !== undefined &&
-    attemptedProvider !== selectedProvider.id;
   const manualSubmission = (
     canRetryLocalSteps
       ? { kind: "retryLocal" }
-      : readyProvider && switchingProvider && state.completedTranscription?.hasAudio
-        ? { kind: "switchProvider", provider: readyProvider.id }
-        : readyProvider && !switchingProvider && !state.completedTranscription?.hasResult &&
-            (state.completedTranscription?.hasAudio ?? true)
-          ? { kind: "transcribe", expectedProvider: readyProvider.id }
-          : null
+      : readyProvider && !state.completedTranscription?.hasResult &&
+          (state.completedTranscription?.hasAudio ?? true)
+        ? { kind: "transcribe", expectedProvider: readyProvider.id }
+        : null
   ) satisfies RecordingSubmission | null;
   const canRunManualTranscription = transcribableAudio !== null && manualSubmission !== null &&
     recorderIdle && state.command === null;
   const manualTranscriptionActionLabel = canRetryLocalSteps
     ? "Retry local save"
-    : switchingProvider
-      ? `Transcribe with ${selectedProvider?.label} instead`
-      : selectedProvider && attemptedProvider
-        ? `Retry transcription with ${selectedProvider.label}`
-        : selectedProvider
-          ? `Transcribe with ${selectedProvider.label}`
-          : "Run transcription";
+    : selectedProvider && attemptedProvider
+      ? `Retry transcription with ${selectedProvider.label}`
+      : selectedProvider
+        ? `Transcribe with ${selectedProvider.label}`
+        : "Run transcription";
 
   return {
     recorderIdle,
@@ -104,7 +100,7 @@ function presentRecorder(state: RecorderState, preferences: RecordingPreferences
       outcomeWarnings: state.outcome ? collectOutcomeWarnings(state.outcome) : [],
       recordingSession: state.session,
       recordingStatus: state.nativeStatus,
-      livePhrases: state.livePhrases,
+      liveTranscript: state.liveTranscript,
       liveDraft: state.liveDraft,
       livePreviewPaused: state.livePreviewPaused,
       recordingCommand: state.command,
@@ -161,9 +157,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     command: null,
     session: null,
     nativeStatus: null,
-    livePhrases: [],
-    liveDraft: null,
-    livePreviewPaused: false,
+    ...emptyPreview,
     shortcutHistoryWarning: null
   });
   const read = () => get(state);
@@ -201,14 +195,15 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     setRecordingDevicesState: (deviceStatus) => patch({ deviceStatus }),
     setRecordingDevicesError: (deviceError) => patch({ deviceError }),
     getActiveRecordingSession: () => read().session,
-    setActiveRecordingSession: (session) => patch({
-      session,
-      ...(session?.id === read().session?.id
-        ? {}
-        : { livePhrases: [], liveDraft: null, livePreviewPaused: false })
-    }),
+    setActiveRecordingSession: (session) => {
+      const current = read();
+      const changed = current.session?.id !== session?.id;
+      // Keep the visible text while Stop finalizes the audio and transcript.
+      const keepPreview = session === null && current.command === "stopping";
+      patch({ session, ...(changed && !keepPreview ? emptyPreview : {}) });
+    },
     onLivePreview({ sessionId, update }) {
-      const { session, command, livePhrases } = read();
+      const { session, command, liveTranscript } = read();
       if (session?.id !== sessionId || command === "stopping" || command === "cancelling") return;
       switch (update.kind) {
         case "draft":
@@ -217,7 +212,7 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
         case "phrase":
           patch({
             liveDraft: null,
-            livePhrases: update.text ? [...livePhrases.slice(-2), update.text] : livePhrases
+            liveTranscript: update.text ? [liveTranscript, update.text].filter(Boolean).join(" ") : liveTranscript
           });
           break;
         case "paused":
@@ -251,14 +246,15 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
       transcript: null,
       editedText: "",
       outcome: null,
-      ...(options?.clearCompletedRecordingMetadata ? { completedRecording: null, completedTranscription: null } : {})
+      ...(options?.clearCompletedRecordingMetadata ? { completedRecording: null, completedTranscription: null } : {}),
+      ...(read().command === "cancelling" ? emptyPreview : {})
     }),
     setLatestCompletedRecordingMetadata: (completedRecording) => patch({ completedRecording }),
     setLatestTranscript: (transcript) => {
       const previous = read().transcript;
       if (transcript === null || previous?.text !== transcript.text || previous?.provider !== transcript.provider ||
           previous?.model !== transcript.model) {
-        patch({ transcript, editedText: transcript?.text ?? "" });
+        patch({ transcript, editedText: transcript?.text ?? "", ...(transcript ? emptyPreview : {}) });
       } else {
         patch({ transcript });
       }

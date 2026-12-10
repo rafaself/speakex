@@ -32,7 +32,7 @@ use shortcut::ShortcutService;
 use single_instance::SingleInstance;
 use std::io;
 use tauri::{Manager, WindowEvent};
-use transcription::providers::{register_providers, LocalWhisperProvider, WhisperModels};
+use transcription::providers::{register_local_provider, LocalWhisperProvider, WhisperModels};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -72,8 +72,7 @@ pub fn run() {
             let secret_store = SecretStoreService::new();
             let models = WhisperModels::new(app_data);
             let whisper = LocalWhisperProvider::new(models.clone());
-            let transcription_service =
-                register_providers(&secret_store, history_database.clone(), whisper.clone());
+            let transcription_service = register_local_provider(whisper.clone());
             app.manage(whisper);
             app.manage(models);
             app.manage(RecordingTranscription::new(
@@ -124,10 +123,8 @@ pub fn run() {
             commands::settings::apply_recording_shortcut,
             commands::settings::set_recording_shortcut_capture_active,
             commands::settings::list_transcription_providers,
-            commands::settings::save_provider_api_key,
             commands::settings::get_transcription_provider_readiness,
             commands::settings::install_whisper_model,
-            commands::settings::clear_provider_api_key,
             commands::transcription::copy_transcript,
             commands::transcription::run_completed_recording_transcription,
             commands::transcription::get_completed_transcription_status

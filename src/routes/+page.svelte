@@ -209,7 +209,7 @@
   <title>SpeakeX — Local-first Transcription</title>
   <meta
     name="description"
-    content="SpeakeX desktop app with local recording, selectable transcription providers, retry guidance, privacy-safe hidden-window notifications, history, and settings."
+    content="SpeakeX desktop app for live, on-device speech transcription with Local Whisper, global shortcuts, and local history."
   />
 </svelte:head>
 
@@ -274,10 +274,7 @@
           {...recorder.actions}
           setup={$settingsView.recorderSetup}
           providerError={$settingsView.props.providerCatalogError}
-          providerKey={$settingsView.providerKey}
           onInstallWhisperModel={settings.actions.onInstallWhisperModel}
-          onEditProviderApiKey={settings.actions.onEditProviderApiKey}
-          onSubmitProviderApiKey={settings.actions.onSubmitProviderApiKey}
           onOpenSettings={() => showSettingsSection("transcription")}
         />
       {:else if activeSection === "history"}

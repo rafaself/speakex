@@ -10,17 +10,19 @@ use crate::transcription::{
     TranscriptionProviderError,
 };
 use std::io::BufReader;
-use std::sync::{Arc, Mutex, OnceLock, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::thread;
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperSegment,
-    WhisperTokenId,
+    WhisperState, WhisperTokenId,
 };
 
 const SAMPLE_RATE: u32 = 16_000;
 const MAX_SAMPLES: u64 = (MAX_RECORDING_DURATION.as_secs() + 1) * SAMPLE_RATE as u64;
 const LIVE_NO_SPEECH_THRESHOLD: f32 = 0.6;
 const LIVE_MIN_TEXT_LOG_PROBABILITY: f32 = -2.0;
+// 320 encoder steps at 20 ms each cover a five-second phrase with room for padding.
+const LIVE_AUDIO_CONTEXT: i32 = 320;
 // Tiny and Base use the original multilingual vocabulary with 99 language tokens.
 const MODEL_LANGUAGE_COUNT: i32 = 99;
 
@@ -33,6 +35,33 @@ pub(crate) struct LocalWhisperProvider {
 struct LoadedModel {
     id: String,
     context: WhisperContext,
+}
+
+pub(crate) struct RecorderPreviewDecoder<'a> {
+    whisper: &'a LocalWhisperProvider,
+    state: WhisperState,
+    language: Option<&'static str>,
+    end_of_text: WhisperTokenId,
+}
+
+impl RecorderPreviewDecoder<'_> {
+    pub(crate) fn decode(
+        &mut self,
+        audio: &[f32],
+        complete: bool,
+    ) -> Result<String, TranscriptionProviderError> {
+        let _inference = self.whisper.lock_model()?;
+        let context = recorder_preview_context(audio.len(), self.language.is_some(), complete);
+        decode_samples(
+            &mut self.state,
+            self.end_of_text,
+            audio,
+            self.language,
+            Some(context),
+            true,
+        )
+        .map(|(text, _)| text)
+    }
 }
 
 impl LocalWhisperProvider {
@@ -81,10 +110,40 @@ impl LocalWhisperProvider {
         model: Option<&str>,
         language: Option<&str>,
     ) -> Result<String, TranscriptionProviderError> {
-        // Preview phrases are capped at five seconds. 320 encoder frames cover
-        // 6.4 seconds at Whisper's 20 ms encoder step, including room for padding.
-        self.decode(audio, model, language, Some(320))
+        self.decode(audio, model, language, Some(LIVE_AUDIO_CONTEXT))
             .map(|(text, _)| text)
+    }
+
+    pub(crate) fn recorder_preview_decoder(
+        &self,
+        model: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<RecorderPreviewDecoder<'_>, TranscriptionProviderError> {
+        let loaded = self.load_model(model)?;
+        let context = &loaded.as_ref().unwrap().context;
+        let language = whisper_language(language);
+        let mut state = new_whisper_state(context)?;
+        let end_of_text = context.token_eot();
+        if language.is_none() {
+            // Whisper runs language detection before setting the encoder size.
+            // Prime scratch with a short silent pass so the first real window
+            // uses the preview size instead of the model's 30-second default.
+            let silent = [0.0; SAMPLE_RATE as usize * 12 / 100];
+            decode_samples(
+                &mut state,
+                end_of_text,
+                &silent,
+                Some("en"),
+                Some(LIVE_AUDIO_CONTEXT),
+                true,
+            )?;
+        }
+        Ok(RecorderPreviewDecoder {
+            whisper: self,
+            state,
+            language,
+            end_of_text,
+        })
     }
 
     fn decode(
@@ -94,10 +153,40 @@ impl LocalWhisperProvider {
         language: Option<&str>,
         audio_context: Option<i32>,
     ) -> Result<(String, Option<String>), TranscriptionProviderError> {
-        let mut loaded = self.loaded.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => "Local Whisper is already transcribing another recording.",
-            TryLockError::Poisoned(_) => "Local Whisper is unavailable. Restart SpeakeX and retry.",
-        })?;
+        let loaded = self.load_model(model)?;
+        let context = &loaded.as_ref().unwrap().context;
+        let mut state = new_whisper_state(context)?;
+        decode_samples(
+            &mut state,
+            context.token_eot(),
+            audio,
+            whisper_language(language),
+            audio_context,
+            false,
+        )
+    }
+
+    fn lock_model(
+        &self,
+    ) -> Result<MutexGuard<'_, Option<LoadedModel>>, TranscriptionProviderError> {
+        self.loaded.try_lock().map_err(|error| {
+            match error {
+                TryLockError::WouldBlock => {
+                    "Local Whisper is already transcribing another recording."
+                }
+                TryLockError::Poisoned(_) => {
+                    "Local Whisper is unavailable. Restart SpeakeX and retry."
+                }
+            }
+            .into()
+        })
+    }
+
+    fn load_model(
+        &self,
+        model: Option<&str>,
+    ) -> Result<MutexGuard<'_, Option<LoadedModel>>, TranscriptionProviderError> {
+        let mut loaded = self.lock_model()?;
         let model = model.unwrap_or(DEFAULT_WHISPER_MODEL);
         if loaded.as_ref().is_none_or(|cached| cached.id != model) {
             let bytes = self.models.load_verified(model)?;
@@ -111,63 +200,128 @@ impl LocalWhisperProvider {
                 context,
             });
         }
-        let context = &loaded.as_ref().unwrap().context;
-
-        let language = whisper_language(language);
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        let threads = thread::available_parallelism().map_or(1, |count| count.get().min(4));
-        params.set_n_threads(threads as i32);
-        params.set_language(language);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        if let Some(context) = audio_context {
-            params.set_audio_ctx(context);
-        }
-        let mut state = context
-            .create_state()
-            .map_err(|_| "SpeakeX could not initialize Local Whisper for this recording.")?;
-        state
-            .full(params, audio)
-            .map_err(|_| "Local Whisper could not transcribe this recording.")?;
-
-        let mut transcript = String::new();
-        for segment in state.as_iter() {
-            if audio_context.is_some() && !is_likely_live_speech(&segment, context.token_eot()) {
-                continue;
-            }
-            let text = segment
-                .to_str_lossy()
-                .map_err(|_| "SpeakeX could not read the Local Whisper transcript.")?;
-            transcript.push_str(&text);
-        }
-        let detected_language = whisper_rs::get_lang_str(state.full_lang_id_from_state());
-        let mut text = strip_non_speech_captions(&transcript);
-        if audio_context.is_some() && !text.contains(char::is_alphanumeric) {
-            text.clear();
-        }
-        Ok((text, detected_language.map(str::to_owned)))
+        Ok(loaded)
     }
 }
 
-fn is_likely_live_speech(segment: &WhisperSegment<'_>, end_of_text: WhisperTokenId) -> bool {
-    if segment.no_speech_probability() >= LIVE_NO_SPEECH_THRESHOLD {
+fn new_whisper_state(context: &WhisperContext) -> Result<WhisperState, TranscriptionProviderError> {
+    context
+        .create_state()
+        .map_err(|_| "SpeakeX could not initialize Local Whisper for this recording.".into())
+}
+
+fn recorder_preview_context(samples: usize, explicit_language: bool, complete: bool) -> i32 {
+    // Language detection uses the previous pass's encoder size. Keep it fixed
+    // for auto-detection so it always covers the next phrase in its entirety.
+    if !explicit_language || complete {
+        return LIVE_AUDIO_CONTEXT;
+    }
+    if samples <= SAMPLE_RATE as usize * 3 / 2 {
+        128
+    } else if samples <= SAMPLE_RATE as usize * 3 {
+        224
+    } else {
+        LIVE_AUDIO_CONTEXT
+    }
+}
+
+fn recorder_token_budget(samples: usize) -> i32 {
+    // Leave room for speech in token-dense languages without letting a short
+    // preview stall on hundreds of repeated tokens.
+    let seconds = samples.div_ceil(SAMPLE_RATE as usize).clamp(1, 5);
+    (12 * seconds + 12) as i32
+}
+
+fn decode_samples(
+    state: &mut WhisperState,
+    end_of_text: WhisperTokenId,
+    audio: &[f32],
+    language: Option<&str>,
+    audio_context: Option<i32>,
+    fast_preview: bool,
+) -> Result<(String, Option<String>), TranscriptionProviderError> {
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    let threads = thread::available_parallelism().map_or(1, |count| count.get().min(4));
+    params.set_n_threads(threads as i32);
+    params.set_language(language);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    if let Some(context) = audio_context {
+        params.set_audio_ctx(context);
+    }
+    let token_budget = fast_preview.then(|| recorder_token_budget(audio.len()));
+    if let Some(budget) = token_budget {
+        // Drafts are independent guesses. Reuse the allocation, clear the text
+        // prompt from the previous guess, and let newer speech replace an
+        // uncertain draft instead of asking Whisper to decode it repeatedly.
+        params.set_no_context(true);
+        params.set_temperature_inc(0.0);
+        params.set_max_tokens(budget);
+    }
+    state
+        .full(params, audio)
+        .map_err(|_| "Local Whisper could not transcribe this recording.")?;
+
+    let mut transcript = String::new();
+    for segment in state.as_iter() {
+        if audio_context.is_some() && !is_likely_live_speech(&segment, end_of_text, token_budget) {
+            continue;
+        }
+        let text = segment
+            .to_str_lossy()
+            .map_err(|_| "SpeakeX could not read the Local Whisper transcript.")?;
+        transcript.push_str(&text);
+    }
+    let detected_language = whisper_rs::get_lang_str(state.full_lang_id_from_state());
+    let mut text = strip_captions(&transcript, fast_preview);
+    if audio_context.is_some() && !text.contains(char::is_alphanumeric) {
+        text.clear();
+    }
+    Ok((text, detected_language.map(str::to_owned)))
+}
+
+fn is_likely_live_speech(
+    segment: &WhisperSegment<'_>,
+    end_of_text: WhisperTokenId,
+    token_budget: Option<i32>,
+) -> bool {
+    if segment.no_speech_probability() >= LIVE_NO_SPEECH_THRESHOLD
+        || token_budget.is_some_and(|budget| segment.n_tokens() >= budget)
+    {
         return false;
     }
     // Music can still score low on the no-speech token. Check how confident
     // Whisper was in the text itself, excluding timestamps and control tokens.
-    let (sum, count) = (0..segment.n_tokens())
-        .filter_map(|index| segment.get_token(index))
-        .map(|token| token.token_data())
-        .filter(|token| token.id < end_of_text)
-        .fold((0.0, 0), |(sum, count), token| {
-            (sum + token.plog, count + 1)
-        });
-    count > 0 && sum / count as f32 >= LIVE_MIN_TEXT_LOG_PROBABILITY
+    let tokens = || {
+        (0..segment.n_tokens())
+            .filter_map(|index| segment.get_token(index))
+            .map(|token| token.token_data())
+            .filter(|token| token.id < end_of_text)
+    };
+    let (sum, count) = tokens().fold((0.0, 0), |(sum, count), token| {
+        (sum + token.plog, count + 1)
+    });
+    count > 0
+        && sum / count as f32 >= LIVE_MIN_TEXT_LOG_PROBABILITY
+        && (token_budget.is_none()
+            || !has_preview_token_loop(&tokens().map(|token| token.id).collect::<Vec<_>>()))
 }
 
-fn strip_non_speech_captions(mut text: &str) -> String {
+fn has_preview_token_loop(tokens: &[WhisperTokenId]) -> bool {
+    (1..=6).any(|period| {
+        // A handful of intentionally repeated words can be legitimate.
+        let repeated_tokens = period * 6;
+        tokens.windows(repeated_tokens).any(|window| {
+            window
+                .chunks_exact(period)
+                .all(|phrase| phrase == &window[..period])
+        })
+    })
+}
+
+fn strip_captions(mut text: &str, recorder_preview: bool) -> String {
     let mut speech = String::with_capacity(text.len());
     let mut removed_caption = false;
     while let Some(start) = text.find(['[', '(']) {
@@ -176,7 +330,8 @@ fn strip_non_speech_captions(mut text: &str) -> String {
         let remaining = &text[start + 1..];
         let close = if open == b'[' { ']' } else { ')' };
         let caption_end = remaining.find(['[', ']', '(', ')']).filter(|&end| {
-            remaining[end..].starts_with(close) && is_non_speech_caption(&remaining[..end])
+            remaining[end..].starts_with(close)
+                && is_non_speech_caption(&remaining[..end], recorder_preview)
         });
         if let Some(end) = caption_end {
             removed_caption = true;
@@ -202,10 +357,14 @@ fn strip_non_speech_captions(mut text: &str) -> String {
     speech.trim().to_owned()
 }
 
-fn is_non_speech_caption(text: &str) -> bool {
-    let label = text.split_whitespace().collect::<Vec<_>>().join(" ");
+fn is_non_speech_caption(text: &str, recorder_preview: bool) -> bool {
+    let label = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
     matches!(
-        label.to_lowercase().as_str(),
+        label.as_str(),
         "music"
             | "music playing"
             | "music plays"
@@ -225,7 +384,7 @@ fn is_non_speech_caption(text: &str) -> bool {
             | "blank audio"
             | "silence"
             | "no speech"
-    )
+    ) || (recorder_preview && label == "crickets chirping")
 }
 
 #[async_trait::async_trait]
@@ -313,6 +472,42 @@ fn whisper_language(hint: Option<&str>) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn strip_non_speech_captions(text: &str) -> String {
+        strip_captions(text, false)
+    }
+
+    #[test]
+    fn recorder_discards_an_instrumental_fixture_caption() {
+        assert_eq!(strip_captions("(crickets chirping)", true), "");
+        assert_eq!(
+            strip_captions("(crickets chirping) I hear crickets chirping.", true),
+            "I hear crickets chirping."
+        );
+        assert_eq!(
+            strip_captions("(crickets chirping)", false),
+            "(crickets chirping)"
+        );
+    }
+
+    #[test]
+    fn recorder_uses_short_encoder_buckets_only_for_explicit_drafts() {
+        assert_eq!(recorder_preview_context(12_000, true, false), 128);
+        assert_eq!(recorder_preview_context(32_000, true, false), 224);
+        assert_eq!(recorder_preview_context(80_000, true, false), 320);
+        assert_eq!(recorder_preview_context(12_000, false, false), 320);
+        assert_eq!(recorder_preview_context(12_000, true, true), 320);
+        assert_eq!(recorder_token_budget(12_000), 24);
+        assert_eq!(recorder_token_budget(80_000), 72);
+    }
+
+    #[test]
+    fn rejects_preview_decode_loops_but_accepts_short_repeated_words() {
+        assert!(has_preview_token_loop(&[1; 6]));
+        assert!(has_preview_token_loop(&[2, 3, 4].repeat(6)));
+        assert!(!has_preview_token_loop(&[1, 1, 1, 2, 3, 4]));
+        assert!(!has_preview_token_loop(&[2, 3, 4].repeat(5)));
+    }
 
     #[test]
     fn removes_repeated_music_captions_and_preserves_spoken_music() {

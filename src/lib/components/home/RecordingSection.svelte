@@ -1,18 +1,17 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { formatFileName } from "$lib/features/home/presenters";
-  import type { ProviderKeyView, RecorderSetup } from "$lib/features/settings/workspace";
+  import type { RecorderSetup } from "$lib/features/settings/workspace";
   import { getRecordingShortcutDisplayTokens } from "$lib/features/shortcut/presenter";
   import type { ActiveRecordingSession, RecordingStatus } from "$lib/native/recording";
   import { copyTranscript, type Transcript } from "$lib/native/transcription";
   import type { RecordedAudioMetadata } from "$lib/types/app-shell";
-  import LiveWaveform from "../ui/LiveWaveform.svelte";
+  import ControlButton from "../ui/ControlButton.svelte";
   import ShortcutKeys from "../ui/ShortcutKeys.svelte";
-  import ProviderKeyDialog from "./ProviderKeyDialog.svelte";
 
   export let recordingSession: ActiveRecordingSession | null;
   export let recordingStatus: RecordingStatus | null;
-  export let livePhrases: string[];
+  export let liveTranscript: string;
   export let liveDraft: { stable: string; tail: string } | null;
   export let livePreviewPaused: boolean;
   export let recordingCommand: "starting" | "stopping" | "cancelling" | null;
@@ -39,22 +38,19 @@
   export let providerLabel: string | null;
   export let providerError: string;
   export let setup: RecorderSetup;
-  export let providerKey: ProviderKeyView;
   export let recordingShortcut: string | null;
   export let onBeginRecording: (livePreview: boolean) => Promise<void>;
   export let onDiscardRecording: () => void;
   export let onConfirmRecordingAndTranscribe: () => void;
   export let onStartManualTranscription: () => void;
   export let onInstallWhisperModel: (modelId: string, sizeBytes: number) => Promise<void>;
-  export let onEditProviderApiKey: (value: string) => void;
-  export let onSubmitProviderApiKey: () => Promise<void>;
   export let onOpenSettings: () => void;
 
   let lastCopiedText: string | null = null;
   let isCopying = false;
   let copyError = "";
   let confirmRecordAgain = false;
-  let configuringProvider: string | null = null;
+  let transcriptField: HTMLTextAreaElement;
   let captureButton: HTMLButtonElement | undefined;
   let setupButton: HTMLButtonElement | undefined;
   let pageHeading: HTMLHeadingElement;
@@ -65,21 +61,31 @@
     : null;
   $: elapsedMs = activeStatus?.elapsedMs ?? 0;
   $: transcriptDuration = transcript?.durationMs ?? recordedAudio?.durationMs ?? null;
-  $: idleHeading = setup.kind === "installing"
-    ? "Installing " + setup.modelLabel
-    : setup.kind === "checking"
-      ? "Preparing transcription"
-      : setup.kind !== "ready"
-        ? "Set up transcription"
-        : microphoneLabel ? "Ready to record" : "Waiting for microphone";
   $: showTranscript = transcript !== null && recordingSession === null && !isRunningTranscription;
+  $: draftText = liveDraft ? liveDraft.stable + liveDraft.tail : "";
+  $: liveText = [liveTranscript, draftText].filter(Boolean).join(" ");
+  $: fieldText = transcript !== null && !recordingSession ? editedText : liveText;
+  $: showPreviewPaused = recordingSession !== null && recordingCommand === null && livePreviewPaused;
+  $: fieldPlaceholder = isRunningTranscription
+    ? "Preparing the final transcript…"
+    : showPreviewPaused
+      ? "Live transcription is paused."
+      : recordingSession
+        ? "Listening for speech…"
+        : hasTranscribableRecordedAudio
+          ? "Transcribe the recorded audio to fill this field."
+          : setup.kind === "ready"
+            ? "Your words will appear here as you speak."
+            : "Set up Local Whisper to start transcribing.";
+  $: if (transcriptField && !showTranscript) void followLiveText(transcriptField, fieldText);
   $: if (recordingSession) {
     confirmRecordAgain = false;
     lastCopiedText = null;
     copyError = "";
   }
-  $: if (configuringProvider && (setup.kind === "ready" || recordingSession)) void closeProviderSetup();
-  $: actionLabel = recordingCommand === "starting"
+  $: actionLabel = isRunningTranscription
+    ? isRetryingLocal ? "Saving transcript…" : "Finalizing transcript…"
+    : recordingCommand === "starting"
     ? "Starting recording…"
     : recordingCommand === "stopping"
       ? "Stopping recording…"
@@ -87,19 +93,17 @@
         ? "Discarding recording…"
         : recordingSession
           ? transcriptionProviderOnStop ? "Stop and transcribe" : "Stop recording"
-          : hasTranscribableRecordedAudio ? manualTranscriptionActionLabel : "Start recording";
+          : showTranscript ? "Record again"
+            : hasTranscribableRecordedAudio ? manualTranscriptionActionLabel : "Start recording";
   $: actionAccessibleLabel = recordingSession && recordingCommand === null && transcriptionProviderOnStop
     ? actionLabel + " with " + transcriptionProviderOnStop
     : actionLabel;
   $: actionEnabled = recordingCommand === null && !isRunningTranscription &&
     (recordingSession
       ? canConfirmRecordingAndTranscribe
-      : hasTranscribableRecordedAudio ? canRunManualTranscription : canStartRecording);
-  $: showCaptureAction = !isRunningTranscription && (
-    recordingSession !== null || (hasTranscribableRecordedAudio
-      ? canRunManualTranscription
-      : setup.kind === "ready")
-  );
+      : hasTranscribableRecordedAudio && !showTranscript ? canRunManualTranscription : canStartRecording);
+  $: showCaptureAction = isRunningTranscription || recordingSession !== null ||
+    (setup.kind === "ready" && (showTranscript || !hasTranscribableRecordedAudio || canRunManualTranscription));
 
   async function restoreCaptureFocus() {
     await tick();
@@ -111,10 +115,17 @@
     await restoreCaptureFocus();
   }
 
-  async function closeProviderSetup() {
-    configuringProvider = null;
-    onEditProviderApiKey("");
-    await restoreCaptureFocus();
+  async function followLiveText(field: HTMLTextAreaElement, text: string) {
+    if (field.value === text) return;
+    const { scrollTop, selectionStart, selectionEnd } = field;
+    const selecting = document.activeElement === field && selectionStart !== selectionEnd;
+    const atEnd = field.scrollHeight - scrollTop - field.clientHeight < 28;
+    await tick();
+    if (!field.isConnected || !field.readOnly || field.value !== text) return;
+    if (selecting && document.activeElement === field) {
+      field.setSelectionRange(selectionStart, selectionEnd);
+    }
+    field.scrollTop = atEnd && !selecting ? field.scrollHeight : scrollTop;
   }
 
   function formatTimer(durationMs: number): string {
@@ -129,8 +140,11 @@
   }
 
   function activateRecorder() {
+    if (!actionEnabled) return;
     if (recordingSession) {
       onConfirmRecordingAndTranscribe();
+    } else if (showTranscript) {
+      recordAgain();
     } else if (hasTranscribableRecordedAudio) {
       onStartManualTranscription();
     } else {
@@ -174,117 +188,57 @@
   </svg>
 {/snippet}
 
-{#snippet setupControls()}
-  <div class="setup-controls">
-    {#if setup.kind === "installing"}
-      <p class="notice">Recording becomes available after installation.</p>
-      <div class="install-progress">
-        <progress aria-label="Whisper model download" value={setup.percent} max="100"></progress>
-        <span role="status">{setup.percent === 100 ? "Verifying model…" : setup.percent + "%"}</span>
-      </div>
-    {:else if setup.kind === "install"}
-      {@const model = setup}
-      <p class="notice">Install {model.modelLabel} to start recording.</p>
-      <div class="capture-actions">
-        <button class="primary" type="button" bind:this={setupButton}
-          on:click={() => installModel(model.modelId, model.sizeBytes)}>
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4" />
-          </svg>
-          Install {model.modelLabel}
-        </button>
-        <button class="quiet" type="button" on:click={onOpenSettings}>
-          Change provider
-        </button>
-      </div>
-      <p class="setup-detail">{Math.round(model.sizeBytes / 1_000_000)} MB · Runs on your device</p>
-      {#if model.error}<p class="error-note" role="alert">{model.error}</p>{/if}
-    {:else if setup.kind === "configure"}
-      {@const provider = setup.providerLabel}
-      <p class="notice">Save {provider === "OpenAI" ? "an" : "a"} {provider} API key to start recording.</p>
-      <div class="capture-actions">
-        <button class="primary" type="button" bind:this={setupButton}
-          on:click={() => (configuringProvider = provider)}>Configure {provider}</button>
-        <button class="quiet" type="button" on:click={onOpenSettings}>Change provider</button>
-      </div>
-    {:else if setup.kind === "choose"}
-      <p class="notice">Choose a transcription provider to start recording.</p>
-      <div class="capture-actions">
-        <button class="primary" type="button" bind:this={setupButton} on:click={onOpenSettings}>Choose provider</button>
-      </div>
-    {/if}
-  </div>
-{/snippet}
-
 <div class="recorder-view">
-  {#if recordingSession}
-    {#key recordingSession.id}
-      <LiveWaveform snapshot={activeStatus} />
-    {/key}
-  {/if}
-
   <header class="page-header">
     <h1 tabindex="-1" id="recorder-heading" bind:this={pageHeading}>Recorder</h1>
     {#if providerLabel}
-      <button class="provider-button" type="button" aria-label={"Transcription settings for " + providerLabel}
-        on:click={onOpenSettings}>
+      <ControlButton label={"Transcription settings for " + providerLabel} on:click={onOpenSettings}>
         {providerLabel}
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m4 6 4 4 4-4" />
+          <path d="m6 4 4 4-4 4" />
         </svg>
-      </button>
+      </ControlButton>
     {/if}
   </header>
 
-  {#if showTranscript && transcript}
-    <section class="document" aria-labelledby="transcript-heading">
-      <header class="document-header">
-        <h2 id="transcript-heading">Transcript</h2>
-        <div class="document-actions">
-          {#if setup.kind === "ready"}
-            <button class="secondary" type="button" bind:this={captureButton}
-              disabled={!canStartRecording || isCopying} on:click={recordAgain}>
-              {recordingCommand === "starting" ? "Starting recording…" : "Record again"}
-            </button>
-          {/if}
-          <button class="primary" type="button" disabled={isCopying || editedText.trim() === ""} on:click={copyEditedText}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="12" rx="2" />
-              <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-            </svg>
-            Copy text
-          </button>
+  <section class="document" aria-labelledby="transcript-heading">
+    <header class="document-header">
+      <h2 id="transcript-heading">Transcript</h2>
+      {#if recordingSession}
+        <div class="recording-status">
+          <meter
+            aria-label="Microphone input level"
+            min="0"
+            max="100"
+            value={Math.round(100 * Math.sqrt(Math.max(0, Math.min(1, (activeStatus?.inputPeak ?? 0) / 32768))))}
+          ></meter>
+          <span class="recording-dot" aria-hidden="true"></span>
+          <h3>Recording</h3>
+          <time class="timer" aria-label="Elapsed time">{formatTimer(elapsedMs)}</time>
         </div>
-      </header>
-
-      {#if confirmRecordAgain && setup.kind === "ready"}
-        <section class="confirmation" aria-label="Start a new recording">
-          <p>{canRetryLocalSteps
-            ? "This transcript has unfinished local save steps."
-            : "A new recording will close this transcript and its current edits."}</p>
-          <div>
-            <button class="secondary" type="button" on:click={() => (confirmRecordAgain = false)}>Keep editing</button>
-            <button class="secondary" type="button" disabled={!canStartRecording || isCopying} on:click={recordAgain}>
-              Start new recording
-            </button>
-          </div>
-        </section>
+      {:else if showTranscript}
+        <ControlButton variant="primary" disabled={isCopying || editedText.trim() === ""} on:click={copyEditedText}>
+          Copy text
+        </ControlButton>
       {/if}
+    </header>
 
-      <textarea
-        aria-labelledby="transcript-heading"
-        value={editedText}
-        spellcheck="false"
-        placeholder="Edit transcript"
-        on:input={(event) => {
-          onEditTranscript(event.currentTarget.value);
-          copyError = "";
-        }}
-      ></textarea>
+    <textarea
+      aria-labelledby="transcript-heading"
+      value={fieldText}
+      readonly={!showTranscript}
+      aria-describedby={showPreviewPaused ? "live-transcript-status" : undefined}
+      bind:this={transcriptField}
+      spellcheck="false"
+      placeholder={showTranscript ? "Edit transcript" : fieldPlaceholder}
+      on:input={(event) => {
+        onEditTranscript(event.currentTarget.value);
+        copyError = "";
+      }}
+    ></textarea>
 
+    {#if showTranscript}
       <footer class="document-footer">
         <div class="metadata">
           {#if transcriptProviderLabel}<span>{transcriptProviderLabel}</span>{/if}
@@ -296,95 +250,110 @@
         </div>
       </footer>
       {#if copyError}<p class="error-note" role="alert">{copyError}</p>{/if}
-    </section>
-  {:else}
-    <div class="capture-space">
-      <section class="capture" class:active={recordingSession !== null} aria-labelledby="capture-heading">
-        {#if recordingSession}
-          <div class="recording-status">
-            <span class="recording-dot" aria-hidden="true"></span>
-            <h2 id="capture-heading">Recording</h2>
-            <span aria-hidden="true">·</span>
-            <time class="timer" aria-label="Elapsed time">{formatTimer(elapsedMs)}</time>
-          </div>
-        {:else if isRunningTranscription}
-          <div class="capture-mark" aria-hidden="true">{@render microphoneIcon()}</div>
-          <h2 id="capture-heading" role="status">{isRetryingLocal ? "Finishing local save" : "Transcribing"}</h2>
-        {:else if hasTranscribableRecordedAudio}
-          <h2 id="capture-heading">Recorded audio</h2>
-        {:else}
-          <div class="capture-mark" aria-hidden="true">{@render microphoneIcon()}</div>
-          <h2 id="capture-heading" aria-live="polite">{idleHeading}</h2>
-        {/if}
+    {:else if showPreviewPaused}
+      <p id="live-transcript-status" class="notice live-status" role="status">
+        Live transcription paused. Stop to transcribe the full recording.
+      </p>
+    {/if}
 
-        {#if !recordingSession && !isRunningTranscription && !hasTranscribableRecordedAudio && setup.kind === "ready"}
-          {#if microphoneLabel || setup.modelLabel}
-            <div class="metadata">
-              {#if microphoneLabel}<span>{microphoneLabel}</span>{/if}
-              {#if setup.modelLabel}<span>{setup.modelLabel}</span>{/if}
-            </div>
-          {/if}
-        {/if}
-
-        {#if showCaptureAction || ((recordingSession || hasTranscribableRecordedAudio) && !isRunningTranscription)}
-          <div class="capture-actions">
-            {#if showCaptureAction}
-              <button class="primary capture-action" type="button" aria-label={actionAccessibleLabel}
-                bind:this={captureButton} on:click={activateRecorder} disabled={!actionEnabled}>
-                {#if recordingSession}
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
-                    <rect x="3" y="3" width="10" height="10" rx="2" />
-                  </svg>
-                {:else if !hasTranscribableRecordedAudio}
-                  {@render microphoneIcon()}
-                {/if}
-                <span>{actionLabel}</span>
-              </button>
-            {/if}
-            {#if (recordingSession || hasTranscribableRecordedAudio) && !isRunningTranscription}
-              <button class="quiet danger" type="button" disabled={!canDiscardRecording} on:click={onDiscardRecording}>
-                Discard recording
-              </button>
-            {/if}
-          </div>
-        {/if}
-
-        {#if !recordingSession && !isRunningTranscription && setup.kind !== "ready"}
-          {@render setupControls()}
-        {/if}
-
-        {#if recordingSession}
-          {#if livePhrases.length || liveDraft || livePreviewPaused}
-            <div class="live-preview">
-              <div role="log" aria-live="off" aria-label="Live transcript">
-                <p>{livePhrases.join(" ")}{#if liveDraft}{livePhrases.length ? " " : ""}{liveDraft.stable}<span class="draft-tail">{liveDraft.tail}</span>{/if}</p>
-              </div>
-              {#if livePreviewPaused}
-                <p class="preview-status" role="status">Live preview paused. Stop to transcribe the full recording.</p>
-              {/if}
-            </div>
-          {/if}
-          <footer class="capture-footer metadata">
-            <span>{recordingSession.inputDeviceName}</span>
-            {#if activeStatus?.maxDurationMs}<span>{formatTimer(activeStatus.maxDurationMs)} max</span>{/if}
-          </footer>
-        {:else if hasTranscribableRecordedAudio && recordedAudio && !isRunningTranscription}
-          <footer class="metadata">
-            <span>{recordedAudio.inputDeviceName}</span>
-            {#if recordedAudio.durationMs !== null}<span>{formatTimer(recordedAudio.durationMs)}</span>{/if}
-          </footer>
-        {:else if setup.kind === "ready" && canStartRecording && shortcutTokens.length > 0}
-          <span class="shortcut" role="group" aria-label={"Recording shortcut " + shortcutTokens.join(" ")}>
-            <ShortcutKeys tokens={shortcutTokens} />
-          </span>
-        {/if}
+    {#if confirmRecordAgain && setup.kind === "ready"}
+      <section class="confirmation" aria-label="Start a new recording">
+        <p>{canRetryLocalSteps
+          ? "This transcript has unfinished local save steps."
+          : "A new recording will close this transcript and its current edits."}</p>
+        <div>
+          <ControlButton on:click={() => (confirmRecordAgain = false)}>Keep editing</ControlButton>
+          <ControlButton variant="primary" disabled={!canStartRecording || isCopying} on:click={recordAgain}>
+            Start new recording
+          </ControlButton>
+        </div>
       </section>
-    </div>
-  {/if}
+    {/if}
 
-  {#if showTranscript && setup.kind !== "ready" && setup.kind !== "checking"}
-    {@render setupControls()}
-  {/if}
+    <div class="capture">
+      {#if isRunningTranscription}
+        <h2 class="capture-status" role="status">{isRetryingLocal ? "Finishing local save" : "Transcribing"}</h2>
+      {:else if hasTranscribableRecordedAudio && !showTranscript && !recordingSession}
+        <h2 class="capture-status">Recorded audio</h2>
+      {/if}
+
+      {#if showCaptureAction}
+        <button
+          class="capture-action"
+          class:active={recordingSession !== null}
+          type="button"
+          aria-label={actionAccessibleLabel}
+          aria-disabled={!actionEnabled}
+          disabled={!actionEnabled && recordingCommand === null && !isRunningTranscription}
+          bind:this={captureButton}
+          on:click={activateRecorder}
+        >
+          <span class="mic-mark" aria-hidden="true">
+            {#if recordingSession}
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+                <rect x="4" y="4" width="12" height="12" rx="2.5" />
+              </svg>
+            {:else}
+              {@render microphoneIcon()}
+            {/if}
+          </span>
+          {actionLabel}
+        </button>
+      {/if}
+
+      {#if (recordingSession || (hasTranscribableRecordedAudio && !showTranscript)) && !isRunningTranscription}
+        <ControlButton disabled={!canDiscardRecording} on:click={onDiscardRecording}>Discard recording</ControlButton>
+      {/if}
+
+      {#if !recordingSession && !isRunningTranscription && setup.kind !== "ready"}
+        <div class="setup-controls">
+          {#if setup.kind === "installing"}
+            <h2 class="capture-status">Installing {setup.modelLabel}</h2>
+            <div class="install-progress">
+              <progress aria-label="Whisper model download" value={setup.percent} max="100"></progress>
+              <span role="status">{setup.percent === 100 ? "Verifying model…" : setup.percent + "%"}</span>
+            </div>
+          {:else if setup.kind === "checking"}
+            <h2 class="capture-status" role="status">Preparing transcription</h2>
+          {:else if setup.kind === "install"}
+            {@const model = setup}
+            <h2 class="capture-status">Set up transcription</h2>
+            <p class="notice">Install {model.modelLabel} to start recording.</p>
+            <button class="install-button" type="button" bind:this={setupButton}
+              on:click={() => installModel(model.modelId, model.sizeBytes)}>
+              Install {model.modelLabel}
+            </button>
+            <p class="notice">{Math.round(model.sizeBytes / 1_000_000)} MB · Runs on your device</p>
+            {#if model.error}<p class="error-note" role="alert">{model.error}</p>{/if}
+          {:else}
+            <h2 class="capture-status">Set up transcription</h2>
+            <ControlButton on:click={onOpenSettings}>Open transcription settings</ControlButton>
+          {/if}
+        </div>
+      {/if}
+
+      {#if recordingSession}
+        <footer class="metadata">
+          <span>{recordingSession.inputDeviceName}</span>
+          {#if activeStatus?.maxDurationMs}<span>{formatTimer(activeStatus.maxDurationMs)} max</span>{/if}
+        </footer>
+      {:else if hasTranscribableRecordedAudio && recordedAudio && !isRunningTranscription && !showTranscript}
+        <footer class="metadata">
+          <span>{recordedAudio.inputDeviceName}</span>
+          {#if recordedAudio.durationMs !== null}<span>{formatTimer(recordedAudio.durationMs)}</span>{/if}
+        </footer>
+      {:else if setup.kind === "ready" && !isRunningTranscription && !showTranscript}
+        <footer class="metadata">
+          {#if microphoneLabel}<span>{microphoneLabel}</span>{/if}
+          {#if canStartRecording && shortcutTokens.length > 0}
+            <span class="shortcut" role="group" aria-label={"Recording shortcut " + shortcutTokens.join(" ")}>
+              <ShortcutKeys tokens={shortcutTokens} />
+            </span>
+          {/if}
+        </footer>
+      {/if}
+    </div>
+  </section>
 
   <div class="details">
     {#if workflowError}<p class="error-note" role="alert">{workflowError}</p>{/if}
@@ -398,9 +367,7 @@
       <p class="error-note" role="alert">{providerError}</p>
     {/if}
     {#if showTranscript && hasTranscribableRecordedAudio && canRunManualTranscription}
-      <button class="secondary" type="button" on:click={onStartManualTranscription}>
-        {manualTranscriptionActionLabel}
-      </button>
+      <ControlButton on:click={onStartManualTranscription}>{manualTranscriptionActionLabel}</ControlButton>
     {/if}
     {#if outcomeWarnings.length > 0}
       <ul class="warnings" aria-label="Transcription warnings" role="status">
@@ -421,250 +388,168 @@
       </details>
     {/if}
   </div>
-
-  {#if configuringProvider}
-    <ProviderKeyDialog
-      providerLabel={configuringProvider}
-      state={providerKey}
-      onEdit={onEditProviderApiKey}
-      onSave={onSubmitProviderApiKey}
-      onClose={closeProviderSetup}
-    />
-  {/if}
 </div>
 
 <style>
   .recorder-view {
-    position: relative;
-    isolation: isolate;
     box-sizing: border-box;
     width: 100%;
     min-height: 100%;
     padding: clamp(1rem, 3vw, 2rem);
     display: flex;
     flex-direction: column;
-    gap: 1.25rem;
+    gap: clamp(0.75rem, 2vh, 1.25rem);
+    background: var(--detail-canvas);
   }
 
-  h1, h2, p { margin: 0; }
-  h1 { font-size: 1.15rem; font-weight: 640; letter-spacing: -0.025em; }
-  h2 { font-size: 1rem; font-weight: 620; letter-spacing: -0.012em; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 1.2rem; font-weight: 640; letter-spacing: -0.025em; }
+  h2 { font-size: 0.95rem; font-weight: 600; }
 
-  .page-header {
+  .page-header, .document-header, .document-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.6rem 1rem;
+    gap: 0.5rem 1rem;
   }
 
-  .page-header h1 { background: var(--canvas); }
-
-  .provider-button {
+  .page-header :global(button) {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    min-height: 2.2rem;
-    padding: 0.3rem 0.6rem;
-    border-radius: 0.45rem;
-    background: var(--canvas);
-    color: var(--muted);
-    font-size: 0.83rem;
   }
 
-  .provider-button:hover { color: var(--ink); background: var(--navigation-hover); }
-
-  .capture-space {
-    display: grid;
-    flex: 1;
-    align-items: center;
-    justify-items: center;
-    min-height: 14rem;
+  .document, .details {
+    width: min(100%, 46rem);
+    margin-inline: auto;
   }
-
-  .capture {
-    width: min(100%, 38rem);
-    min-width: 0;
-    box-sizing: border-box;
-    display: grid;
-    justify-items: center;
-    gap: 0.7rem;
-    padding-block: 1.35rem;
-    text-align: center;
-  }
-
-  .capture h2 { font-size: clamp(1.5rem, 3.4vw, 2.05rem); font-weight: 570; letter-spacing: -0.045em; }
-
-  .capture-mark {
-    display: grid;
-    place-items: center;
-    width: 2.65rem;
-    height: 2.65rem;
-    margin-bottom: 0.25rem;
-    border-radius: 0.85rem;
-    background: var(--surface);
-  }
-
-  .recording-status {
-    display: flex;
-    align-items: center;
-    gap: 0.48rem;
-    padding: 0.3rem 0.75rem;
-    border-radius: 999px;
-    background: var(--canvas);
-    color: var(--muted);
-    font-size: 0.82rem;
-  }
-
-  .recording-status h2 { font: inherit; font-weight: 600; letter-spacing: normal; color: var(--ink); }
-  .recording-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--danger); }
-  .timer { font-variant-numeric: tabular-nums; }
-
-  .setup-controls {
-    width: min(100%, 38rem);
-    align-self: center;
-    display: grid;
-    justify-items: center;
-    gap: 0.6rem;
-    text-align: center;
-  }
-
-  .setup-controls:empty { display: none; }
-  .setup-detail { color: var(--muted); font-size: 0.77rem; }
-
-  .capture-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-items: center;
-    gap: 0.45rem 0.65rem;
-    margin-block: 0.35rem;
-  }
-
-  .capture.active .quiet, .capture-footer { background: var(--canvas); }
-
-  .live-preview {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 0.65rem 0.85rem;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--canvas);
-    text-align: start;
-    overflow-wrap: anywhere;
-    line-height: 1.55;
-  }
-  .live-preview p { margin: 0; }
-  .draft-tail { color: var(--muted); }
-  .preview-status { color: var(--muted); font-size: 0.83rem; }
-
-  .metadata {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.35rem 0.6rem;
-    color: var(--muted);
-    font-size: 0.8rem;
-  }
-
-  .metadata span { overflow-wrap: anywhere; max-width: 100%; }
-
-  .metadata span:not(:first-child)::before {
-    content: "·";
-    margin-right: 0.6rem;
-  }
-
-  .capture-footer { padding: 0.2rem 0.65rem; border-radius: 999px; }
-
-  .install-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem; font-size: 0.8rem; color: var(--muted); }
-  .install-progress progress { width: min(12rem, 43vw); height: 0.55rem; accent-color: var(--ink); }
-
-  .shortcut { max-inline-size: 100%; }
-
-  .primary, .secondary, .quiet {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 0.5rem;
-    min-height: 2.45rem;
-    padding: 0.45rem 0.9rem;
-    border-radius: 999px;
-    font-weight: 640;
-    font-size: 0.85rem;
-  }
-
-  .primary { background: var(--ink); color: var(--canvas); }
-  .primary:hover:not(:disabled) { opacity: 0.86; }
-  .secondary { border: 1px solid var(--field-border); background: var(--field); }
-  .secondary:hover:not(:disabled) { background: var(--hover); }
-  .quiet { min-height: 2rem; color: var(--muted); font-weight: 530; }
-  .quiet:hover:not(:disabled) { background: var(--navigation-hover); color: var(--ink); }
-  .danger:hover:not(:disabled) { color: var(--danger); }
-  :is(.primary, .secondary, .quiet):disabled { opacity: 0.48; }
 
   .document {
     display: flex;
     flex-direction: column;
-    width: min(100%, 46rem);
-    align-self: center;
-    flex: 1;
-  }
-  .document-header, .document-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem;
-    flex-wrap: wrap;
-    padding-block: 0.6rem;
+    min-width: 0;
   }
 
-  .document-footer { min-height: 2.4rem; }
-  .document-footer .metadata { justify-content: flex-start; }
-  .document-actions, .confirmation div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .document-header {
+    min-height: var(--control-height);
+    margin-block-end: 0.55rem;
+  }
 
   textarea {
     box-sizing: border-box;
     width: 100%;
-    flex: 1 1 18rem;
-    min-height: 12rem;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
+    height: clamp(10rem, 39vh, 28rem);
+    padding: clamp(0.85rem, 2.4vw, 1.35rem);
     resize: vertical;
-    padding: 1.35rem clamp(0.8rem, 3vw, 1.5rem);
-    background: var(--surface);
+    scrollbar-gutter: stable;
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--control-surface);
     color: var(--ink);
-    font-family: inherit;
-    font-size: 1rem;
-    line-height: 1.8;
+    font: inherit;
+    font-size: 1.05rem;
+    line-height: 1.6;
     outline-offset: -2px;
   }
 
+  textarea::placeholder { color: var(--muted); opacity: 1; }
+  textarea:read-only { resize: none; }
+  .document-footer { padding-block: 0.55rem 0; }
   .copy-feedback { color: var(--success); font-size: 0.82rem; }
-  .document .error-note { margin-bottom: 0.6rem; }
-  .confirmation {
-    padding: 0.8rem 1rem;
-    background: var(--surface);
-    border-radius: 0.65rem;
-    margin-bottom: 0.6rem;
-    color: var(--ink);
-    display: grid;
-    gap: 0.55rem;
-    font-size: 0.85rem;
+
+  .recording-status, .metadata {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.36rem 0.55rem;
+    color: var(--muted);
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
   }
 
-  .details { display: grid; justify-items: start; gap: 0.6rem; width: min(100%, 46rem); margin-inline: auto; }
+  .recording-status h3 { font: inherit; color: var(--ink); }
+  .recording-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--danger); }
+  .timer { min-width: 2.6em; font-variant-numeric: tabular-nums; }
+  meter { width: 2.5rem; height: 0.5rem; }
+  meter::-webkit-meter-optimum-value { background: var(--switch-on); }
+  meter::-moz-meter-bar { background: var(--switch-on); }
+  .metadata { font-size: 0.78rem; }
+  .metadata span:not(:first-child):not(.shortcut)::before { content: "·"; margin-inline-end: 0.55rem; }
+
+  .capture {
+    display: grid;
+    justify-items: center;
+    gap: 0.55rem;
+    margin-block-start: clamp(0.8rem, 2.6vh, 1.4rem);
+    text-align: center;
+  }
+
+  .capture-action {
+    display: grid;
+    justify-items: center;
+    gap: 0.43rem;
+    padding: 0.18rem 0.5rem;
+    border-radius: var(--control-radius);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .mic-mark {
+    display: grid;
+    place-items: center;
+    width: clamp(3rem, 9vh, 3.65rem);
+    aspect-ratio: 1;
+    border: 1px solid transparent;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--canvas);
+  }
+
+  .mic-mark svg { width: 1.35rem; height: 1.35rem; }
+  .capture-action:hover:not([aria-disabled="true"]) .mic-mark { background: var(--muted); }
+  .capture-action.active .mic-mark,
+  .capture-action.active:hover:not([aria-disabled="true"]) .mic-mark {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 14%, var(--control-surface));
+    color: var(--danger);
+  }
+  .capture-action[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+
+  .capture-status { font-size: 0.91rem; }
+  .setup-controls { display: grid; justify-items: center; gap: 0.5rem; }
+  .install-button {
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--control-radius);
+    background: var(--ink);
+    color: var(--canvas);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .install-button:hover { background: var(--muted); }
+  .install-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem; font-size: 0.8rem; color: var(--muted); }
+  .install-progress progress { width: min(12rem, 43vw); height: 0.55rem; accent-color: var(--switch-on); }
+
+  .confirmation {
+    display: grid;
+    gap: 0.55rem;
+    margin-block-start: 0.55rem;
+    padding: 0.8rem 1rem;
+    border-radius: var(--control-radius);
+    background: var(--control-surface);
+    font-size: 0.85rem;
+  }
+  .confirmation div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+  .details { display: grid; justify-items: start; gap: 0.6rem; }
   .details:empty { display: none; }
-  .notice, .error-note, .warnings, details { font-size: 0.85rem; line-height: 1.5; }
+  .notice, .error-note, .warnings, details { font-size: 0.83rem; line-height: 1.5; }
   .notice, details { color: var(--muted); }
   .error-note, .warnings { color: var(--danger); }
+  .live-status, .document .error-note { margin-block-start: 0.5rem; }
   .warnings { padding-inline-start: 1.2rem; margin: 0; }
   dl { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin: 0.45rem 0 0; }
   dt { font-size: 0.75rem; }
   dd { margin: 0; overflow-wrap: anywhere; color: var(--ink); }
-
-  @media (max-width: 450px) {
-    .document-header { align-items: flex-start; flex-direction: column; }
-  }
 </style>

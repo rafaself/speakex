@@ -138,8 +138,12 @@ fn start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         } else {
             (None, Delivery::Clipboard)
         };
-        let session = recording_control::start_with_preview_output(app, delivery.preview(app))
-            .map_err(|error| format!("failed to start recording from shortcut: {error}"))?;
+        let session = if settings.is_some() {
+            recording_control::start_with_preview_output(app, delivery.preview(app))
+        } else {
+            recording_control::start_with_preview(app, true)
+        }
+        .map_err(|error| format!("failed to start recording from shortcut: {error}"))?;
         if let Ok(mut tracked) = app.state::<ShortcutService>().external_recording.lock() {
             *tracked = settings.map(|settings| ExternalRecording {
                 session_id: session.id,

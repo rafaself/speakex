@@ -8,11 +8,6 @@ const shortcutMocks = vi.hoisted(() => ({
   getRecordingShortcutStatus: vi.fn()
 }));
 
-const secretStoreMocks = vi.hoisted(() => ({
-  clearProviderApiKey: vi.fn(),
-  saveProviderApiKey: vi.fn()
-}));
-
 const settingsMocks = vi.hoisted(() => ({
   getTranscriptionProviderReadiness: vi.fn(),
   loadAppSettings: vi.fn(),
@@ -22,11 +17,6 @@ const settingsMocks = vi.hoisted(() => ({
 vi.mock("$lib/native/shortcut", () => ({
   applyRecordingShortcut: shortcutMocks.applyRecordingShortcut,
   getRecordingShortcutStatus: shortcutMocks.getRecordingShortcutStatus
-}));
-
-vi.mock("$lib/native/secret-store", () => ({
-  clearProviderApiKey: secretStoreMocks.clearProviderApiKey,
-  saveProviderApiKey: secretStoreMocks.saveProviderApiKey
 }));
 
 vi.mock("$lib/native/settings", () => ({
@@ -42,10 +32,9 @@ function createControllerHarness() {
     settingsDraft: createDefaultAppSettings(),
     settingsState: "idle" as "idle" | "loading" | "saving" | "error",
     settingsError: "",
-    providerApiKeyDraft: "",
     providerReady: false,
     providerReadinessState: "missing" as "loading" | "present" | "missing" | "error",
-    providerSetupActionState: "idle" as "idle" | "checking" | "saving" | "clearing" | "error",
+    providerSetupActionState: "idle" as "idle" | "checking" | "error",
     providerSetupStatusDetail: "",
     recordingShortcutDraft: "",
     recordingShortcutStatus: null as RecordingShortcutStatus | null,
@@ -75,11 +64,6 @@ function createControllerHarness() {
     syncIdleRecorder: () => {
       state.idleStatusSyncs += 1;
     },
-    getProviderApiKeyDraft: () => state.providerApiKeyDraft,
-    setProviderApiKeyDraft: (value) => {
-      state.providerApiKeyDraft = value;
-    },
-    getProviderReady: () => state.providerReady,
     setProviderReady: (value) => {
       state.providerReady = value;
     },
@@ -182,60 +166,29 @@ describe("createSettingsController", () => {
     expect(state.settingsState).toBe("error");
   });
 
-  it("saves a Gemini API key and updates the local status", async () => {
-    secretStoreMocks.saveProviderApiKey.mockResolvedValue(undefined);
-
-    const { controller, state } = createControllerHarness();
-    state.settingsDraft.provider = "gemini";
-    state.providerApiKeyDraft = "api-key-123";
-
-    await controller.submitProviderApiKey();
-
-    expect(secretStoreMocks.saveProviderApiKey).toHaveBeenCalledWith("gemini", "api-key-123");
-    expect(state.providerApiKeyDraft).toBe("");
-    expect(state.providerReady).toBe(true);
-    expect(state.providerReadinessState).toBe("present");
-    expect(state.providerSetupStatusDetail).toBe("");
-  });
-
-  it("summarizes secure storage failures when saving the Gemini API key", async () => {
-    secretStoreMocks.saveProviderApiKey.mockRejectedValue(new Error("secure storage is unavailable"));
-
-    const { controller, state } = createControllerHarness();
-    state.settingsDraft.provider = "gemini";
-    state.providerApiKeyDraft = "api-key-123";
-
-    await controller.submitProviderApiKey();
-
-    expect(state.providerSetupActionState).toBe("error");
-    expect(state.providerSetupStatusDetail).toBe(
-      "Secure storage is unavailable, so SpeakeX could not save the API key."
-    );
-  });
-
-  it("clears the draft and ignores an older keychain result after selecting another provider", async () => {
-    let resolveFirstCheck: (present: string) => void = () => undefined;
-    const pending = new Promise<string>((resolve) => {
-      resolveFirstCheck = resolve;
+  it("loads an older cloud selection as Local Whisper without losing preferences", async () => {
+    settingsMocks.loadAppSettings.mockResolvedValue({
+      ...createDefaultAppSettings(),
+      provider: "gemini",
+      whisperModel: "tiny-q5_1",
+      whisperLanguage: "ja",
+      saveTranscriptionHistory: true
     });
-    settingsMocks.getTranscriptionProviderReadiness
-      .mockReturnValueOnce(pending)
-      .mockResolvedValueOnce("missingApiKey");
-    settingsMocks.saveAppSettings.mockImplementation(async (settings) => settings);
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
     const { controller, state } = createControllerHarness();
-    state.settingsDraft.provider = "gemini";
 
-    const firstCheck = controller.refreshProviderReadiness();
-    state.providerApiKeyDraft = "unsaved-gemini-key";
-    controller.updateProvider("openai");
-    resolveFirstCheck("ready");
-    await firstCheck;
+    await controller.hydrateSettings();
+    await controller.refreshProviderReadiness();
 
-    expect(state.settingsDraft.provider).toBe("openai");
-    expect(state.providerApiKeyDraft).toBe("");
-    expect(state.providerReady).toBe(false);
-    expect(state.providerReadinessState).toBe("missing");
-    expect(settingsMocks.getTranscriptionProviderReadiness.mock.calls).toEqual([["gemini", null], ["openai", null]]);
+    expect(state.settingsDraft).toMatchObject({
+      provider: "local-whisper",
+      whisperModel: "tiny-q5_1",
+      whisperLanguage: "ja",
+      saveTranscriptionHistory: true
+    });
+    expect(settingsMocks.getTranscriptionProviderReadiness).toHaveBeenCalledExactlyOnceWith("local-whisper", "tiny-q5_1");
+    expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+    expect(state.providerReadinessState).toBe("present");
   });
 
   it("ignores readiness for an older Whisper model selection", async () => {

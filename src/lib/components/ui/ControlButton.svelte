@@ -1,10 +1,11 @@
 <script lang="ts">
   export let id: string | undefined = undefined;
+  export let label: string | undefined = undefined;
   export let variant: "quiet" | "primary" = "quiet";
   export let disabled = false;
 </script>
 
-<button {id} type="button" class:primary={variant === "primary"} {disabled} on:click>
+<button {id} type="button" aria-label={label} class:primary={variant === "primary"} {disabled} on:click>
   <slot />
 </button>
 

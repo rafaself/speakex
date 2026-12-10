@@ -2,26 +2,23 @@
 
 SpeakeX is a local-first desktop transcription app built with Tauri v2, SvelteKit, TypeScript, and Rust.
 
-The current MVP lets you record audio from the main window, tray, or global shortcut, transcribe completed recordings on-device with Local Whisper or online with Gemini, OpenAI, or OpenRouter, automatically copy results to the clipboard, and keep a local transcription history on your machine.
+The MVP transcribes speech on your device with Local Whisper. Recorder shows words as you speak, above the microphone button. You can also start recording from the tray or with a global shortcut, copy transcripts automatically, and save recordings in local History.
 
 ## MVP highlights
 
 - Local-first desktop workflow with no separate backend service
 - Manual recording controls in the app, tray, and through a global shortcut
-- Offline CPU transcription with Local Whisper after model installation
-- Gemini, OpenAI, and OpenRouter transcription with separate OS-keychain credentials
+- Live offline transcription with Local Whisper after model installation
 - Local history, clipboard copy, and settings for retention behavior
 - Privacy-aware hidden-window notifications for transcription outcomes
 
-## Choose a transcription provider
+## Get started
 
-On first launch, **First steps** opens in its own view. Install Whisper or connect a cloud provider, choose a microphone, and record a test to see your transcript in the same view. Choose **Set up later** to open Recorder and keep your progress. Reopen the setup from **Settings → Preferences → Open First steps**.
+On first launch, **First steps** guides you through installing Whisper, choosing a microphone, and recording a test. Choose **Set up later** to open Recorder and keep your progress. Reopen setup from **Settings → Preferences → Open First steps**.
 
 Set up a global shortcut in **Settings → Shortcuts** and start a recording with the cursor in another app. **Transcript outside SpeakeX** defaults to **Insert automatically**. On GNOME Wayland, choose **Allow keyboard access** to let Local Whisper append stable words while you speak in supported GTK fields, including GNOME Text Editor. The complete transcript is copied when you stop. **Clipboard only** copies the result for Ctrl+V or ⌘V. On Windows, macOS, and X11, automatic delivery uses the final transcript when you stop.
 
-SpeakeX defaults to **Local Whisper** with **Whisper Base**. Choose **Install Whisper Base** in Recorder to download the model and enable recording. Tiny downloads faster and uses less memory. After installation, transcription works offline and keeps audio on your device. You can change the model and language in **Settings → Transcription**. SpeakeX remembers the Whisper and cloud language choices separately.
-
-For cloud transcription, select Gemini, OpenAI, or OpenRouter in **Settings → Transcription**. Save the API key there, or open the Recorder and choose **Configure OpenAI**, **Configure Gemini**, or **Configure OpenRouter**. SpeakeX stores the key in the system keychain. OpenRouter receives the uploaded audio and routes it to the model chosen in Settings. Select **Local recording only** to capture audio from the tray or global shortcut. To send an existing recording to a different provider, select it in Settings, return to Recorder, and use the separate transcription action while the audio is available.
+SpeakeX defaults to **Whisper Base**. Choose **Install Whisper Base** in Recorder to download the model and enable recording. Tiny downloads faster and uses less memory. Change the model or language under **Settings → Transcription**. In Recorder, press the microphone button and speak. Stop to finalize the recording, then edit or copy the transcript in the same field.
 
 ## Repository docs
 
@@ -59,6 +56,6 @@ On Fedora, tray support depends on the desktop environment: KDE/Xfce-style trays
 
 ## Privacy and license
 
-Cloud transcription sends the recording to the selected provider. Local Whisper uses the network to download model weights and processes recordings in the app. Local history and retained audio follow the settings in SpeakeX. The backend guide describes pending recording and remote file cleanup policies. [Backend guide](docs/architecture/tauri-backend.md)
+Local Whisper uses the network to download model weights and processes recordings in the app. Local history and retained audio follow your preferences. [Backend guide](docs/architecture/tauri-backend.md)
 
 SpeakeX is available under the [MIT license](LICENSE).

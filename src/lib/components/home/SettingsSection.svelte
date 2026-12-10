@@ -6,7 +6,6 @@
   import DownloadProgress from "$lib/components/ui/ModelDownloadProgress.svelte";
   import ExternalTranscriptDeliveryControl from "$lib/components/ui/ExternalTranscriptDelivery.svelte";
   import MenuList from "$lib/components/ui/MenuList.svelte";
-  import ProviderApiKeyInput from "$lib/components/ui/ProviderApiKeyInput.svelte";
   import SettingGroup from "$lib/components/ui/SettingGroup.svelte";
   import SettingRow from "$lib/components/ui/SettingRow.svelte";
   import ShortcutKeys from "$lib/components/ui/ShortcutKeys.svelte";
@@ -17,26 +16,22 @@
     getRecordingShortcutDisplayTokens
   } from "$lib/features/shortcut/presenter";
   import type { RecordingInputOption, SettingsDraft } from "$lib/types/app-shell";
-  import { selectedTranscriptionModel, type ProviderId, type TranscriptionProvider } from "$lib/settings/schema";
+  import type { TranscriptionProvider } from "$lib/settings/schema";
   import type { DraftToggleKey, ExternalTranscriptDelivery } from "$lib/settings/schema";
 
   export let section: Exclude<SettingsSectionId, "diagnostics">;
   export let theme: Theme;
   export let onUpdateTheme: (theme: Theme) => void;
   export let onOpenFirstSteps: () => void;
-  export let transcriptionProviders: TranscriptionProvider[] = [];
   export let selectedProvider: TranscriptionProvider | undefined = undefined;
   export let providerCatalogError = "";
-  export let disableProviderSelection = false;
-  export let onUpdateProvider: (provider: ProviderId | null) => void;
-  export let onUpdateOpenRouterModel: (model: string) => void;
+  export let onReloadProviderCatalog: () => Promise<void>;
+  export let disableModelSelection = false;
   export let onUpdateWhisperModel: (model: string) => void;
   export let onInstallWhisperModel: (model: string, sizeBytes: number) => void;
   export let whisperModelDownload: ModelDownloadProgress | null = null;
   export let whisperModelStatusDetail = "";
   export let whisperModelChecking = false;
-  export let providerApiKeyDraft = "";
-  export let onEditProviderApiKey: (value: string) => void;
   export let recordingShortcutDraft = "";
   export let onEditRecordingShortcut: (value: string) => void;
   export let settingsDraft: SettingsDraft;
@@ -45,11 +40,8 @@
   export let languageOptions: Array<{ value: string; label: string }> = [];
   export let selectedLanguage = "auto";
   export let providerReady = false;
-  export let providerApiKeyStatusMessage = "";
   export let recordingDevicesStatusMessage = "";
   export let isProviderSetupBusy = false;
-  export let providerApiKeyPrimaryActionLabel = "Save key";
-  export let canRemoveProviderApiKey = false;
   export let recordingShortcutStatusMessage = "";
   export let autoPastePermission: AutoPastePermission | null = null;
   export let isAutoPasteBusy = false;
@@ -60,8 +52,6 @@
   export let canSubmitRecordingShortcut = false;
   export let canReapplyRecordingShortcut = false;
   export let canClearRecordingShortcut = false;
-  export let onSubmitProviderApiKey: () => void;
-  export let onRemoveProviderApiKey: () => void;
   export let onUpdateMicrophone: (value: string) => void;
   export let onUpdateLanguage: (value: string) => void;
   export let onToggleSetting: (key: DraftToggleKey) => void;
@@ -81,11 +71,7 @@
     { control: settingsControls.saveAudio, key: "saveAudioFiles" }
   ] as const;
 
-  $: providerOptions = [
-    { value: "", label: "Local recording only" },
-    ...transcriptionProviders.map(({ id, label }) => ({ value: id, label }))
-  ];
-  $: selectedModelId = selectedTranscriptionModel(settingsDraft) ?? selectedProvider?.defaultModel;
+  $: selectedModelId = settingsDraft.whisperModel ?? selectedProvider?.defaultModel;
   $: selectedModel = selectedProvider?.models.find((model) => model.id === selectedModelId);
   $: modelOptions = selectedProvider?.models.map(({ id, label }) => ({ value: id, label })) ?? [];
   $: recordingShortcutTokens = getRecordingShortcutDisplayTokens(recordingShortcutDraft);
@@ -136,109 +122,54 @@
 </script>
 
 {#if section === "transcription"}
-  <SettingGroup title="Engine">
-    <SettingRow
-      label={settingsControls.provider.label}
-      controlId={settingsControls.provider.controlId}
-      description="Use local Whisper, a cloud provider, or local recording only."
-    >
-      <MenuList
-        triggerId={settingsControls.provider.controlId}
-        label={settingsControls.provider.label}
-        value={settingsDraft.provider ?? ""}
-        options={providerOptions}
-        disabled={disableProviderSelection || transcriptionProviders.length === 0}
-        onSelect={(value) => onUpdateProvider(transcriptionProviders.find((provider) => provider.id === value)?.id ?? null)}
-      />
-      {#if providerCatalogError}
-        <p class="status-copy" role="status">{providerCatalogError}</p>
-      {/if}
-    </SettingRow>
-
-    {#if selectedProvider}
-      {#if selectedProvider.models.length > 0}
-        <SettingRow
+  <SettingGroup title="Local Whisper">
+    {#if providerCatalogError}
+      <SettingRow label="Model catalog" description={providerCatalogError}>
+        <ControlButton on:click={onReloadProviderCatalog}>Try again</ControlButton>
+      </SettingRow>
+    {:else}
+      <SettingRow
+        label={settingsControls.model.label}
+        controlId={settingsControls.model.controlId}
+        description="Choose the Whisper model that transcribes your speech."
+      >
+        <MenuList
+          triggerId={settingsControls.model.controlId}
           label={settingsControls.model.label}
-          controlId={settingsControls.model.controlId}
-          description={`Choose a model for ${selectedProvider.label}.`}
-        >
-          <MenuList
-            triggerId={settingsControls.model.controlId}
-            label={settingsControls.model.label}
-            value={selectedModelId ?? ""}
-            options={modelOptions}
-            disabled={whisperModelDownload !== null}
-            onSelect={selectedProvider.setup === "localModel" ? onUpdateWhisperModel : onUpdateOpenRouterModel}
-          />
-        </SettingRow>
-      {:else}
-        <SettingRow label={settingsControls.model.label}>
-          <p class="status-copy">{selectedProvider.defaultModel}</p>
-        </SettingRow>
-      {/if}
+          value={selectedModelId ?? ""}
+          options={modelOptions}
+          disabled={disableModelSelection}
+          onSelect={onUpdateWhisperModel}
+        />
+      </SettingRow>
 
-      {#if selectedProvider.setup === "localModel"}
-        <SettingRow
-          label="Offline model"
-          description="Audio stays on this device. Once installed, this model works offline."
-          stacked={whisperModelDownload !== null}
-        >
-          {#if whisperModelDownload}
-            <DownloadProgress download={whisperModelDownload} />
-          {:else if whisperModelChecking}
-            <p class="status-copy" role="status">Checking the installed model…</p>
-          {:else if providerReady}
-            <p class="status-copy status-ok" role="status">Model installed</p>
-          {:else if selectedModel?.downloadSizeBytes}
-            {@const model = selectedModel}
-            {@const sizeBytes = selectedModel.downloadSizeBytes}
-            <ControlButton
-              id={settingsControls.installModel.controlId}
-              variant="primary"
-              disabled={isProviderSetupBusy}
-              on:click={() => onInstallWhisperModel(model.id, sizeBytes)}
-            >
-              Install model ({Math.round(sizeBytes / 1_000_000)} MB)
-            </ControlButton>
-          {/if}
-          {#if whisperModelStatusDetail}
-            <p class="status-copy" role="status">{whisperModelStatusDetail}</p>
-          {/if}
-        </SettingRow>
-      {:else}
-        <SettingRow
-          label={`${selectedProvider.label} API key`}
-          controlId={settingsControls.apiKey.controlId}
-          description="SpeakeX stores this key in your system keychain."
-          stacked
-        >
-          <ProviderApiKeyInput
-            id={settingsControls.apiKey.controlId}
-            providerLabel={selectedProvider.label}
-            value={providerApiKeyDraft}
-            saved={providerReady}
-            onEdit={onEditProviderApiKey}
-          />
-          <div class="action-bar">
-            <ControlButton
-              on:click={onRemoveProviderApiKey}
-              disabled={!canRemoveProviderApiKey}
-            >
-              Remove saved key
-            </ControlButton>
-            <ControlButton
-              variant="primary"
-              on:click={onSubmitProviderApiKey}
-              disabled={isProviderSetupBusy || providerApiKeyDraft.trim().length === 0}
-            >
-              {providerApiKeyPrimaryActionLabel}
-            </ControlButton>
-          </div>
-          {#if providerApiKeyStatusMessage}
-            <p class:status-ok={providerReady} class="status-copy">{providerApiKeyStatusMessage}</p>
-          {/if}
-        </SettingRow>
-      {/if}
+      <SettingRow
+        label="Offline model"
+        description="Audio stays on this device. Once installed, this model works offline."
+        stacked={whisperModelDownload !== null}
+      >
+        {#if whisperModelDownload}
+          <DownloadProgress download={whisperModelDownload} />
+        {:else if whisperModelChecking}
+          <p class="status-copy" role="status">Checking the installed model…</p>
+        {:else if providerReady}
+          <p class="status-copy status-ok" role="status">Model installed</p>
+        {:else if selectedModel?.downloadSizeBytes}
+          {@const model = selectedModel}
+          {@const sizeBytes = selectedModel.downloadSizeBytes}
+          <ControlButton
+            id={settingsControls.installModel.controlId}
+            variant="primary"
+            disabled={isProviderSetupBusy}
+            on:click={() => onInstallWhisperModel(model.id, sizeBytes)}
+          >
+            Install model ({Math.round(sizeBytes / 1_000_000)} MB)
+          </ControlButton>
+        {/if}
+        {#if whisperModelStatusDetail}
+          <p class="status-copy" role="status">{whisperModelStatusDetail}</p>
+        {/if}
+      </SettingRow>
     {/if}
   </SettingGroup>
 
@@ -246,7 +177,7 @@
     <SettingRow
       label={settingsControls.language.label}
       controlId={settingsControls.language.controlId}
-      description="Set the language of your recordings or let the provider detect it."
+      description="Set the language of your recordings or let Whisper detect it."
     >
       <MenuList
         triggerId={settingsControls.language.controlId}
