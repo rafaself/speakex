@@ -8,7 +8,9 @@ Before entering the Tauri event loop, SpeakeX takes an exclusive OS file lock in
 
 Transcription, audio availability, and completed-recording discard accept a backend-issued session ID. The recorder authorizes the most recent completed session and resolves its file from private app storage. Paths returned to the UI are display metadata. The provider opens the resolved file and validates its canonical path and PCM WAV header before processing. Rust owns preference and clipboard access. Settings commands read `settings.json` and validate allowed keys and values on save.
 
-Production CSP permits bundled scripts, styles, images, and Tauri IPC. Tauri hashes the inline SvelteKit bootstrap. Vite development uses a separate local CSP that permits inline development styles and scripts and the loopback HMR socket. The main-window capability lists the window and event operations the UI uses. Only the Rust backend accesses native recording files and provider endpoints.
+Production CSP permits bundled scripts, styles, images, Tauri IPC, and media from local blob URLs. Tauri hashes the inline SvelteKit bootstrap. Vite development uses a separate local CSP that permits inline development styles and scripts and the loopback HMR socket. The main-window capability lists the window and event operations the UI uses. Only the Rust backend accesses native recording files and provider endpoints.
+
+History playback passes the saved entry ID and a byte offset to Rust from the local main window. Rust resolves the path from SQLite, validates the file as a PCM WAV in SpeakeX's recording directories, and returns bounded chunks. The WebView assembles those chunks into an audio blob for playback.
 
 ## Recording and local persistence
 

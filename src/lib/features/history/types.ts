@@ -1,15 +1,13 @@
-export type HistoryEntryStatus = "saved" | "attention";
-
 export interface HistoryEntryViewModel {
   id: string;
-  title: string;
-  excerpt: string;
+  text: string;
+  preview: string;
+  createdAt: string;
   providerLabel: string;
   createdAtLabel: string;
   durationLabel: string;
   languageLabel: string;
   clipboardLabel: string;
   audioLabel: string;
-  status: HistoryEntryStatus;
-  statusLabel: string;
+  hasAudio: boolean;
 }

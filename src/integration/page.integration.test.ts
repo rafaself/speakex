@@ -12,6 +12,7 @@ const historyMocks = vi.hoisted(() => ({
   clearHistory: vi.fn(),
   deleteTranscription: vi.fn(),
   getHistory: vi.fn(),
+  getHistoryAudio: vi.fn(),
   getTranscription: vi.fn()
 }));
 const recordingMocks = vi.hoisted(() => ({
@@ -61,6 +62,7 @@ vi.mock("$lib/native/history", () => ({
   clearHistory: historyMocks.clearHistory,
   deleteTranscription: historyMocks.deleteTranscription,
   getHistory: historyMocks.getHistory,
+  getHistoryAudio: historyMocks.getHistoryAudio,
   getTranscription: historyMocks.getTranscription
 }));
 
@@ -266,7 +268,7 @@ describe("+page integration", () => {
       lastCompletedSessionId: null
     });
     historyMocks.getHistory.mockResolvedValue([
-      createHistorySummary("entry-1", "First transcript line"),
+      createHistorySummary("entry-1", "First transcript line\nFull transcript body"),
       createHistorySummary("entry-2", "Second transcript line")
     ]);
     historyMocks.getTranscription.mockImplementation(async (id: string) =>
@@ -905,7 +907,7 @@ describe("+page integration", () => {
     expect(start).toBeEnabled();
   });
 
-  it("loads history, shows transcript details, and clears the list", async () => {
+  it("shows recent recordings with collapsed details and keeps the full transcript available to copy", async () => {
     const user = userEvent.setup();
 
     render(Page);
@@ -913,17 +915,23 @@ describe("+page integration", () => {
     await screen.findByRole("heading", { name: "Recorder" });
     await user.click(screen.getByRole("button", { name: "History" }));
 
-    expect(await screen.findByRole("heading", { name: "History" })).toBeTruthy();
-    expect(screen.getAllByText("Copied to clipboard").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Audio retained").length).toBeGreaterThan(0);
+    expect(await screen.findByRole("heading", { name: "Recent recordings" })).toBeVisible();
+    expect(screen.getByText("Last 20 recordings on this device")).toBeVisible();
+    const historyEntryButton = await screen.findByRole("button", { name: /^First transcript line/ });
+    expect(historyEntryButton).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Audio retained")).not.toBeInTheDocument();
+    const row = within(historyEntryButton.closest("li")!);
+    await user.click(row.getByRole("button", { name: "Copy transcript" }));
+    expect(transcriptionMocks.copyTranscript).toHaveBeenCalledWith("First transcript line\nFull transcript body");
+    expect(historyEntryButton).toHaveAttribute("aria-expanded", "false");
 
-    const historyEntryButton = (await screen.findAllByRole("button", {
-      name: /First transcript line/i
-    }))[0];
     await user.click(historyEntryButton);
+    expect(historyEntryButton).toHaveAttribute("aria-expanded", "true");
+    expect(row.getByText("Copied to clipboard")).toBeVisible();
+    expect(row.getByText("Audio retained")).toBeVisible();
+    expect(row.getByText("First transcript line Full transcript body", { selector: "pre" })).toBeVisible();
 
-    expect(await screen.findByText(/Full transcript body/)).toBeTruthy();
-
+    await user.click(screen.getByRole("button", { name: "History actions" }));
     await user.click(screen.getByRole("button", { name: "Clear all" }));
 
     expect(await screen.findByText("No saved transcripts yet.")).toBeTruthy();

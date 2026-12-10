@@ -20,6 +20,8 @@ The Settings microphone picker displays the inputs published by Rust and saves t
 
 The app rail opens Recorder, History, and Settings. Settings keeps its section list visible at the 800 × 600 minimum window size and scrolls the selected detail pane independently. Settings opens on Transcription on the first visit and remembers the last section for the current session. The Recorder’s provider setup link opens Transcription directly. Diagnostics is a Settings section.
 
+History opens with the latest 20 saved recordings. **Show older recordings** reveals the next group. Each row opens the full transcript and its metadata, copies the full text, and plays retained audio when available. Row actions include deleting the entry, and the History actions menu can clear the list. Playback stops when leaving History.
+
 Settings search uses static section labels, control labels, help text, and keywords from `src/lib/features/settings/navigation.ts`. Selecting a result opens the section and focuses the control when available or the section heading otherwise. Setting values, API keys, and diagnostic logs stay out of the search index.
 
 The provider, model, language, and theme pickers in Settings use the compact dropdown from First steps. It keeps keyboard focus inside the trigger, opens upward when space below is limited, and lets users type to jump to an option such as a Whisper language. The shared API key field has the same inset focus treatment.

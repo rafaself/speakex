@@ -67,6 +67,7 @@ pub fn run() {
             let recordings_dir = app_data.join("recordings");
 
             let pending_dir = recording_files::prepare_recording_directory(&recordings_dir)?;
+            app.manage(commands::history::HistoryAudio::new(pending_dir.clone()));
             app.manage(RecorderService::new(pending_dir));
             let secret_store = SecretStoreService::new();
             let models = WhisperModels::new(app_data);
@@ -99,6 +100,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::history::get_history,
             commands::history::get_transcription,
+            commands::history::get_history_audio,
             commands::history::delete_transcription,
             commands::history::clear_history,
             commands::history::get_error_logs,

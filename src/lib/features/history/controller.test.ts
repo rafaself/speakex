@@ -18,19 +18,19 @@ vi.mock("$lib/native/history", () => ({
 
 import { createHistoryController } from "./controller";
 
-function createViewModel(id: string, title = id) {
+function createViewModel(id: string, text = id): HistoryEntryViewModel {
   return {
     id,
-    title,
-    excerpt: `${title} excerpt`,
+    text,
+    preview: text,
+    createdAt: "2026-04-28T12:00:00.000Z",
     providerLabel: "Gemini",
     createdAtLabel: "Apr 28, 2026",
     durationLabel: "00:30",
     languageLabel: "en-US",
     clipboardLabel: "Copied to clipboard",
     audioLabel: "Audio retained",
-    status: "saved" as const,
-    statusLabel: "Saved"
+    hasAudio: true
   };
 }
 

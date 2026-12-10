@@ -1,25 +1,22 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createHistoryExcerpt,
-  createHistoryTitle,
+  createHistoryPreview,
   formatCreatedAt,
   mapHistoryEntry
 } from "./presenters";
 
 describe("history presenters", () => {
-  it("builds a fallback title for empty transcripts", () => {
-    expect(createHistoryTitle("   ")).toBe("Untitled transcript");
+  it("builds a fallback preview for empty transcripts", () => {
+    expect(createHistoryPreview("   ")).toBe("Untitled transcript");
   });
 
-  it("truncates long titles from the first transcript line", () => {
-    expect(
-      createHistoryTitle("This is a very long transcript title that should be trimmed at some point\nNext line")
-    ).toBe("This is a very long transcript title that should be t…");
+  it("bounds previews without splitting surrogate pairs", () => {
+    expect(createHistoryPreview("🎙".repeat(181))).toBe(`${"🎙".repeat(179)}…`);
   });
 
-  it("normalizes whitespace when building excerpts", () => {
-    expect(createHistoryExcerpt("Hello   world\n\nfrom   SpeakeX")).toBe("Hello world from SpeakeX");
+  it("normalizes whitespace when building previews", () => {
+    expect(createHistoryPreview("Hello   world\n\nfrom   SpeakeX")).toBe("Hello world from SpeakeX");
   });
 
   it("returns the original value when the created-at date is invalid", () => {
@@ -42,15 +39,15 @@ describe("history presenters", () => {
       })
     ).toMatchObject({
       id: "entry-1",
-      title: "First line",
-      excerpt: "First line Second line",
+      text: "First line\nSecond line",
+      preview: "First line Second line",
+      createdAt: "2026-04-28T12:00:00.000Z",
       providerLabel: "Gemini · 1.5-pro",
       durationLabel: "01:05",
       languageLabel: "Auto / unspecified",
       clipboardLabel: "Not copied to clipboard",
       audioLabel: "Audio retained",
-      status: "attention",
-      statusLabel: "Saved with warnings"
+      hasAudio: true
     });
   });
 });

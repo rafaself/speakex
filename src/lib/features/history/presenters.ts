@@ -2,26 +2,15 @@ import type { HistoryTranscriptionSummary } from "$lib/native/history";
 
 import type { HistoryEntryViewModel } from "./types";
 
-export function createHistoryTitle(text: string): string {
-  const trimmedText = text.trim();
-
-  if (!trimmedText) {
-    return "Untitled transcript";
-  }
-
-  const firstLine = trimmedText.split(/\r?\n/u, 1)[0] ?? trimmedText;
-
-  return firstLine.length > 56 ? `${firstLine.slice(0, 53).trimEnd()}…` : firstLine;
-}
-
-export function createHistoryExcerpt(text: string): string {
+export function createHistoryPreview(text: string): string {
   const normalizedText = text.replace(/\s+/gu, " ").trim();
 
   if (!normalizedText) {
-    return "Saved transcript text is empty.";
+    return "Untitled transcript";
   }
 
-  return normalizedText.length > 180 ? `${normalizedText.slice(0, 177).trimEnd()}…` : normalizedText;
+  const characters = Array.from(normalizedText);
+  return characters.length > 180 ? `${characters.slice(0, 179).join("").trimEnd()}…` : normalizedText;
 }
 
 export function formatCreatedAt(value: string): string {
@@ -32,24 +21,27 @@ export function formatCreatedAt(value: string): string {
   }
 
   return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short"
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    hour: "numeric",
+    minute: "2-digit"
   }).format(date);
 }
 
 export function mapHistoryEntry(entry: HistoryTranscriptionSummary): HistoryEntryViewModel {
   return {
     id: entry.id,
-    title: createHistoryTitle(entry.text),
-    excerpt: createHistoryExcerpt(entry.text),
+    text: entry.text,
+    preview: createHistoryPreview(entry.text),
+    createdAt: entry.createdAt,
     providerLabel: [entry.provider, entry.model].filter(Boolean).join(" · ") || "Unknown provider",
     createdAtLabel: formatCreatedAt(entry.createdAt),
     durationLabel: entry.durationMs === null ? "—" : formatHistoryDuration(entry.durationMs),
     languageLabel: entry.language ?? "Auto / unspecified",
     clipboardLabel: entry.copiedToClipboard ? "Copied to clipboard" : "Not copied to clipboard",
     audioLabel: entry.hasAudioFile ? "Audio retained" : "No retained audio",
-    status: entry.hasError ? "attention" : "saved",
-    statusLabel: entry.hasError ? "Saved with warnings" : "Saved"
+    hasAudio: entry.hasAudioFile
   };
 }
 

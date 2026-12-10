@@ -43,6 +43,24 @@ export async function getTranscription(id: string): Promise<HistoryTranscription
   return invoke<HistoryTranscription | null>("get_transcription", { id });
 }
 
+export async function getHistoryAudio(id: string, signal: AbortSignal): Promise<Blob> {
+  const chunks: ArrayBuffer[] = [];
+  let offset = 0;
+
+  while (true) {
+    signal.throwIfAborted();
+    const response = await invoke<ArrayBuffer | number[]>("get_history_audio", { id, offset });
+    signal.throwIfAborted();
+    const bytes = Array.isArray(response) ? Uint8Array.from(response).buffer : response;
+    if (bytes.byteLength === 0) break;
+
+    chunks.push(bytes);
+    offset += bytes.byteLength;
+  }
+
+  return new Blob(chunks, { type: "audio/wav" });
+}
+
 export async function deleteTranscription(id: string): Promise<DeleteTranscriptionResult> {
   return invoke<DeleteTranscriptionResult>("delete_transcription", { id });
 }
