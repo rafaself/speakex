@@ -1,4 +1,4 @@
-use super::{RecorderError, RecordingInputDevice};
+use super::{RecorderError, RecordingInputDevice, RecordingLimitReason};
 use crate::live_preview::{LivePreview, PreviewInput, PreviewWorker};
 use crate::recording_files::remove_recording;
 use std::fs;
@@ -29,7 +29,7 @@ pub(super) struct StartedRecordingCapture {
 
 pub(super) struct FinishedRecordingArtifact {
     pub(super) file_size_bytes: u64,
-    pub(super) limit_reached: bool,
+    pub(super) limit_reason: Option<RecordingLimitReason>,
 }
 
 pub(super) struct CancelledRecordingArtifact {

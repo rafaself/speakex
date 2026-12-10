@@ -1,6 +1,6 @@
 export const settingsSections = [
   { id: "transcription", label: "Transcription", description: "Choose the Whisper model and language for on-device transcription." },
-  { id: "audio-input", label: "Audio input", description: "Choose the microphone SpeakeX uses for recordings." },
+  { id: "audio-input", label: "Audio input", description: "Choose a microphone and set the recording limit." },
   { id: "appearance", label: "Appearance", description: "Customize how SpeakeX looks." },
   { id: "preferences", label: "Preferences", description: "Manage clipboard behavior and what SpeakeX keeps on this device." },
   { id: "shortcuts", label: "Shortcuts", description: "Start and stop recording from anywhere with a global shortcut." },
@@ -33,6 +33,11 @@ export const settingsControls = {
   microphone: {
     section: "audio-input", label: "Microphone", controlId: "recording-microphone",
     keywords: "device system default mic"
+  },
+  recordingLimit: {
+    section: "audio-input", label: "Recording limit", controlId: "recording-limit",
+    description: "Applies to new recordings. The file size limit can stop capture earlier.",
+    keywords: "duration length time minutes maximum"
   },
   theme: {
     section: "appearance", label: "Theme", controlId: "appearance-theme",

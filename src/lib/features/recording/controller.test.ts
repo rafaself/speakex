@@ -42,7 +42,7 @@ function createControllerHarness() {
     availableRecordingDevices: [] as Array<{ name: string; label: string; isDefault: boolean }>,
     recordingDevicesState: "loading" as "loading" | "ready" | "error",
     recordingDevicesError: "",
-    activeRecordingSession: null as { id: string; inputDeviceName: string } | null,
+    activeRecordingSession: null as { id: string; inputDeviceName: string; maxDurationMs: number } | null,
     appStatus: null as ReturnType<typeof import("$lib/features/recording/app-status").getAppStatusForPhase> | null,
     idleStatusMessage: null as string | null,
     recordingCommandState: null as "starting" | "stopping" | "cancelling" | null,
@@ -55,18 +55,7 @@ function createControllerHarness() {
     latestTranscript: null as Transcript | null,
     latestManualTranscriptionResult: null as RunCompletedRecordingTranscriptionResult | null,
     activeTranscriptionCommand: null as "manual" | null,
-    transcribableRecordedAudio: null as {
-      sessionId: string;
-      path: string;
-      mimeType: string;
-      durationMs: number | null;
-      inputDeviceName: string;
-      sampleRateHz: number;
-      channels: number;
-      fileSizeBytes: number;
-      limitReached: boolean;
-      maxDurationMs: number | null;
-    } | null,
+    transcribableRecordedAudio: null as RecordedAudioMetadata | null,
     loadedHistoryId: null as string | null
   };
 
@@ -107,7 +96,6 @@ function createControllerHarness() {
     getReadyProvider: () => ({ id: "gemini", label: "Gemini", defaultModel: "test-model", setup: "apiKey", models: [] }),
     setCompletedTranscriptionStatus: () => undefined,
     refreshProviderReadiness: async () => undefined,
-    resolveRecordingLimitMs: () => 900_000,
     setLatestRecordingStatus: (value) => {
       state.latestRecordingStatus = value;
     },
@@ -245,7 +233,9 @@ describe("createRecordingController", () => {
       sampleRateHz: 48_000,
       channels: 2,
       fileSizeBytes: 128_000,
-      limitReached: false
+      maxDurationMs: 900_000,
+      limitReached: false,
+      limitReason: null
     });
     transcriptionMocks.getCompletedTranscriptionStatus.mockResolvedValue({
       attemptedProvider: null, hasAudio: true, hasResult: false, canRetryLocalSteps: false
@@ -272,7 +262,8 @@ describe("createRecordingController", () => {
     const { controller, state } = createControllerHarness();
     state.activeRecordingSession = {
       id: "session-1",
-      inputDeviceName: "USB Mic"
+      inputDeviceName: "USB Mic",
+      maxDurationMs: 900_000
     };
     state.canDiscardRecording = true;
     state.canConfirmRecordingAndTranscribe = true;
@@ -305,6 +296,7 @@ describe("createRecordingController", () => {
       channels: 2,
       fileSizeBytes: 128_000,
       limitReached: false,
+      limitReason: null,
       maxDurationMs: 900_000
     };
 
@@ -341,6 +333,7 @@ describe("createRecordingController", () => {
       channels: 2,
       fileSizeBytes: 128_000,
       limitReached: false,
+      limitReason: null,
       maxDurationMs: 900_000
     };
 
@@ -375,6 +368,7 @@ describe("createRecordingController", () => {
       channels: 2,
       fileSizeBytes: 128_000,
       limitReached: false,
+      limitReason: null,
       maxDurationMs: 900_000
     };
 
@@ -428,6 +422,7 @@ describe("createRecordingController", () => {
       channels: 2,
       fileSizeBytes: 128_000,
       limitReached: false,
+      limitReason: null,
       maxDurationMs: 900_000
     };
 

@@ -15,13 +15,11 @@ const formatFileName = (path: string) => path.split("/").pop() ?? path;
 describe("recording status helpers", () => {
   it("builds a fallback active recording status snapshot", () => {
     expect(
-      buildFallbackRecordingStatus(
-        {
-          id: "session-1",
-          inputDeviceName: "USB Mic"
-        },
-        90_000
-      )
+      buildFallbackRecordingStatus({
+        id: "session-1",
+        inputDeviceName: "USB Mic",
+        maxDurationMs: 90_000
+      })
     ).toEqual({
       phase: "recording",
       activeSessionId: "session-1",
@@ -31,6 +29,7 @@ describe("recording status helpers", () => {
       remainingMs: 90_000,
       maxDurationMs: 90_000,
       limitReached: false,
+      limitReason: null,
       lastCompletedSessionId: null
     });
   });
@@ -48,9 +47,10 @@ describe("recording status helpers", () => {
         sampleRateHz: 48_000,
         channels: 2,
         fileSizeBytes: 128_000,
-        limitReached: false
+        maxDurationMs: 900_000,
+        limitReached: false,
+        limitReason: null
       },
-      maxDurationMs: 900_000,
       formatDuration,
       formatFileName
     });
@@ -104,6 +104,7 @@ describe("recording status helpers", () => {
       channels: 2,
       fileSizeBytes: 128_000,
       limitReached: false,
+      limitReason: null,
       maxDurationMs: 900_000
     };
 
@@ -166,6 +167,7 @@ describe("recording status helpers", () => {
           channels: 2,
           fileSizeBytes: 128_000,
           limitReached: false,
+          limitReason: null,
           maxDurationMs: 900_000
         },
         {
@@ -205,6 +207,7 @@ describe("recording status helpers", () => {
           channels: 2,
           fileSizeBytes: 128_000,
           limitReached: false,
+          limitReason: null,
           maxDurationMs: 900_000
         },
         detail: "The file is gone.",

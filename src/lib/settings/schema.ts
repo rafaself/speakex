@@ -1,6 +1,8 @@
 export type ProviderId = string;
 export const localWhisperProviderId = "local-whisper";
 export type ExternalTranscriptDelivery = "automatic" | "clipboard";
+export const recordingLimitMinutesOptions = [5, 10, 15, 30, 60] as const;
+export type RecordingLimitMinutes = (typeof recordingLimitMinutesOptions)[number];
 
 export interface TranscriptionLanguage {
   code: string;
@@ -28,6 +30,7 @@ export interface AppSettings {
   saveAudioFiles: boolean;
   saveTranscriptionHistory: boolean;
   selectedMicrophone: string;
+  recordingLimitMinutes: RecordingLimitMinutes;
 }
 
 export interface StoredAppSettings {
@@ -42,6 +45,7 @@ export interface StoredAppSettings {
   save_audio_files: boolean;
   save_transcription_history: boolean;
   selected_microphone: string;
+  recording_limit_minutes: RecordingLimitMinutes;
 }
 
 const defaultAppSettings: AppSettings = Object.freeze({
@@ -55,7 +59,8 @@ const defaultAppSettings: AppSettings = Object.freeze({
   autoCopy: true,
   saveAudioFiles: false,
   saveTranscriptionHistory: false,
-  selectedMicrophone: "default"
+  selectedMicrophone: "default",
+  recordingLimitMinutes: 15
 });
 
 export function createDefaultAppSettings(): AppSettings {
@@ -81,7 +86,10 @@ export function normalizeAppSettings(value: Partial<Record<keyof AppSettings, un
     selectedMicrophone: normalizeStringSetting(
       value.selectedMicrophone,
       defaultAppSettings.selectedMicrophone
-    )
+    ),
+    recordingLimitMinutes: isRecordingLimitMinutes(value.recordingLimitMinutes)
+      ? value.recordingLimitMinutes
+      : defaultAppSettings.recordingLimitMinutes
   };
 }
 
@@ -99,7 +107,8 @@ export function normalizeStoredAppSettings(
     autoCopy: value.auto_copy,
     saveAudioFiles: value.save_audio_files,
     saveTranscriptionHistory: value.save_transcription_history,
-    selectedMicrophone: value.selected_microphone
+    selectedMicrophone: value.selected_microphone,
+    recordingLimitMinutes: value.recording_limit_minutes
   });
 }
 
@@ -115,8 +124,13 @@ export function toStoredAppSettings(settings: AppSettings): StoredAppSettings {
     auto_copy: settings.autoCopy,
     save_audio_files: settings.saveAudioFiles,
     save_transcription_history: settings.saveTranscriptionHistory,
-    selected_microphone: settings.selectedMicrophone
+    selected_microphone: settings.selectedMicrophone,
+    recording_limit_minutes: settings.recordingLimitMinutes
   };
+}
+
+export function isRecordingLimitMinutes(value: unknown): value is RecordingLimitMinutes {
+  return recordingLimitMinutesOptions.some((minutes) => minutes === value);
 }
 
 function normalizeStringSetting(value: unknown, fallback: string): string {

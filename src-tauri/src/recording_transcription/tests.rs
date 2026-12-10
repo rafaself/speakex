@@ -304,7 +304,9 @@ fn retry_after_database_failure(history_enabled_at_retry: bool) {
         sample_rate_hz: 48_000,
         channels: 1,
         file_size_bytes: 100,
+        max_duration_ms: 15 * 60 * 1000,
         limit_reached: false,
+        limit_reason: None,
     };
     let transcription = Arc::new(tauri::async_runtime::Mutex::default());
     let completed = || CompletedRecording {
@@ -409,7 +411,9 @@ fn a_recording_pins_the_selected_model_through_retries_and_provider_switches() {
         sample_rate_hz: 48_000,
         channels: 1,
         file_size_bytes: 100,
+        max_duration_ms: 15 * 60 * 1000,
         limit_reached: false,
+        limit_reason: None,
     };
     let transcription = Arc::new(tauri::async_runtime::Mutex::default());
     let run = |provider, model, submission| {
@@ -535,7 +539,9 @@ fn failed_local_transcription_keeps_audio_and_retries_the_pinned_model() {
         sample_rate_hz: 48_000,
         channels: 1,
         file_size_bytes: 100,
+        max_duration_ms: 15 * 60 * 1000,
         limit_reached: false,
+        limit_reason: None,
     };
     let transcription = Arc::new(tauri::async_runtime::Mutex::default());
     let submit = |model| {

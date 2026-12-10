@@ -137,6 +137,7 @@ fn run_capture_thread(
             &audio_path,
             supported_config.sample_rate().0,
             supported_config.channels(),
+            max_duration,
             input_peak,
         )?
         .with_preview(preview_input);
@@ -189,10 +190,10 @@ fn run_capture_thread(
                 break (CaptureThreadCommand::Cancel, false)
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if shared_state
-                    .lock()
-                    .is_ok_and(|state| state.stream_error.is_some())
-                {
+                if shared_state.lock().is_ok_and(|state| {
+                    state.stream_error.is_some()
+                        || state.writer.as_ref().is_some_and(WavFileWriter::at_limit)
+                }) {
                     break (CaptureThreadCommand::Stop, false);
                 }
             }
@@ -232,17 +233,15 @@ fn finalize_capture_file(
             })?;
     drop(capture_state);
 
-    let file_size_bytes = writer.finalize(audio_path)?;
+    let captured_to_limit = writer.at_limit();
+    let artifact = writer.finish(audio_path, limit_reached)?;
 
-    if let Some(message) = stream_error {
+    if let Some(message) = stream_error.filter(|_| !captured_to_limit) {
         let _ = fs::remove_file(audio_path);
         return Err(RecorderError::AudioStreamFailure { message });
     }
 
-    Ok(FinishedRecordingArtifact {
-        file_size_bytes,
-        limit_reached,
-    })
+    Ok(artifact)
 }
 
 fn cancel_capture_file(
@@ -409,6 +408,9 @@ fn write_input_samples<T, F>(
         let Some(writer) = capture_state.writer.as_mut() else {
             return;
         };
+        if writer.at_limit() {
+            return;
+        }
 
         let pcm_samples = data.iter().copied().map(convert_sample).collect::<Vec<_>>();
         if let Err(error) = writer.write_samples(&pcm_samples) {

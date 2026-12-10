@@ -10,7 +10,9 @@ import {
   saveAppSettings,
   type ModelDownloadProgress
 } from "$lib/native/settings";
-import { localWhisperProviderId, normalizeAppSettings, type DraftToggleKey } from "$lib/settings/schema";
+import {
+  isRecordingLimitMinutes, localWhisperProviderId, normalizeAppSettings, type DraftToggleKey
+} from "$lib/settings/schema";
 import type {
   ProviderSetupActionState,
   ProviderReadinessState,
@@ -249,6 +251,14 @@ export function createSettingsController(context: SettingsControllerContext) {
     });
   }
 
+  function updateRecordingLimit(value: string) {
+    const draft = context.getSettingsDraft();
+    const minutes = Number(value);
+    if (isRecordingLimitMinutes(minutes) && minutes !== draft.recordingLimitMinutes) {
+      void persistSettings({ ...draft, recordingLimitMinutes: minutes });
+    }
+  }
+
   function toggleSetting(key: DraftToggleKey) {
     const draft = context.getSettingsDraft();
 
@@ -369,6 +379,7 @@ export function createSettingsController(context: SettingsControllerContext) {
     toggleSetting,
     updateLanguage,
     updateMicrophone,
+    updateRecordingLimit,
     updateWhisperModel
   };
 }

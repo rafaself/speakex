@@ -1,7 +1,9 @@
+use crate::recorder::{DEFAULT_RECORDING_LIMIT_MINUTES, RECORDING_LIMIT_MINUTES};
 use crate::transcription::{ProviderDescriptor, ProviderId, TranscriptionService};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_store::{JsonValue, StoreExt};
 
@@ -20,12 +22,13 @@ const WAYLAND_PASTE_TOKEN_KEY: &str = "wayland_paste_restore_token";
 const SAVE_AUDIO_FILES_KEY: &str = "save_audio_files";
 const SAVE_TRANSCRIPTION_HISTORY_KEY: &str = "save_transcription_history";
 const SELECTED_MICROPHONE_KEY: &str = "selected_microphone";
+const RECORDING_LIMIT_MINUTES_KEY: &str = "recording_limit_minutes";
 const SHORTCUT_KEY: &str = "shortcut";
 
-// Serialize an opt-out with the history insert it controls.
-static HISTORY_PREFERENCE: Mutex<()> = Mutex::new(());
+// Keep settings reads and history inserts from seeing tentative preference changes.
+static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 
-const SETTINGS_KEYS: [&str; 11] = [
+const SETTINGS_KEYS: [&str; 12] = [
     PROVIDER_KEY,
     OPENROUTER_MODEL_KEY,
     WHISPER_MODEL_KEY,
@@ -37,12 +40,16 @@ const SETTINGS_KEYS: [&str; 11] = [
     SAVE_AUDIO_FILES_KEY,
     SAVE_TRANSCRIPTION_HISTORY_KEY,
     SELECTED_MICROPHONE_KEY,
+    RECORDING_LIMIT_MINUTES_KEY,
 ];
 
 pub(crate) fn read_settings<R: Runtime>(
     app: &AppHandle<R>,
     registry: &TranscriptionService,
 ) -> Result<BTreeMap<&'static str, JsonValue>, String> {
+    let _guard = SETTINGS_WRITE
+        .lock()
+        .map_err(|_| "Settings are unavailable.")?;
     let store = app
         .store(SETTINGS_STORE_PATH)
         .map_err(|_| "Unable to open settings.")?;
@@ -51,6 +58,10 @@ pub(crate) fn read_settings<R: Runtime>(
         .filter_map(|key| {
             if key == PROVIDER_KEY {
                 return Some((key, JsonValue::from(ProviderId::LocalWhisper.as_str())));
+            }
+            if key == RECORDING_LIMIT_MINUTES_KEY {
+                let minutes = resolved_recording_limit(store.get(key).as_ref());
+                return Some((key, JsonValue::from(minutes)));
             }
             store.get(key).map(|value| {
                 if key == WHISPER_LANGUAGE_KEY && !valid_whisper_language(registry, &value) {
@@ -74,22 +85,24 @@ pub(crate) fn write_settings<R: Runtime>(
     registry: &TranscriptionService,
 ) -> Result<(), String> {
     validate_settings(&settings, registry)?;
-    let _guard = HISTORY_PREFERENCE
+    let _guard = SETTINGS_WRITE
         .lock()
         .map_err(|_| "Settings are unavailable.")?;
     let store = app
         .store(SETTINGS_STORE_PATH)
         .map_err(|_| "Unable to open settings.")?;
-    let previous_history_preference = store.get(SAVE_TRANSCRIPTION_HISTORY_KEY);
+    let previous_settings = SETTINGS_KEYS.map(|key| (key, store.get(key)));
     for (key, value) in settings {
         store.set(key, value);
     }
     if store.save().is_err() {
         // The store keeps in-memory changes even if the disk write fails.
-        if let Some(value) = previous_history_preference {
-            store.set(SAVE_TRANSCRIPTION_HISTORY_KEY, value);
-        } else {
-            store.delete(SAVE_TRANSCRIPTION_HISTORY_KEY);
+        for (key, value) in previous_settings {
+            if let Some(value) = value {
+                store.set(key, value);
+            } else {
+                store.delete(key);
+            }
         }
         return Err("Unable to save settings.".into());
     }
@@ -100,7 +113,7 @@ pub(crate) fn save_history_if_enabled<R: Runtime>(
     app: &AppHandle<R>,
     save: impl FnOnce() -> Result<(), String>,
 ) -> Result<bool, String> {
-    let _guard = HISTORY_PREFERENCE
+    let _guard = SETTINGS_WRITE
         .lock()
         .map_err(|_| "Settings are unavailable.")?;
     let store = app
@@ -193,6 +206,7 @@ fn validate_settings(
             DEFAULT_LANGUAGE_KEY => value.as_str().is_some_and(|text| text.len() <= 64),
             WHISPER_LANGUAGE_KEY => valid_whisper_language(registry, value),
             SELECTED_MICROPHONE_KEY => value.as_str().is_some_and(|text| text.len() <= 512),
+            RECORDING_LIMIT_MINUTES_KEY => recording_limit_minutes(value).is_some(),
             SHORTCUT_KEY => value.is_null() || value.as_str().is_some_and(|text| text.len() <= 128),
             _ => false,
         };
@@ -201,6 +215,29 @@ fn validate_settings(
         }
     }
     Ok(())
+}
+
+fn recording_limit_minutes(value: &JsonValue) -> Option<u64> {
+    value
+        .as_u64()
+        .filter(|minutes| RECORDING_LIMIT_MINUTES.contains(minutes))
+}
+
+fn resolved_recording_limit(value: Option<&JsonValue>) -> u64 {
+    value
+        .and_then(recording_limit_minutes)
+        .unwrap_or(DEFAULT_RECORDING_LIMIT_MINUTES)
+}
+
+pub(crate) fn load_recording_limit<R: Runtime>(app: &AppHandle<R>) -> Result<Duration, String> {
+    let _guard = SETTINGS_WRITE
+        .lock()
+        .map_err(|_| "Settings are unavailable.")?;
+    let store = app
+        .store(SETTINGS_STORE_PATH)
+        .map_err(|_| "Unable to open settings.")?;
+    let minutes = resolved_recording_limit(store.get(RECORDING_LIMIT_MINUTES_KEY).as_ref());
+    Ok(Duration::from_secs(minutes * 60))
 }
 
 fn whisper_language(registry: &TranscriptionService, code: &str) -> Option<&'static str> {
@@ -353,6 +390,68 @@ mod tests {
     use super::*;
     use crate::transcription::providers::test_registry;
 
+    fn local_settings() -> BTreeMap<String, JsonValue> {
+        BTreeMap::from([
+            (PROVIDER_KEY.to_owned(), JsonValue::from("local-whisper")),
+            (OPENROUTER_MODEL_KEY.to_owned(), JsonValue::Null),
+            (WHISPER_MODEL_KEY.to_owned(), JsonValue::from("tiny-q5_1")),
+            (
+                DEFAULT_LANGUAGE_KEY.to_owned(),
+                JsonValue::from(AUTO_LANGUAGE),
+            ),
+            (WHISPER_LANGUAGE_KEY.to_owned(), JsonValue::from("ja")),
+            (SHORTCUT_KEY.to_owned(), JsonValue::Null),
+            (
+                EXTERNAL_TRANSCRIPT_DELIVERY_KEY.to_owned(),
+                JsonValue::from("automatic"),
+            ),
+            (AUTO_COPY_KEY.to_owned(), JsonValue::Bool(true)),
+            (SAVE_AUDIO_FILES_KEY.to_owned(), JsonValue::Bool(true)),
+            (
+                SAVE_TRANSCRIPTION_HISTORY_KEY.to_owned(),
+                JsonValue::Bool(true),
+            ),
+            (
+                SELECTED_MICROPHONE_KEY.to_owned(),
+                JsonValue::from("default"),
+            ),
+            (
+                RECORDING_LIMIT_MINUTES_KEY.to_owned(),
+                JsonValue::from(DEFAULT_RECORDING_LIMIT_MINUTES),
+            ),
+        ])
+    }
+
+    #[test]
+    fn recording_limit_defaults_when_missing_and_accepts_only_supported_minutes() {
+        let registry = test_registry();
+        let mut settings = local_settings();
+        settings.remove(RECORDING_LIMIT_MINUTES_KEY);
+        assert_eq!(resolved_recording_limit(None), 15);
+        assert!(validate_settings(&settings, &registry).is_err());
+        for minutes in [5_u64, 10, 15, 30, 60] {
+            let value = JsonValue::from(minutes);
+            assert_eq!(resolved_recording_limit(Some(&value)), minutes);
+            settings.insert(RECORDING_LIMIT_MINUTES_KEY.to_owned(), value);
+            assert!(validate_settings(&settings, &registry).is_ok());
+        }
+        for invalid in [
+            JsonValue::Null,
+            JsonValue::Bool(true),
+            JsonValue::from("30"),
+            JsonValue::from(-5),
+            JsonValue::from(0),
+            JsonValue::from(4),
+            JsonValue::from(20),
+            JsonValue::from(61),
+            JsonValue::from(30.5),
+        ] {
+            assert_eq!(resolved_recording_limit(Some(&invalid)), 15);
+            settings.insert(RECORDING_LIMIT_MINUTES_KEY.to_owned(), invalid);
+            assert!(validate_settings(&settings, &registry).is_err());
+        }
+    }
+
     #[test]
     fn whisper_language_preference_rejects_codes_outside_the_model_catalog() {
         let registry = test_registry();
@@ -377,31 +476,7 @@ mod tests {
                 crate::transcription::providers::WhisperModels::new(std::path::PathBuf::new()),
             ),
         );
-        let mut settings = BTreeMap::from([
-            (PROVIDER_KEY.to_owned(), JsonValue::from("local-whisper")),
-            (OPENROUTER_MODEL_KEY.to_owned(), JsonValue::Null),
-            (WHISPER_MODEL_KEY.to_owned(), JsonValue::from("tiny-q5_1")),
-            (
-                DEFAULT_LANGUAGE_KEY.to_owned(),
-                JsonValue::from(AUTO_LANGUAGE),
-            ),
-            (WHISPER_LANGUAGE_KEY.to_owned(), JsonValue::from("ja")),
-            (SHORTCUT_KEY.to_owned(), JsonValue::Null),
-            (
-                EXTERNAL_TRANSCRIPT_DELIVERY_KEY.to_owned(),
-                JsonValue::from("automatic"),
-            ),
-            (AUTO_COPY_KEY.to_owned(), JsonValue::Bool(true)),
-            (SAVE_AUDIO_FILES_KEY.to_owned(), JsonValue::Bool(true)),
-            (
-                SAVE_TRANSCRIPTION_HISTORY_KEY.to_owned(),
-                JsonValue::Bool(true),
-            ),
-            (
-                SELECTED_MICROPHONE_KEY.to_owned(),
-                JsonValue::from("default"),
-            ),
-        ]);
+        let mut settings = local_settings();
         assert!(validate_settings(&settings, &registry).is_ok());
         for deferred in [
             JsonValue::Null,

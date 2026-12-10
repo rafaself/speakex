@@ -23,8 +23,13 @@ use std::sync::{
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub(crate) const MAX_RECORDING_DURATION: Duration = Duration::from_secs(15 * 60);
-const MAX_RECORDING_DURATION_MS: u64 = 15 * 60 * 1000;
+pub(crate) const RECORDING_LIMIT_MINUTES: [u64; 5] = [5, 10, 15, 30, 60];
+pub(crate) const DEFAULT_RECORDING_LIMIT_MINUTES: u64 = RECORDING_LIMIT_MINUTES[2];
+pub(crate) const MAX_RECORDING_DURATION: Duration =
+    Duration::from_secs(RECORDING_LIMIT_MINUTES[RECORDING_LIMIT_MINUTES.len() - 1] * 60);
+const DEFAULT_RECORDING_DURATION: Duration =
+    Duration::from_secs(DEFAULT_RECORDING_LIMIT_MINUTES * 60);
+const DEFAULT_RECORDING_DURATION_MS: u64 = DEFAULT_RECORDING_LIMIT_MINUTES * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +39,13 @@ pub enum RecorderPhase {
     Recording,
     Stopping,
     Cancelling,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordingLimitReason {
+    Duration,
+    FileSize,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -47,6 +59,7 @@ pub struct RecorderSnapshot {
     pub remaining_ms: Option<u64>,
     pub max_duration_ms: u64,
     pub limit_reached: bool,
+    pub limit_reason: Option<RecordingLimitReason>,
     pub last_completed_session_id: Option<String>,
 }
 
@@ -63,6 +76,7 @@ pub struct RecordingInputDevice {
 pub struct ActiveRecordingSession {
     pub id: String,
     pub input_device_name: String,
+    pub max_duration_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -74,7 +88,9 @@ pub struct StoppedRecording {
     pub sample_rate_hz: u32,
     pub channels: u16,
     pub file_size_bytes: u64,
+    pub max_duration_ms: u64,
     pub limit_reached: bool,
+    pub limit_reason: Option<RecordingLimitReason>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -253,7 +269,7 @@ pub struct RecorderService {
     instance_id: String,
     recordings_dir: PathBuf,
     backend: Arc<dyn RecordingBackend>,
-    max_recording_duration: Duration,
+    default_recording_duration: Duration,
 }
 
 impl RecorderService {
@@ -261,14 +277,14 @@ impl RecorderService {
         Self::with_backend_and_max_duration(
             recordings_dir,
             Arc::new(SystemRecordingBackend),
-            MAX_RECORDING_DURATION,
+            DEFAULT_RECORDING_DURATION,
         )
     }
 
     fn with_backend_and_max_duration(
         recordings_dir: PathBuf,
         backend: Arc<dyn RecordingBackend>,
-        max_recording_duration: Duration,
+        default_recording_duration: Duration,
     ) -> Self {
         Self {
             lifecycle: Mutex::new(RecorderLifecycle::default()),
@@ -283,7 +299,7 @@ impl RecorderService {
             ),
             recordings_dir,
             backend,
-            max_recording_duration,
+            default_recording_duration,
         }
     }
 
@@ -309,13 +325,14 @@ impl RecorderService {
         &self,
         selected_device_name: Option<String>,
     ) -> Result<ActiveRecordingSession, RecorderError> {
-        self.start_with_preview(selected_device_name, None)
+        self.start_with_limit(selected_device_name, None, self.default_recording_duration)
     }
 
-    pub(crate) fn start_with_preview(
+    pub(crate) fn start_with_limit(
         &self,
         selected_device_name: Option<String>,
         live_preview: Option<LivePreview>,
+        max_duration: Duration,
     ) -> Result<ActiveRecordingSession, RecorderError> {
         if selected_device_name
             .as_ref()
@@ -358,7 +375,7 @@ impl RecorderService {
                 session_id: session_id.clone(),
                 selected_device_name: device.name.clone(),
                 recordings_dir: self.recordings_dir.clone(),
-                max_duration: self.max_recording_duration,
+                max_duration,
                 live_preview: live_preview.clone(),
             })
         };
@@ -382,8 +399,7 @@ impl RecorderService {
             }
             result => result?,
         };
-        let session =
-            RecordingSession::new(session_id, started_capture, self.max_recording_duration);
+        let session = RecordingSession::new(session_id, started_capture, max_duration);
 
         lifecycle.begin_start(session)?;
         lifecycle.complete_start()

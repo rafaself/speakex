@@ -335,7 +335,7 @@
       {#if recordingSession}
         <footer class="metadata">
           <span>{recordingSession.inputDeviceName}</span>
-          {#if activeStatus?.maxDurationMs}<span>{formatTimer(activeStatus.maxDurationMs)} max</span>{/if}
+          <span>{formatTimer(recordingSession.maxDurationMs)} max</span>
         </footer>
       {:else if hasTranscribableRecordedAudio && recordedAudio && !isRunningTranscription && !showTranscript}
         <footer class="metadata">
@@ -358,7 +358,10 @@
   <div class="details">
     {#if workflowError}<p class="error-note" role="alert">{workflowError}</p>{/if}
     {#if hasTranscribableRecordedAudio && recordedAudio?.limitReached && !isRunningTranscription}
-      <p class="notice" role="status">Recording stopped at the time limit. The audio is ready to transcribe.</p>
+      <p class="notice" role="status">
+        Recording stopped at the {recordedAudio.limitReason === "fileSize" ? "file size" : "time"} limit.
+        The audio is ready to transcribe.
+      </p>
     {/if}
     {#if !recordingSession && !isRunningTranscription && microphoneMessage}
       <p class="notice" role="status">{microphoneMessage}</p>
@@ -383,7 +386,9 @@
           <div><dt>Format</dt><dd>{recordedAudio.mimeType}</dd></div>
           <div><dt>Sample rate</dt><dd>{recordedAudio.sampleRateHz} Hz</dd></div>
           <div><dt>Channels</dt><dd>{recordedAudio.channels}</dd></div>
-          {#if recordedAudio.limitReached}<div><dt>Limit reached</dt><dd>Yes</dd></div>{/if}
+          {#if recordedAudio.limitReached}
+            <div><dt>Limit reached</dt><dd>{recordedAudio.limitReason === "fileSize" ? "File size" : "Recording duration"}</dd></div>
+          {/if}
         </dl>
       </details>
     {/if}

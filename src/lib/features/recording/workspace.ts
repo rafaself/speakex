@@ -17,8 +17,6 @@ import { createRecordingInputOptions, getAppStatusForPhase, resolveRecordingInpu
 import { createRecordingController } from "./controller";
 import { collectOutcomeWarnings } from "./status";
 
-const fallbackRecordingLimitMs = 15 * 60 * 1000;
-
 interface RecorderState {
   status: AppStatus;
   completedTranscription: CompletedTranscriptionStatus | null;
@@ -236,11 +234,6 @@ export function createRecorderWorkspace(context: RecorderWorkspaceContext) {
     getReadyProvider: () => preferences().readyProvider,
     setCompletedTranscriptionStatus: (completedTranscription) => patch({ completedTranscription }),
     refreshProviderReadiness: context.refreshProviderReadiness,
-    resolveRecordingLimitMs: () => {
-      const { nativeStatus, status } = read();
-      return nativeStatus?.maxDurationMs ?? status.recordingTiming?.maxDurationMs ??
-        status.recordedAudio?.maxDurationMs ?? fallbackRecordingLimitMs;
-    },
     setLatestRecordingStatus: (nativeStatus) => patch({ nativeStatus }),
     resetTranscriptionRun: (options) => patch({
       transcript: null,

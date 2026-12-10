@@ -5,8 +5,8 @@ use super::lifecycle::{RecorderLifecycle, RecordingSession};
 use super::wav::WavFileWriter;
 use super::{
     ActiveRecordingSession, CancelledRecording, RecorderError, RecorderPhase, RecorderService,
-    RecorderTransition, RecordingInputDevice, StoppedRecording, MAX_RECORDING_DURATION,
-    MAX_RECORDING_DURATION_MS,
+    RecorderTransition, RecordingInputDevice, RecordingLimitReason, StoppedRecording,
+    DEFAULT_RECORDING_DURATION, DEFAULT_RECORDING_DURATION_MS,
 };
 use crate::transcription::AudioInput;
 use std::fs::{self, File};
@@ -19,12 +19,12 @@ use std::sync::{
 
 static NEXT_TEST_DIRECTORY_NUMBER: AtomicU64 = AtomicU64::new(1);
 
-struct TestDirectory {
+pub(super) struct TestDirectory {
     path: PathBuf,
 }
 
 impl TestDirectory {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let directory_number = NEXT_TEST_DIRECTORY_NUMBER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::current_dir()
             .expect("current dir should be available")
@@ -37,7 +37,7 @@ impl TestDirectory {
         Self { path }
     }
 
-    fn pending_recordings(&self) -> PathBuf {
+    pub(super) fn pending_recordings(&self) -> PathBuf {
         crate::recording_files::prepare_recording_directory(&self.path).unwrap()
     }
 }
@@ -52,8 +52,10 @@ impl Drop for TestDirectory {
 struct FakeRecordingBackend {
     devices: Mutex<Vec<RecordingInputDevice>>,
     start_failure: Mutex<Option<(RecorderError, bool)>>,
+    requested_duration: Mutex<Option<std::time::Duration>>,
     create_file_on_start: bool,
-    limit_reached_on_poll: bool,
+    file_size_bytes: u64,
+    limit_reason_on_poll: Option<RecordingLimitReason>,
 }
 
 impl FakeRecordingBackend {
@@ -61,8 +63,10 @@ impl FakeRecordingBackend {
         Self {
             devices: Mutex::new(devices),
             start_failure: Mutex::new(None),
+            requested_duration: Mutex::new(None),
             create_file_on_start: true,
-            limit_reached_on_poll: false,
+            file_size_bytes: 9,
+            limit_reason_on_poll: None,
         }
     }
 }
@@ -76,6 +80,7 @@ impl super::RecordingBackend for FakeRecordingBackend {
         &self,
         request: super::StartRecordingRequest,
     ) -> Result<StartedRecordingCapture, RecorderError> {
+        *self.requested_duration.lock().unwrap() = Some(request.max_duration);
         let input_device_name = request.selected_device_name;
         let audio_path = request
             .recordings_dir
@@ -106,8 +111,8 @@ impl super::RecordingBackend for FakeRecordingBackend {
             runtime: Box::new(FakeRecordingRuntime {
                 audio_path,
                 input_peak: AtomicU16::new(1200),
-                file_size_bytes: 9,
-                limit_reached_on_poll: self.limit_reached_on_poll,
+                file_size_bytes: self.file_size_bytes,
+                limit_reason_on_poll: self.limit_reason_on_poll,
                 completion_reported: false,
             }),
         })
@@ -118,7 +123,7 @@ struct FakeRecordingRuntime {
     audio_path: PathBuf,
     input_peak: AtomicU16,
     file_size_bytes: u64,
-    limit_reached_on_poll: bool,
+    limit_reason_on_poll: Option<RecordingLimitReason>,
     completion_reported: bool,
 }
 
@@ -130,7 +135,7 @@ impl RecordingRuntime for FakeRecordingRuntime {
     fn finish(self: Box<Self>) -> Result<super::capture::FinishedRecordingArtifact, RecorderError> {
         Ok(super::capture::FinishedRecordingArtifact {
             file_size_bytes: self.file_size_bytes,
-            limit_reached: false,
+            limit_reason: None,
         })
     }
 
@@ -150,13 +155,13 @@ impl RecordingRuntime for FakeRecordingRuntime {
     }
 
     fn poll_completion(&mut self) -> Result<Option<RuntimeCompletion>, RecorderError> {
-        if self.limit_reached_on_poll && !self.completion_reported {
+        if self.limit_reason_on_poll.is_some() && !self.completion_reported {
             self.completion_reported = true;
 
             return Ok(Some(RuntimeCompletion::Stopped(
                 super::capture::FinishedRecordingArtifact {
                     file_size_bytes: self.file_size_bytes,
-                    limit_reached: true,
+                    limit_reason: self.limit_reason_on_poll,
                 },
             )));
         }
@@ -173,7 +178,7 @@ fn recorder_service_for_tests(test_name: &str) -> (RecorderService, TestDirector
             label: "Default Test Microphone".to_string(),
             is_default: true,
         }]),
-        MAX_RECORDING_DURATION,
+        DEFAULT_RECORDING_DURATION,
     )
 }
 
@@ -232,7 +237,7 @@ fn recording_prefers_the_saved_input_and_falls_back_in_device_order() {
     let service = RecorderService::with_backend_and_max_duration(
         directory.pending_recordings(),
         backend.clone(),
-        MAX_RECORDING_DURATION,
+        DEFAULT_RECORDING_DURATION,
     );
 
     for (devices, expected) in [
@@ -255,7 +260,7 @@ fn recording_without_any_inputs_stays_idle() {
     let (service, _directory) = recorder_service_for_tests_with_backend(
         "no-inputs",
         FakeRecordingBackend::with_devices(vec![]),
-        MAX_RECORDING_DURATION,
+        DEFAULT_RECORDING_DURATION,
     );
 
     assert_eq!(
@@ -282,7 +287,7 @@ fn recording_retries_a_disconnected_input_after_cleaning_its_file() {
     let (service, _directory) = recorder_service_for_tests_with_backend(
         "disconnect-on-start",
         backend,
-        MAX_RECORDING_DURATION,
+        DEFAULT_RECORDING_DURATION,
     );
 
     assert_eq!(
@@ -308,7 +313,7 @@ fn recording_returns_the_startup_error_when_its_input_is_still_present() {
     let (service, _directory) = recorder_service_for_tests_with_backend(
         "device-still-present",
         backend,
-        MAX_RECORDING_DURATION,
+        DEFAULT_RECORDING_DURATION,
     );
 
     assert_eq!(service.start(Some("USB".into())).unwrap_err(), error);
@@ -334,7 +339,7 @@ fn recorder_service_starts_and_reports_recording_state() {
         snapshot.input_device_name.as_deref(),
         Some("Default Test Microphone")
     );
-    assert_eq!(snapshot.max_duration_ms, MAX_RECORDING_DURATION_MS);
+    assert_eq!(snapshot.max_duration_ms, DEFAULT_RECORDING_DURATION_MS);
     assert!(!snapshot.limit_reached);
     assert_eq!(snapshot.last_completed_session_id, None);
     assert!(snapshot.elapsed_ms.is_some());
@@ -423,7 +428,7 @@ fn recorder_service_cancel_deletes_audio_file_and_returns_to_idle() {
 #[test]
 fn recorder_service_snapshot_reports_limit_status_after_auto_stop() {
     let backend = FakeRecordingBackend {
-        limit_reached_on_poll: true,
+        limit_reason_on_poll: Some(RecordingLimitReason::Duration),
         ..FakeRecordingBackend::with_devices(vec![RecordingInputDevice {
             name: "Default Test Microphone".to_string(),
             label: "Default Test Microphone".to_string(),
@@ -449,6 +454,7 @@ fn recorder_service_snapshot_reports_limit_status_after_auto_stop() {
     assert_eq!(snapshot.remaining_ms, Some(0));
     assert_eq!(snapshot.max_duration_ms, 250);
     assert!(snapshot.limit_reached);
+    assert_eq!(snapshot.limit_reason, Some(RecordingLimitReason::Duration));
     assert_eq!(
         snapshot.last_completed_session_id.as_deref(),
         Some(session.id.as_str())
@@ -456,9 +462,77 @@ fn recorder_service_snapshot_reports_limit_status_after_auto_stop() {
 }
 
 #[test]
+fn recorder_pins_the_requested_limit_per_session() {
+    let directory = TestDirectory::new("per-session-limit");
+    let backend = Arc::new(FakeRecordingBackend::with_devices(vec![
+        RecordingInputDevice {
+            name: "Default Test Microphone".into(),
+            label: "Default Test Microphone".into(),
+            is_default: true,
+        },
+    ]));
+    let service = RecorderService::with_backend_and_max_duration(
+        directory.pending_recordings(),
+        backend.clone(),
+        DEFAULT_RECORDING_DURATION,
+    );
+    let limit = |minutes: u64| std::time::Duration::from_secs(minutes * 60);
+    let first = service.start_with_limit(None, None, limit(30)).unwrap();
+    assert_eq!(*backend.requested_duration.lock().unwrap(), Some(limit(30)));
+    assert_eq!(first.max_duration_ms, 30 * 60 * 1000);
+    assert_eq!(
+        service.snapshot().unwrap().max_duration_ms,
+        first.max_duration_ms
+    );
+    assert!(service.start_with_limit(None, None, limit(5)).is_err());
+    assert_eq!(
+        service.stop().unwrap().max_duration_ms,
+        first.max_duration_ms
+    );
+
+    let next = service.start_with_limit(None, None, limit(5)).unwrap();
+    assert_eq!(*backend.requested_duration.lock().unwrap(), Some(limit(5)));
+    assert_eq!(next.max_duration_ms, 5 * 60 * 1000);
+    assert_eq!(
+        service.stop().unwrap().max_duration_ms,
+        next.max_duration_ms
+    );
+}
+
+#[test]
+fn file_size_auto_stop_reports_actual_wav_duration() {
+    let backend = FakeRecordingBackend {
+        file_size_bytes: crate::recording_files::WAV_HEADER_BYTES + 16_000 * 2 * 3,
+        limit_reason_on_poll: Some(RecordingLimitReason::FileSize),
+        ..FakeRecordingBackend::with_devices(vec![RecordingInputDevice {
+            name: "Default Test Microphone".into(),
+            label: "Default Test Microphone".into(),
+            is_default: true,
+        }])
+    };
+    let (service, _directory) = recorder_service_for_tests_with_backend(
+        "file-size-auto-stop",
+        backend,
+        DEFAULT_RECORDING_DURATION,
+    );
+    let limit = std::time::Duration::from_secs(60 * 60);
+    let session = service.start_with_limit(None, None, limit).unwrap();
+    let snapshot = service.snapshot().unwrap();
+    assert_eq!(snapshot.phase, RecorderPhase::Idle);
+    assert_eq!(snapshot.limit_reason, Some(RecordingLimitReason::FileSize));
+    assert_eq!(snapshot.elapsed_ms, Some(3000));
+    assert_eq!(snapshot.remaining_ms, Some(0));
+    assert_eq!(snapshot.max_duration_ms, session.max_duration_ms);
+    let stopped = service.stop().unwrap();
+    assert_eq!(stopped.limit_reason, Some(RecordingLimitReason::FileSize));
+    assert_eq!(stopped.audio_input.duration_ms, Some(3000));
+    assert_eq!(stopped.max_duration_ms, session.max_duration_ms);
+}
+
+#[test]
 fn recorder_service_stop_returns_auto_stopped_result_when_limit_was_reached() {
     let backend = FakeRecordingBackend {
-        limit_reached_on_poll: true,
+        limit_reason_on_poll: Some(RecordingLimitReason::Duration),
         ..FakeRecordingBackend::with_devices(vec![RecordingInputDevice {
             name: "Default Test Microphone".to_string(),
             label: "Default Test Microphone".to_string(),
@@ -581,8 +655,14 @@ fn wav_file_writer_persists_pcm_header_and_sample_bytes() {
     let test_directory = TestDirectory::new("wav-writer");
     let audio_path = test_directory.path.join("recording.wav");
 
-    let mut writer = WavFileWriter::create(&audio_path, 8_000, 1, Arc::default())
-        .expect("writer should be created");
+    let mut writer = WavFileWriter::create(
+        &audio_path,
+        8_000,
+        1,
+        DEFAULT_RECORDING_DURATION,
+        Arc::default(),
+    )
+    .expect("writer should be created");
     writer
         .write_samples(&[0, i16::MAX, i16::MIN])
         .expect("samples should be written");
@@ -620,11 +700,11 @@ fn build_recording_session(
                 audio_path: recordings_dir.join(format!("{id}.wav")),
                 input_peak: AtomicU16::new(0),
                 file_size_bytes: 5,
-                limit_reached_on_poll: false,
+                limit_reason_on_poll: None,
                 completion_reported: false,
             }),
         },
-        MAX_RECORDING_DURATION,
+        DEFAULT_RECORDING_DURATION,
     )
 }
 

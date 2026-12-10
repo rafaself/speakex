@@ -14,19 +14,17 @@ interface ManualOutcomeSettingsSnapshot {
   saveAudioFiles: boolean;
 }
 
-export function buildFallbackRecordingStatus(
-  session: ActiveRecordingSession,
-  maxDurationMs: number
-): RecordingStatus {
+export function buildFallbackRecordingStatus(session: ActiveRecordingSession): RecordingStatus {
   return {
     phase: "recording",
     activeSessionId: session.id,
     inputDeviceName: session.inputDeviceName,
     elapsedMs: 0,
     inputPeak: 0,
-    remainingMs: maxDurationMs,
-    maxDurationMs,
+    remainingMs: session.maxDurationMs,
+    maxDurationMs: session.maxDurationMs,
     limitReached: false,
+    limitReason: null,
     lastCompletedSessionId: null
   };
 }
@@ -45,8 +43,9 @@ export function buildRecordingTimingFromRecordedAudio(
 ): RecordingTiming {
   return {
     elapsedMs: recordedAudio.durationMs,
-    remainingMs:
-      recordedAudio.durationMs === null || recordedAudio.maxDurationMs === null
+    remainingMs: recordedAudio.limitReached
+      ? 0
+      : recordedAudio.durationMs === null
         ? null
         : Math.max(recordedAudio.maxDurationMs - recordedAudio.durationMs, 0),
     maxDurationMs: recordedAudio.maxDurationMs,
@@ -91,10 +90,7 @@ export function buildActiveRecordingStatus(args: {
   });
 }
 
-export function mapStoppedRecording(
-  stoppedRecording: StoppedRecording,
-  maxDurationMs: number
-): RecordedAudioMetadata {
+export function mapStoppedRecording(stoppedRecording: StoppedRecording): RecordedAudioMetadata {
   return {
     sessionId: stoppedRecording.sessionId,
     path: stoppedRecording.audioInput.path,
@@ -105,25 +101,28 @@ export function mapStoppedRecording(
     channels: stoppedRecording.channels,
     fileSizeBytes: stoppedRecording.fileSizeBytes,
     limitReached: stoppedRecording.limitReached,
-    maxDurationMs
+    limitReason: stoppedRecording.limitReason,
+    maxDurationMs: stoppedRecording.maxDurationMs
   };
 }
 
 export function buildCompletedRecordingStatus(args: {
   stoppedRecording: StoppedRecording;
-  maxDurationMs: number;
   formatDuration: FormattingDeps["formatDuration"];
   formatFileName: NonNullable<FormattingDeps["formatFileName"]>;
 }) {
-  const recordedAudio = mapStoppedRecording(args.stoppedRecording, args.maxDurationMs);
+  const recordedAudio = mapStoppedRecording(args.stoppedRecording);
   const recordingTiming = buildRecordingTimingFromRecordedAudio(recordedAudio);
+  const limitLabel = recordedAudio.limitReason === "fileSize"
+    ? "file size limit"
+    : `${args.formatDuration(recordedAudio.maxDurationMs)} time limit`;
 
   return getAppStatusForPhase("completed", {
     headline: args.stoppedRecording.limitReached
-      ? `Recording stopped at the ${args.formatDuration(recordingTiming.maxDurationMs)} limit.`
+      ? `Recording stopped at the ${limitLabel}.`
       : "Recorded audio is ready.",
     detail: args.stoppedRecording.limitReached
-      ? `Capture stopped automatically because the maximum recording duration of ${args.formatDuration(recordingTiming.maxDurationMs)} was reached. The audio file was kept locally, and no transcription ran automatically.`
+      ? `Capture stopped automatically at the ${limitLabel}. The audio was kept locally for transcription.`
       : "Recording stopped successfully and kept the audio file locally. Run transcription when you are ready.",
     transcriptTitle: "Recorded audio metadata",
     transcriptPreview: args.stoppedRecording.limitReached

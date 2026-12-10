@@ -1,7 +1,7 @@
 use super::capture::{
     cleanup_unstarted_recording, start_threaded_capture, CancelledRecordingArtifact,
-    CaptureThreadCommand, CaptureThreadResult, FinishedRecordingArtifact, StartRecordingRequest,
-    StartedRecordingCapture, ThreadChannels,
+    CaptureThreadCommand, CaptureThreadResult, StartRecordingRequest, StartedRecordingCapture,
+    ThreadChannels,
 };
 use super::wav::WavFileWriter;
 use super::{RecorderError, RecordingInputDevice};
@@ -118,14 +118,19 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, mut channels: Thr
         .preview_input
         .as_ref()
         .map(|input| input.stop_on_source_change());
-    let writer =
-        match WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS, channels.input_peak.clone()) {
-            Ok(writer) => writer.with_preview(channels.preview_input.take()),
-            Err(error) => {
-                let _ = channels.startup.send(Err(error));
-                return;
-            }
-        };
+    let writer = match WavFileWriter::create(
+        &path,
+        SAMPLE_RATE,
+        CHANNELS,
+        limit,
+        channels.input_peak.clone(),
+    ) {
+        Ok(writer) => writer.with_preview(channels.preview_input.take()),
+        Err(error) => {
+            let _ = channels.startup.send(Err(error));
+            return;
+        }
+    };
 
     let mut child = match capture_command(&source).and_then(|mut command| {
         command
@@ -217,14 +222,9 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, mut channels: Thr
     }
 
     let result = match (outcome, writer) {
-        (Ok((CaptureThreadCommand::Stop, limit_reached)), Ok(writer)) => {
-            writer.finalize(&path).map(|file_size_bytes| {
-                CaptureThreadResult::Stopped(FinishedRecordingArtifact {
-                    file_size_bytes,
-                    limit_reached,
-                })
-            })
-        }
+        (Ok((CaptureThreadCommand::Stop, limit_reached)), Ok(writer)) => writer
+            .finish(&path, limit_reached)
+            .map(CaptureThreadResult::Stopped),
         (Ok((CaptureThreadCommand::Cancel, _)), _) => {
             crate::recording_files::remove_recording(&path)
                 .map(|()| {
@@ -236,6 +236,13 @@ fn run_capture(path: PathBuf, source: String, limit: Duration, mut channels: Thr
                     path: path.clone(),
                     message: error.to_string(),
                 })
+        }
+        (Err(_), Ok(writer)) if writer.at_limit() => {
+            // The reader exits when it reaches a capture limit. A finished
+            // reader otherwise indicates the input disconnected.
+            writer
+                .finish(&path, false)
+                .map(CaptureThreadResult::Stopped)
         }
         (Err(error), Ok(writer)) => {
             // Keep a valid partial WAV available in the pending directory for recovery.
@@ -353,6 +360,9 @@ fn copy_pcm(
         if !started && aligned > 0 {
             let _ = first_packet.try_send(());
             started = true;
+        }
+        if writer.at_limit() {
+            return Ok(writer);
         }
         remaining = total - aligned;
         if remaining != 0 {
@@ -523,8 +533,14 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("speakex-pcm-reader-{}.wav", std::process::id()));
         let peak = Arc::default();
-        let writer =
-            WavFileWriter::create(&path, SAMPLE_RATE, CHANNELS, Arc::clone(&peak)).unwrap();
+        let writer = WavFileWriter::create(
+            &path,
+            SAMPLE_RATE,
+            CHANNELS,
+            Duration::from_secs(1),
+            Arc::clone(&peak),
+        )
+        .unwrap();
         let (first_packet, ready) = mpsc::sync_channel(1);
         let writer = copy_pcm(
             ByteReader(std::io::Cursor::new(vec![1, 2, 3, 4, 5])),

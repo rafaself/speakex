@@ -1,4 +1,6 @@
-use crate::app_settings::{load_selected_microphone_name, load_transcription_settings};
+use crate::app_settings::{
+    load_recording_limit, load_selected_microphone_name, load_transcription_settings,
+};
 use crate::live_preview::{LivePreview, PreviewOutput};
 use crate::recorder::{ActiveRecordingSession, RecorderService};
 use crate::recording_monitor::emit_live_preview;
@@ -86,14 +88,12 @@ pub(crate) fn start_with_preview_output<R: Runtime>(
             language: settings.default_language,
             output,
         });
-    let result = if preview.is_some() {
-        recorder.start_with_preview(microphone, preview)
-    } else {
-        recorder.start(microphone)
-    };
-    result.map_err(|error| {
-        StartRecordingError::capture(format!("failed to start recording: {error}"))
-    })
+    let max_duration = load_recording_limit(app).map_err(StartRecordingError::capture)?;
+    recorder
+        .start_with_limit(microphone, preview, max_duration)
+        .map_err(|error| {
+            StartRecordingError::capture(format!("failed to start recording: {error}"))
+        })
 }
 
 fn require_ready_provider(

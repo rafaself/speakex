@@ -331,6 +331,7 @@ mod tests {
             remaining_ms: None,
             max_duration_ms: 900_000,
             limit_reached: false,
+            limit_reason: None,
             last_completed_session_id: None,
         }
     }

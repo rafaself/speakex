@@ -20,6 +20,8 @@ Set up a global shortcut in **Settings → Shortcuts** and start a recording wit
 
 SpeakeX defaults to **Whisper Base**. Choose **Install Whisper Base** in Recorder to download the model and enable recording. Tiny downloads faster and uses less memory. Change the model or language under **Settings → Transcription**. In Recorder, press the microphone button and speak. Stop to finalize the recording, then edit or copy the transcript in the same field.
 
+Choose a **Recording limit** under **Settings → Audio input**. The default is 15 minutes. Changes apply to new recordings, and the file size limit can stop capture sooner.
+
 ## Repository docs
 
 - `docs/architecture/project-structure.md` — repository map and directory responsibilities

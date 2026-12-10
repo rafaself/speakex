@@ -18,6 +18,8 @@ Settings gets the Whisper model catalog and readiness from Rust. The recording c
 
 The Settings microphone picker displays the inputs published by Rust and saves the user's preference. Rust resolves that preference on every recording start. When the saved input is disconnected, Settings names the temporary replacement. SpeakeX returns to the saved microphone when it reconnects, and the recording control is disabled while there are no inputs.
 
+Audio input also offers a recording limit of 5, 10, 15, 30, or 60 minutes. Recorder displays the limit reported by the active session. A change in Settings applies to the next recording. After an automatic stop, Recorder indicates whether the time or file size limit was reached and offers transcription of the saved audio.
+
 The app rail opens Recorder, History, and Settings. Settings keeps its section list visible at the 800 × 600 minimum window size and scrolls the selected detail pane independently. Settings opens on Transcription on the first visit and remembers the last section for the current session. The Local Whisper button in Recorder opens Transcription directly. Diagnostics is a Settings section.
 
 History opens with the latest 20 saved recordings. **Show older recordings** reveals the next group. Each row opens the full transcript and its metadata, copies the full text, and plays retained audio when available. Row actions include deleting the entry, and the History actions menu can clear the list. Playback stops when leaving History.

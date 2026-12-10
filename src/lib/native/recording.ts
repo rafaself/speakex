@@ -10,7 +10,10 @@ export interface RecordingInputDevice {
 export interface ActiveRecordingSession {
   id: string;
   inputDeviceName: string;
+  maxDurationMs: number;
 }
+
+export type RecordingLimitReason = "duration" | "fileSize";
 
 export interface RecordingStatus {
   phase: "idle" | "starting" | "recording" | "stopping" | "cancelling";
@@ -21,6 +24,7 @@ export interface RecordingStatus {
   remainingMs: number | null;
   maxDurationMs: number;
   limitReached: boolean;
+  limitReason: RecordingLimitReason | null;
   lastCompletedSessionId: string | null;
 }
 
@@ -37,7 +41,9 @@ export interface StoppedRecording {
   sampleRateHz: number;
   channels: number;
   fileSizeBytes: number;
+  maxDurationMs: number;
   limitReached: boolean;
+  limitReason: RecordingLimitReason | null;
 }
 
 export interface CancelledRecording {

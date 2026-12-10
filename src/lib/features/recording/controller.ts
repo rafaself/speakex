@@ -124,7 +124,6 @@ interface RecordingControllerContext {
   getReadyProvider: () => TranscriptionProvider | null;
   setCompletedTranscriptionStatus: (value: CompletedTranscriptionStatus | null) => void;
   refreshProviderReadiness: () => Promise<void>;
-  resolveRecordingLimitMs: () => number;
   setLatestRecordingStatus: (status: RecordingStatus | null) => void;
   resetTranscriptionRun: (options?: { clearCompletedRecordingMetadata?: boolean }) => void;
   setLatestCompletedRecordingMetadata: (value: RecordedAudioMetadata | null) => void;
@@ -284,7 +283,8 @@ export function createRecordingController(context: RecordingControllerContext) {
       }
       context.setActiveRecordingSession({
         id: status.activeSessionId,
-        inputDeviceName: status.inputDeviceName
+        inputDeviceName: status.inputDeviceName,
+        maxDurationMs: status.maxDurationMs
       });
       context.setAppStatus(
         buildActiveRecordingStatus({
@@ -332,13 +332,16 @@ export function createRecordingController(context: RecordingControllerContext) {
 
   async function finalizeCompletedRecording(status: RecordingStatus, sessionId: string) {
     const recordingTiming = buildRecordingTimingFromStatus(status);
+    const limitLabel = status.limitReason === "fileSize"
+      ? "file size limit"
+      : `${context.formatDuration(status.maxDurationMs)} time limit`;
 
     context.setRecordingCommandState("stopping");
     context.setAppStatus(
       getAppStatusForPhase("recording", {
-        headline: status.limitReached ? "Maximum duration reached." : "Finalizing recorded audio.",
+        headline: status.limitReached ? "Recording limit reached." : "Finalizing recorded audio.",
         detail: status.limitReached
-          ? `Capture stopped automatically after reaching the ${context.formatDuration(status.maxDurationMs)} limit. Finalizing the local recording now.`
+          ? `Capture stopped automatically at the ${limitLabel}. Finalizing the local recording now.`
           : "Recording has stopped. Finalizing the local recording now.",
         transcriptPreview: status.limitReached
           ? "The app is preparing the completed recording after the automatic safety stop. No transcription will run automatically."
@@ -360,7 +363,6 @@ export function createRecordingController(context: RecordingControllerContext) {
       lastCompletedSessionId = stoppedRecording.sessionId;
       const completedStatus = buildCompletedRecordingStatus({
         stoppedRecording,
-        maxDurationMs: context.resolveRecordingLimitMs(),
         formatDuration: context.formatDuration,
         formatFileName: context.formatFileName
       });
@@ -378,7 +380,7 @@ export function createRecordingController(context: RecordingControllerContext) {
         getAppStatusForPhase("error", {
           detail,
           transcriptPreview: status.limitReached
-            ? `The recorder hit the hard time limit, and SpeakeX could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`
+            ? `The recorder hit the ${limitLabel}, and SpeakeX could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`
             : `SpeakeX could not finish loading the completed recording metadata: ${summary} No transcription ran automatically.`,
           inputLabel: status.inputDeviceName ?? context.getSelectedMicrophoneLabel(),
           durationLabel: buildDurationSummaryLabel(recordingTiming, {
@@ -407,7 +409,7 @@ export function createRecordingController(context: RecordingControllerContext) {
       context.setActiveRecordingSession(session);
       context.setAppStatus(
         buildActiveRecordingStatus({
-          status: buildFallbackRecordingStatus(session, context.resolveRecordingLimitMs()),
+          status: buildFallbackRecordingStatus(session),
           selectedMicrophoneLabel: context.getSelectedMicrophoneLabel(),
           formatDuration: context.formatDuration
         })
@@ -605,7 +607,6 @@ export function createRecordingController(context: RecordingControllerContext) {
       const stoppedRecording = await stopRecording();
       const completedStatus = buildCompletedRecordingStatus({
         stoppedRecording,
-        maxDurationMs: context.resolveRecordingLimitMs(),
         formatDuration: context.formatDuration,
         formatFileName: context.formatFileName
       });

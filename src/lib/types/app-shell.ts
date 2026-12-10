@@ -1,4 +1,5 @@
 import type { AppSettings, ProviderId } from "$lib/settings/schema";
+import type { RecordingLimitReason } from "$lib/native/recording";
 
 export type AppSection = "recording" | "history" | "settings";
 
@@ -21,7 +22,8 @@ export interface RecordedAudioMetadata {
   channels: number;
   fileSizeBytes: number;
   limitReached: boolean;
-  maxDurationMs: number | null;
+  limitReason: RecordingLimitReason | null;
+  maxDurationMs: number;
 }
 
 export interface AppStatus {

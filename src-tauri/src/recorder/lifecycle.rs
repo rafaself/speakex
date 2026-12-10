@@ -3,8 +3,9 @@ use super::capture::{
 };
 use super::{
     ActiveRecordingSession, CancelledRecording, RecorderError, RecorderPhase, RecorderSnapshot,
-    RecorderTransition, StoppedRecording, MAX_RECORDING_DURATION_MS,
+    RecorderTransition, RecordingLimitReason, StoppedRecording, DEFAULT_RECORDING_DURATION_MS,
 };
+use crate::recording_files::WAV_HEADER_BYTES;
 use crate::recording_transcription::RecordingTranscriptionState;
 use crate::transcription::AudioInput;
 use std::path::PathBuf;
@@ -46,6 +47,7 @@ impl RecordingSession {
         ActiveRecordingSession {
             id: self.id.clone(),
             input_device_name: self.input_device_name.clone(),
+            max_duration_ms: self.max_duration_ms(),
         }
     }
 
@@ -59,6 +61,7 @@ impl RecordingSession {
             remaining_ms: Some(self.remaining_ms()),
             max_duration_ms: self.max_duration_ms(),
             limit_reached: false,
+            limit_reason: None,
             last_completed_session_id: None,
         }
     }
@@ -90,11 +93,14 @@ impl RecordingSession {
         self.max_duration.as_millis().try_into().unwrap_or(u64::MAX)
     }
 
-    fn stop_result(self) -> Result<StoppedRecording, RecorderError> {
+    fn finish_recording(
+        self,
+        finished: Option<FinishedRecordingArtifact>,
+    ) -> Result<StoppedRecording, RecorderError> {
+        let elapsed_ms = self.elapsed_ms();
+        let max_duration_ms = self.max_duration_ms();
         let RecordingSession {
             id,
-            started_at,
-            max_duration,
             audio_path,
             input_device_name,
             sample_rate_hz,
@@ -102,76 +108,33 @@ impl RecordingSession {
             runtime,
             ..
         } = self;
-        let finished_artifact = runtime.finish()?;
-        let duration_ms = if finished_artifact.limit_reached {
-            max_duration.as_millis().try_into().unwrap_or(u64::MAX)
-        } else {
-            started_at
-                .elapsed()
-                .min(max_duration)
-                .as_millis()
-                .try_into()
-                .unwrap_or(u64::MAX)
+        let finished = match finished {
+            Some(artifact) => artifact,
+            None => runtime.finish()?,
         };
-
-        Ok(Self::build_stopped_recording_from_parts(
-            id,
-            audio_path,
-            input_device_name,
-            sample_rate_hz,
-            channels,
-            duration_ms,
-            finished_artifact,
-        ))
-    }
-
-    fn build_stopped_recording(
-        self,
-        finished_artifact: FinishedRecordingArtifact,
-    ) -> StoppedRecording {
-        let duration_ms = if finished_artifact.limit_reached {
-            self.max_duration_ms()
-        } else {
-            self.elapsed_ms()
+        let duration_ms = match finished.limit_reason {
+            Some(RecordingLimitReason::Duration) => max_duration_ms,
+            Some(RecordingLimitReason::FileSize) => finished
+                .file_size_bytes
+                .saturating_sub(WAV_HEADER_BYTES)
+                .saturating_mul(1000)
+                .checked_div(
+                    u64::from(sample_rate_hz) * u64::from(channels) * size_of::<i16>() as u64,
+                )
+                .unwrap_or(elapsed_ms),
+            None => elapsed_ms,
         };
-        let RecordingSession {
-            id,
-            audio_path,
-            input_device_name,
-            sample_rate_hz,
-            channels,
-            ..
-        } = self;
-
-        Self::build_stopped_recording_from_parts(
-            id,
-            audio_path,
-            input_device_name,
-            sample_rate_hz,
-            channels,
-            duration_ms,
-            finished_artifact,
-        )
-    }
-
-    fn build_stopped_recording_from_parts(
-        id: String,
-        audio_path: PathBuf,
-        input_device_name: String,
-        sample_rate_hz: u32,
-        channels: u16,
-        duration_ms: u64,
-        finished_artifact: FinishedRecordingArtifact,
-    ) -> StoppedRecording {
-        StoppedRecording {
+        Ok(StoppedRecording {
             session_id: id,
             audio_input: AudioInput::new(audio_path, RECORDING_MIME_TYPE, Some(duration_ms)),
             input_device_name,
             sample_rate_hz,
             channels,
-            file_size_bytes: finished_artifact.file_size_bytes,
-            limit_reached: finished_artifact.limit_reached,
-        }
+            file_size_bytes: finished.file_size_bytes,
+            max_duration_ms,
+            limit_reached: finished.limit_reason.is_some(),
+            limit_reason: finished.limit_reason,
+        })
     }
 
     fn cancel_result(self) -> Result<CancelledRecording, RecorderError> {
@@ -187,25 +150,13 @@ impl RecordingSession {
 pub(super) struct LastStoppedRecording {
     pub(super) recording: StoppedRecording,
     pub(super) transcription: Arc<tauri::async_runtime::Mutex<RecordingTranscriptionState>>,
-    input_device_name: String,
-    elapsed_ms: u64,
-    max_duration_ms: u64,
-    remaining_ms: u64,
-    limit_reached: bool,
 }
 
 impl LastStoppedRecording {
-    fn from_stopped(stopped: &StoppedRecording, max_duration_ms: u64) -> Self {
-        let elapsed_ms = stopped.audio_input.duration_ms.unwrap_or_default();
-
+    fn from_stopped(stopped: &StoppedRecording) -> Self {
         Self {
             recording: stopped.clone(),
             transcription: Arc::default(),
-            input_device_name: stopped.input_device_name.clone(),
-            elapsed_ms,
-            max_duration_ms,
-            remaining_ms: max_duration_ms.saturating_sub(elapsed_ms),
-            limit_reached: stopped.limit_reached,
         }
     }
 }
@@ -228,8 +179,9 @@ impl RecorderLifecycleState {
                 elapsed_ms: None,
                 input_peak: None,
                 remaining_ms: None,
-                max_duration_ms: MAX_RECORDING_DURATION_MS,
+                max_duration_ms: DEFAULT_RECORDING_DURATION_MS,
                 limit_reached: false,
+                limit_reason: None,
                 last_completed_session_id: None,
             },
             Self::Starting(session) => session.snapshot(RecorderPhase::Starting, sample_meter),
@@ -264,14 +216,19 @@ impl RecorderLifecycle {
             RecorderLifecycleState::Idle => {
                 let mut snapshot = self.state.snapshot(false);
                 if let Some(last_stopped_recording) = &self.last_stopped_recording {
-                    snapshot.input_device_name =
-                        Some(last_stopped_recording.input_device_name.clone());
-                    snapshot.elapsed_ms = Some(last_stopped_recording.elapsed_ms);
-                    snapshot.remaining_ms = Some(last_stopped_recording.remaining_ms);
-                    snapshot.max_duration_ms = last_stopped_recording.max_duration_ms;
-                    snapshot.limit_reached = last_stopped_recording.limit_reached;
-                    snapshot.last_completed_session_id =
-                        Some(last_stopped_recording.recording.session_id.clone());
+                    let stopped = &last_stopped_recording.recording;
+                    let elapsed_ms = stopped.audio_input.duration_ms.unwrap_or_default();
+                    snapshot.input_device_name = Some(stopped.input_device_name.clone());
+                    snapshot.elapsed_ms = Some(elapsed_ms);
+                    snapshot.remaining_ms = Some(if stopped.limit_reached {
+                        0
+                    } else {
+                        stopped.max_duration_ms.saturating_sub(elapsed_ms)
+                    });
+                    snapshot.max_duration_ms = stopped.max_duration_ms;
+                    snapshot.limit_reached = stopped.limit_reached;
+                    snapshot.limit_reason = stopped.limit_reason;
+                    snapshot.last_completed_session_id = Some(stopped.session_id.clone());
                 }
 
                 snapshot
@@ -284,12 +241,9 @@ impl RecorderLifecycle {
         match std::mem::replace(&mut self.state, RecorderLifecycleState::Idle) {
             RecorderLifecycleState::Recording(mut session) => match session.poll_completion()? {
                 Some(finished_artifact) => {
-                    let max_duration_ms = session.max_duration_ms();
-                    let stopped = session.build_stopped_recording(finished_artifact);
-                    self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(
-                        &stopped,
-                        max_duration_ms,
-                    ));
+                    let stopped = session.finish_recording(Some(finished_artifact))?;
+                    self.last_stopped_recording =
+                        Some(LastStoppedRecording::from_stopped(&stopped));
 
                     Ok(Some(stopped))
                 }
@@ -357,12 +311,8 @@ impl RecorderLifecycle {
     pub(super) fn complete_stop(&mut self) -> Result<StoppedRecording, RecorderError> {
         match std::mem::replace(&mut self.state, RecorderLifecycleState::Idle) {
             RecorderLifecycleState::Stopping(session) => {
-                let max_duration_ms = session.max_duration_ms();
-                let stopped = session.stop_result()?;
-                self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(
-                    &stopped,
-                    max_duration_ms,
-                ));
+                let stopped = session.finish_recording(None)?;
+                self.last_stopped_recording = Some(LastStoppedRecording::from_stopped(&stopped));
 
                 Ok(stopped)
             }

@@ -138,7 +138,9 @@ function createStoppedRecording(sessionId: string) {
     sampleRateHz: 48_000,
     channels: 2,
     fileSizeBytes: 256_000,
-    limitReached: false
+    maxDurationMs: 900_000,
+    limitReached: false,
+    limitReason: null
   };
 }
 
@@ -248,7 +250,8 @@ describe("+page integration", () => {
     ]);
     recordingMocks.startRecording.mockResolvedValue({
       id: "session-1",
-      inputDeviceName: "USB Mic"
+      inputDeviceName: "USB Mic",
+      maxDurationMs: 900_000
     });
     recordingMocks.stopRecording.mockResolvedValue(createStoppedRecording("session-1"));
     recordingMocks.cancelRecording.mockResolvedValue({
@@ -264,6 +267,7 @@ describe("+page integration", () => {
       remainingMs: null,
       maxDurationMs: 900_000,
       limitReached: false,
+      limitReason: null,
       lastCompletedSessionId: null
     });
     historyMocks.getHistory.mockResolvedValue([
@@ -813,7 +817,7 @@ describe("+page integration", () => {
       selectedMicrophone: saved.name
     });
     recordingMocks.listRecordingInputDevices.mockResolvedValue([backup, systemDefault]);
-    recordingMocks.startRecording.mockResolvedValue({ id: "session-1", inputDeviceName: systemDefault.label });
+    recordingMocks.startRecording.mockResolvedValue({ id: "session-1", inputDeviceName: systemDefault.label, maxDurationMs: 900_000 });
     const mounted = render(Page);
     const sidebar = workspaceNavigation();
 
@@ -1014,11 +1018,87 @@ describe("+page integration", () => {
     expect(await screen.findByRole("button", { name: "Stop and transcribe with Local Whisper" })).toBe(start);
     publishRecordingUpdate({ kind: "status", value: {
       phase: "recording", activeSessionId: "session-1", inputDeviceName: "USB Mic", elapsedMs: 61_000, inputPeak: 12_000,
-      remainingMs: 839_000, maxDurationMs: 900_000, limitReached: false, lastCompletedSessionId: null
+      remainingMs: 839_000, maxDurationMs: 900_000, limitReached: false, limitReason: null, lastCompletedSessionId: null
     } });
     await waitFor(() => expect(screen.getByLabelText("Elapsed time")).toHaveTextContent("01:01"));
     expect(screen.getByRole("meter", { name: "Microphone input level" })).toHaveAttribute("value", "61");
     expect(screen.getByText("15:00 max")).toBeVisible();
+  });
+
+  it("restores a saved recording limit and keeps the active session's limit when it changes", async () => {
+    const user = userEvent.setup();
+    let stored = toStoredAppSettings(createDefaultAppSettings());
+    settingsMocks.loadAppSettings.mockImplementation(async () => normalizeStoredAppSettings(stored));
+    settingsMocks.saveAppSettings.mockImplementation(async (settings) => {
+      stored = toStoredAppSettings(settings);
+      return normalizeStoredAppSettings(stored);
+    });
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
+    recordingMocks.startRecording.mockImplementation(async () => ({
+      id: "session-1",
+      inputDeviceName: "USB Mic",
+      maxDurationMs: stored.recording_limit_minutes * 60_000
+    }));
+
+    const openLimit = async () => {
+      await user.click(workspaceNavigation().getByRole("button", { name: "Settings" }));
+      await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "recording limit{Enter}");
+      return screen.getByRole("button", { name: "Recording limit" });
+    };
+    const page = render(Page);
+    const initialLimit = await openLimit();
+    expect(initialLimit).toHaveFocus();
+    expect(initialLimit).toHaveAccessibleDescription("15 minutes");
+    await chooseMenuOption(user, "Recording limit", "30 minutes");
+    await waitFor(() => expect(stored.recording_limit_minutes).toBe(30));
+
+    page.unmount();
+    render(Page);
+    expect(await openLimit()).toHaveAccessibleDescription("30 minutes");
+    await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
+    const start = await screen.findByRole("button", { name: "Start recording" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    expect(await screen.findByText("30:00 max")).toBeVisible();
+
+    await openLimit();
+    await chooseMenuOption(user, "Recording limit", "5 minutes");
+    await waitFor(() => expect(stored.recording_limit_minutes).toBe(5));
+    await user.click(workspaceNavigation().getByRole("button", { name: "Recorder" }));
+    expect(screen.getByText("30:00 max")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Discard recording" }));
+    const next = await screen.findByRole("button", { name: "Start recording" });
+    recordingMocks.startRecording.mockResolvedValueOnce({
+      id: "session-2", inputDeviceName: "USB Mic", maxDurationMs: stored.recording_limit_minutes * 60_000
+    });
+    await user.click(next);
+    expect(await screen.findByText("05:00 max")).toBeVisible();
+  });
+
+  it("keeps audio available for transcription when the file size limit stops recording early", async () => {
+    settingsMocks.getTranscriptionProviderReadiness.mockResolvedValue("ready");
+    const maxDurationMs = 60 * 60_000;
+    const elapsedMs = 23 * 60_000;
+    const audio = createStoppedRecording("size-limited");
+    recordingMocks.getCompletedRecording.mockResolvedValueOnce({
+      ...audio,
+      audioInput: { ...audio.audioInput, durationMs: elapsedMs },
+      maxDurationMs,
+      limitReached: true,
+      limitReason: "fileSize"
+    });
+    render(Page);
+    await waitFor(() => expect(recordingMocks.getRecordingStatus).toHaveBeenCalled());
+    publishRecordingUpdate({ kind: "status", value: {
+      phase: "idle", activeSessionId: null, inputDeviceName: null, elapsedMs, inputPeak: null,
+      remainingMs: 0, maxDurationMs, limitReached: true, limitReason: "fileSize",
+      lastCompletedSessionId: "size-limited"
+    } });
+
+    expect(await screen.findByText("Recording stopped at the file size limit. The audio is ready to transcribe."))
+      .toBeVisible();
+    expect(await screen.findByRole("button", { name: "Transcribe with Local Whisper" })).toBeEnabled();
+    expect(transcriptionMocks.runCompletedRecordingTranscription).not.toHaveBeenCalled();
   });
 
   it.each(["openai", null])("uses only Local Whisper with a saved provider choice of %s", async (provider) => {
@@ -1071,6 +1151,7 @@ describe("+page integration", () => {
       remainingMs: null,
       maxDurationMs: 900_000,
       limitReached: false,
+      limitReason: null,
       lastCompletedSessionId: "shortcut-session"
     });
     render(Page);
@@ -1130,7 +1211,7 @@ describe("+page integration", () => {
     publishRecordingUpdate({ kind: "status", value: {
       phase: "recording", activeSessionId: "shortcut-session", inputDeviceName: "USB Mic",
       elapsedMs: 800, inputPeak: 1000, remainingMs: 899_200, maxDurationMs: 900_000,
-      limitReached: false, lastCompletedSessionId: null
+      limitReached: false, limitReason: null, lastCompletedSessionId: null
     } });
     publishRecordingUpdate({ kind: "livePreview", value: {
       sessionId: "shortcut-session", update: { kind: "draft", stable: "", tail: "New speech." }

@@ -16,6 +16,7 @@
     getRecordingShortcutDisplayTokens
   } from "$lib/features/shortcut/presenter";
   import type { RecordingInputOption, SettingsDraft } from "$lib/types/app-shell";
+  import { recordingLimitMinutesOptions } from "$lib/settings/schema";
   import type { TranscriptionProvider } from "$lib/settings/schema";
   import type { DraftToggleKey, ExternalTranscriptDelivery } from "$lib/settings/schema";
 
@@ -35,6 +36,7 @@
   export let recordingShortcutDraft = "";
   export let onEditRecordingShortcut: (value: string) => void;
   export let settingsDraft: SettingsDraft;
+  export let isSettingsLoading = false;
   export let selectedMicrophoneValue = "default";
   export let recordingInputOptions: RecordingInputOption[] = [];
   export let languageOptions: Array<{ value: string; label: string }> = [];
@@ -53,6 +55,7 @@
   export let canReapplyRecordingShortcut = false;
   export let canClearRecordingShortcut = false;
   export let onUpdateMicrophone: (value: string) => void;
+  export let onUpdateRecordingLimit: (value: string) => void;
   export let onUpdateLanguage: (value: string) => void;
   export let onToggleSetting: (key: DraftToggleKey) => void;
   export let onUpdateExternalTranscriptDelivery: (value: ExternalTranscriptDelivery) => void;
@@ -65,6 +68,10 @@
     { value: "light", label: "Light" },
     { value: "dark", label: "Dark" }
   ];
+  const recordingLimitOptions = recordingLimitMinutesOptions.map((minutes) => ({
+    value: String(minutes),
+    label: `${minutes} minutes`
+  }));
   const preferences = [
     { control: settingsControls.autoCopy, key: "autoCopy" },
     { control: settingsControls.saveHistory, key: "saveTranscriptionHistory" },
@@ -206,6 +213,20 @@
     {#if recordingDevicesStatusMessage}
       <p class="status-copy">{recordingDevicesStatusMessage}</p>
     {/if}
+  </SettingRow>
+  <SettingRow
+    label={settingsControls.recordingLimit.label}
+    controlId={settingsControls.recordingLimit.controlId}
+    description={settingsControls.recordingLimit.description}
+  >
+    <MenuList
+      triggerId={settingsControls.recordingLimit.controlId}
+      label={settingsControls.recordingLimit.label}
+      value={String(settingsDraft.recordingLimitMinutes)}
+      options={recordingLimitOptions}
+      disabled={isSettingsLoading}
+      onSelect={onUpdateRecordingLimit}
+    />
   </SettingRow>
 {:else if section === "appearance"}
   <SettingRow label={settingsControls.theme.label} controlId={settingsControls.theme.controlId}>
