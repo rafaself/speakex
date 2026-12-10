@@ -7,6 +7,7 @@
   import { copyTranscript, type Transcript } from "$lib/native/transcription";
   import type { RecordedAudioMetadata } from "$lib/types/app-shell";
   import LiveWaveform from "../ui/LiveWaveform.svelte";
+  import ShortcutKeys from "../ui/ShortcutKeys.svelte";
   import ProviderKeyDialog from "./ProviderKeyDialog.svelte";
 
   export let recordingSession: ActiveRecordingSession | null;
@@ -373,8 +374,8 @@
             {#if recordedAudio.durationMs !== null}<span>{formatTimer(recordedAudio.durationMs)}</span>{/if}
           </footer>
         {:else if setup.kind === "ready" && canStartRecording && shortcutTokens.length > 0}
-          <span class="shortcut" aria-label={"Recording shortcut " + shortcutTokens.join(" ")}>
-            {#each shortcutTokens as token}<kbd>{token}</kbd>{/each}
+          <span class="shortcut" role="group" aria-label={"Recording shortcut " + shortcutTokens.join(" ")}>
+            <ShortcutKeys tokens={shortcutTokens} />
           </span>
         {/if}
       </section>
@@ -579,16 +580,7 @@
   .install-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem; font-size: 0.8rem; color: var(--muted); }
   .install-progress progress { width: min(12rem, 43vw); height: 0.55rem; accent-color: var(--ink); }
 
-  .shortcut { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.25rem; }
-  kbd {
-    min-width: 0.8rem;
-    padding: 0.16rem 0.32rem;
-    border: 1px solid var(--field-border);
-    border-radius: 0.28rem;
-    background: var(--field);
-    color: var(--ink);
-    font: 500 0.71rem/1.15 ui-monospace, monospace;
-  }
+  .shortcut { max-inline-size: 100%; }
 
   .primary, .secondary, .quiet {
     display: inline-flex;

@@ -157,13 +157,6 @@
 }
 .onboarding .setup-summary dt { color: var(--muted); }
 .onboarding .setup-summary dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-.onboarding .summary-keys { display: inline-flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.25rem; }
-.onboarding .summary-keys kbd {
-  padding: 0.2rem 0.35rem;
-  border: 1px solid var(--line);
-  border-radius: 0.25rem;
-  background: var(--surface);
-}
 .onboarding .check-stroke { stroke-dasharray: 1; animation: onboarding-check 310ms var(--ob-ease) both; }
 @keyframes onboarding-check { from { stroke-dashoffset: 1; } }
 

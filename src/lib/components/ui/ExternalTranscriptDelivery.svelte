@@ -1,11 +1,14 @@
 <script lang="ts">
   import type { AutoPastePermission } from "$lib/native/settings";
   import type { ExternalTranscriptDelivery } from "$lib/settings/schema";
+  import ControlButton from "./ControlButton.svelte";
+  import SettingRow from "./SettingRow.svelte";
 
   export let value: ExternalTranscriptDelivery;
   export let permission: AutoPastePermission | null;
   export let busy: boolean;
   export let triggerId: string | undefined = undefined;
+  export let divider = false;
   export let onSelect: (value: ExternalTranscriptDelivery) => void;
   export let onRequestPermission: () => void;
 
@@ -14,20 +17,16 @@
     { value: "automatic", label: "Insert automatically" },
     { value: "clipboard", label: "Clipboard only" }
   ] as const;
+
+  $: description = value === "clipboard"
+    ? "Your transcript is copied when you stop a shortcut recording. Paste it with Ctrl+V or ⌘V."
+    : permission === "native"
+      ? "SpeakeX pastes the transcript when you stop a shortcut recording in another app."
+      : "Local Whisper inserts words as they stabilize while you speak in supported text fields. The full transcript is copied when you stop.";
 </script>
 
-<div class="delivery">
-  <div>
-    <div class="title">{label}</div>
-    <p>
-      {#if value === "clipboard"}
-        Your transcript is copied when you stop a shortcut recording. Paste it with Ctrl+V or ⌘V.
-      {:else if permission === "native"}
-        SpeakeX pastes the transcript when you stop a shortcut recording in another app.
-      {:else}
-        Local Whisper inserts words as they stabilize while you speak in supported text fields. The full transcript is copied when you stop.
-      {/if}
-    </p>
+<SettingRow {label} {description} {divider}>
+  <div slot="help">
     {#if value === "automatic"}
       <div aria-live="polite">
         {#if permission === "requesting"}
@@ -37,9 +36,9 @@
         {/if}
       </div>
       {#if permission === "needsPermission"}
-        <button class="permission" type="button" disabled={busy} on:click={onRequestPermission}>
-          Allow keyboard access
-        </button>
+        <div class="permission">
+          <ControlButton disabled={busy} on:click={onRequestPermission}>Allow keyboard access</ControlButton>
+        </div>
       {/if}
     {/if}
   </div>
@@ -58,36 +57,26 @@
       </label>
     {/each}
   </fieldset>
-</div>
+</SettingRow>
 
 <style>
-  .delivery {
-    display: flex;
-    align-items: start;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.65rem 1.5rem;
-  }
-
-  .delivery > :first-child { flex: 1 1 15rem; }
-  .title { color: var(--ink); font-size: 0.94rem; font-weight: 600; line-height: 1.4; }
-  p { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.83rem; line-height: 1.5; }
+  p { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
   .control {
     display: flex;
     flex-wrap: wrap;
     gap: 0.2rem;
     min-width: 0;
-    max-width: 100%;
     margin: 0;
-    padding: 0.2rem;
-    border: 1px solid var(--field-border);
-    border-radius: 0.6rem;
-    background: var(--canvas);
+    padding: 0.15rem;
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--control-surface);
+    text-align: start;
   }
 
   .control label {
     position: relative;
-    padding: 0.35rem 0.55rem;
+    padding: 0.25rem 0.48rem;
     border-radius: 0.4rem;
     color: var(--muted);
     font-size: 0.83rem;
@@ -95,7 +84,7 @@
   }
 
   .control label.selected { background: var(--selected); color: var(--ink); }
-  .control:not(:disabled) label:hover { background: var(--hover); color: var(--ink); }
+  .control:not(:disabled) label:hover { background: var(--control-hover); color: var(--ink); }
   .control label:has(:focus-visible) { box-shadow: inset 0 0 0 1px var(--focus); }
   .control:disabled { opacity: 0.5; }
   .control:disabled label { cursor: default; }
@@ -109,17 +98,5 @@
     cursor: inherit;
   }
 
-  .permission {
-    margin-top: 0.4rem;
-    padding: 0.45rem 0.65rem;
-    border: 1px solid var(--field-border);
-    border-radius: 0.5rem;
-    background: var(--surface);
-    color: var(--ink);
-    font-size: 0.83rem;
-    font-weight: 600;
-  }
-
-  .permission:hover:not(:disabled) { background: var(--hover); }
-  .permission:disabled { opacity: 0.45; cursor: default; }
+  .permission { margin-top: 0.5rem; }
 </style>

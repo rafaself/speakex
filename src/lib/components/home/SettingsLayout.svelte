@@ -140,7 +140,7 @@
     box-sizing: border-box;
     border: 1px solid var(--field-border);
     border-radius: 0.55rem;
-    background: var(--canvas);
+    background: var(--control-surface);
     color: var(--ink);
     padding: 0.55rem 0.55rem 0.55rem 1.9rem;
     font: inherit;
@@ -263,7 +263,7 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
-    background: var(--canvas);
+    background: var(--detail-canvas);
   }
 
   .detail-content {
@@ -272,21 +272,19 @@
     max-width: 53rem;
     box-sizing: border-box;
     margin: 0 auto;
-    padding: clamp(1.55rem, 4.3vw, 3.5rem) clamp(1.25rem, 3.6vw, 3rem) 2.5rem;
+    padding: clamp(1.35rem, 2.8vw, 2rem) clamp(1.25rem, 3.4vw, 2.5rem) 2.5rem;
   }
 
   header {
-    padding-bottom: 1.4rem;
-    border-bottom: 1px solid var(--line);
-    margin-bottom: 0.25rem;
+    margin-bottom: clamp(1.75rem, 4vw, 2.6rem);
   }
 
   h2 {
     margin: 0;
     color: var(--ink);
     font-size: clamp(1.65rem, 3vw, 2rem);
-    font-weight: 620;
-    letter-spacing: -0.034em;
+    font-weight: 550;
+    letter-spacing: -0.025em;
     overflow-wrap: anywhere;
   }
 
@@ -297,9 +295,9 @@
   }
 
   header p {
-    margin: 0.45rem 0 0;
+    margin: 0.3rem 0 0;
     color: var(--muted);
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     line-height: 1.5;
     overflow-wrap: anywhere;
   }

@@ -86,14 +86,14 @@
           <div class="ob-field">
             <label for="onboarding-provider">Provider</label>
             <MenuList triggerId="onboarding-provider" label="Provider" value={selectedProvider.id}
-              options={providerOptions} disabled={props.disableProviderSelection} compact
+              options={providerOptions} disabled={props.disableProviderSelection} stretch
               onSelect={(value) => chooseCloud(cloud.find(({ id }) => id === value)?.id)} />
           </div>
           <div class="ob-field">
             {#if selectedProvider.models.length}
               <label for="onboarding-model">Model</label>
               <MenuList triggerId="onboarding-model" label="Model" value={modelId ?? ""}
-                options={modelOptions} disabled={props.disableProviderSelection} compact
+                options={modelOptions} disabled={props.disableProviderSelection} stretch
                 onSelect={actions.onUpdateOpenRouterModel} />
             {:else}
               <span class="ob-label">Model</span>
@@ -115,7 +115,7 @@
         <div class="ob-field">
           <label for="onboarding-whisper-model">Whisper model</label>
           <MenuList triggerId="onboarding-whisper-model" label="Whisper model" value={modelId ?? ""}
-            options={modelOptions} disabled={props.disableProviderSelection} compact
+            options={modelOptions} disabled={props.disableProviderSelection} stretch
             onSelect={actions.onUpdateWhisperModel} />
           <p class="ob-note">Audio is transcribed on this device.</p>
         </div>

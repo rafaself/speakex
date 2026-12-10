@@ -7,10 +7,11 @@
   export let value: string;
   export let options: Array<{ value: string; label: string; disabled?: boolean }> = [];
   export let disabled = false;
-  export let compact = false;
+  export let stretch = false;
   export let onSelect: (value: string) => void;
 
   const menuGap = 8;
+  const clipsOverflow = /^(auto|scroll|hidden|clip|overlay)$/u;
   let isOpen = false;
   let opensUpward = false;
   let rootElement: HTMLDivElement | null = null;
@@ -61,22 +62,40 @@
     const trigger = triggerElement.getBoundingClientRect();
     let top = 0;
     let bottom = window.innerHeight;
+    let left = 0;
+    let right = window.innerWidth;
     for (let ancestor = rootElement?.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      if (/^(auto|scroll|hidden|clip|overlay)$/u.test(getComputedStyle(ancestor).overflowY)) {
-        const scrollTop = ancestor.getBoundingClientRect().top + ancestor.clientTop;
+      const { overflowX, overflowY } = getComputedStyle(ancestor);
+      const clipsVertically = clipsOverflow.test(overflowY);
+      const clipsHorizontally = clipsOverflow.test(overflowX);
+      if (!clipsVertically && !clipsHorizontally) continue;
+
+      const bounds = ancestor.getBoundingClientRect();
+      if (clipsVertically) {
+        const scrollTop = bounds.top + ancestor.clientTop;
         top = Math.max(top, scrollTop);
         bottom = Math.min(bottom, scrollTop + ancestor.clientHeight);
       }
+      if (clipsHorizontally) {
+        const scrollLeft = bounds.left + ancestor.clientLeft;
+        left = Math.max(left, scrollLeft);
+        right = Math.min(right, scrollLeft + ancestor.clientWidth);
+      }
     }
 
-    // Measure at the normal height cap before applying the scroll container's limit.
+    // Measure the panel before applying the scroll pane's offset and height limit.
+    panelElement.style.setProperty("--menu-available-width", `${Math.max(0, Math.floor(right - left))}px`);
+    panelElement.style.removeProperty("--menu-offset");
     panelElement.style.removeProperty("max-height");
-    const preferredHeight = panelElement.getBoundingClientRect().height;
+    const panel = panelElement.getBoundingClientRect();
+    const alignedLeft = Math.max(left, Math.min(panel.left, right - panel.width));
+    panelElement.style.setProperty("--menu-offset", `${alignedLeft - panel.left}px`);
+
     const above = trigger.top - top - menuGap;
     const below = bottom - trigger.bottom - menuGap;
-    opensUpward = below < preferredHeight && above > below;
+    opensUpward = below < panel.height && above > below;
     const availableHeight = opensUpward ? above : below;
-    if (availableHeight < preferredHeight) {
+    if (availableHeight < panel.height) {
       panelElement.style.maxHeight = `${Math.max(0, Math.floor(availableHeight))}px`;
     }
   }
@@ -238,75 +257,75 @@
   }
 </script>
 
-<div class="menu-list" class:compact>
-  <div class="menu-root" bind:this={rootElement} style:--menu-gap={`${menuGap}px`}>
-    <button
-      bind:this={triggerElement}
-      id={triggerId}
-      class="menu-trigger"
-      type="button"
-      aria-label={label}
-      aria-describedby={selectedOption ? `${listboxId}-value` : undefined}
-      aria-haspopup="listbox"
-      aria-expanded={isOpen}
-      aria-controls={isOpen ? listboxId : undefined}
-      disabled={disabled || options.length === 0}
-      on:click={toggleMenu}
-      on:keydown={handleTriggerKeydown}
-    >
-      <span id={`${listboxId}-value`} class="menu-trigger-label">{selectedOption?.label ?? label}</span>
-      <svg class:is-open={isOpen} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="m6 9 6 6 6-6" />
-      </svg>
-    </button>
+<div class="menu-list" class:stretch bind:this={rootElement} style:--menu-gap={`${menuGap}px`}>
+  <button
+    bind:this={triggerElement}
+    id={triggerId}
+    class="menu-trigger"
+    type="button"
+    aria-label={label}
+    aria-describedby={selectedOption ? `${listboxId}-value` : undefined}
+    aria-haspopup="listbox"
+    aria-expanded={isOpen}
+    aria-controls={isOpen ? listboxId : undefined}
+    disabled={disabled || options.length === 0}
+    on:click={toggleMenu}
+    on:keydown={handleTriggerKeydown}
+  >
+    <span id={`${listboxId}-value`} class="menu-trigger-label">{selectedOption?.label ?? label}</span>
+    <svg class:is-open={isOpen} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  </button>
 
-    {#if isOpen}
-      <div
-        bind:this={panelElement}
-        id={listboxId}
-        class="menu-panel"
-        class:opens-upward={opensUpward}
-        role="listbox"
-        aria-label={label}
-        transition:fadeMenu
-      >
-        {#each options as option, index}
-          <button
-            bind:this={optionElements[index]}
-            class:selected={value === option.value}
-            class:highlighted={highlightedIndex === index}
-            class="menu-option"
-            type="button"
-            role="option"
-            tabindex="-1"
-            aria-selected={value === option.value}
-            disabled={option.disabled}
-            on:click={() => selectOption(option.value)}
-            on:focus={() => (highlightedIndex = index)}
-            on:keydown={(event) => handleOptionKeydown(event, index)}
-          >
-            <span>{option.label}</span>
-            {#if value === option.value}
-              <svg class="menu-option-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-            {/if}
-          </button>
-        {/each}
-      </div>
-    {/if}
-  </div>
+  {#if isOpen}
+    <div
+      bind:this={panelElement}
+      id={listboxId}
+      class="menu-panel"
+      class:opens-upward={opensUpward}
+      role="listbox"
+      aria-label={label}
+      transition:fadeMenu
+    >
+      {#each options as option, index}
+        <button
+          bind:this={optionElements[index]}
+          class:selected={value === option.value}
+          class:highlighted={highlightedIndex === index}
+          class="menu-option"
+          type="button"
+          role="option"
+          tabindex="-1"
+          aria-selected={value === option.value}
+          disabled={option.disabled}
+          on:click={() => selectOption(option.value)}
+          on:focus={() => (highlightedIndex = index)}
+          on:keydown={(event) => handleOptionKeydown(event, index)}
+        >
+          <span>{option.label}</span>
+          {#if value === option.value}
+            <svg class="menu-option-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          {/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
   .menu-list {
-    width: 100%;
+    position: relative;
     min-width: 0;
+    width: fit-content;
+    max-width: min(100%, 22rem);
   }
 
-  .menu-root {
-    position: relative;
+  .menu-list.stretch {
     width: 100%;
+    max-width: 100%;
   }
 
   .menu-trigger {
@@ -315,17 +334,20 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    background: var(--canvas);
-    border: 1px solid var(--field-border);
+    gap: 0.35rem;
+    min-height: var(--control-height, 1.875rem);
+    background: var(--control-surface, var(--canvas));
+    border: 1px solid var(--control-border, var(--field-border));
     color: var(--ink);
-    border-radius: 12px;
-    padding: 0.75rem 0.9rem;
-    text-align: left;
+    border-radius: var(--control-radius, 0.625rem);
+    padding: 0.2rem 0.65rem;
+    text-align: start;
+    font-size: 0.875rem;
+    line-height: 1.25;
   }
 
   .menu-trigger:not(:disabled):where(:hover) {
-    background: var(--surface);
+    background: var(--control-hover, var(--surface));
   }
 
   .menu-trigger[aria-expanded="true"] {
@@ -342,6 +364,8 @@
   }
 
   .menu-trigger svg {
+    width: 0.875rem;
+    height: 0.875rem;
     color: var(--muted);
     flex-shrink: 0;
     transition: transform 0.2s ease;
@@ -353,26 +377,31 @@
 
   .menu-trigger-label {
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .menu-panel {
     position: absolute;
     top: calc(100% + var(--menu-gap));
-    left: 0;
-    right: 0;
+    inset-inline-end: 0;
     z-index: 20;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.1rem;
     box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;
+    max-width: min(22rem, var(--menu-available-width, 100vw));
     max-height: min(17rem, 45vh);
     overflow-y: auto;
-    padding: 0.35rem;
+    padding: 0.25rem;
     background: var(--elevated);
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    border: 1px solid var(--control-border, var(--line));
+    border-radius: var(--control-radius, 0.625rem);
     box-shadow: var(--menu-shadow);
+    transform: translateX(var(--menu-offset, 0px));
   }
 
   .menu-panel.opens-upward {
@@ -386,9 +415,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.7rem 0.75rem;
+    padding: 0.4rem 0.55rem;
     border-radius: 8px;
-    text-align: left;
+    text-align: start;
+    font-size: 0.875rem;
     overflow-wrap: anywhere;
     color: var(--ink);
   }
@@ -413,25 +443,6 @@
     color: var(--ink);
     flex-shrink: 0;
   }
-
-  .compact .menu-trigger {
-    gap: 0.45rem;
-    min-height: 2.35rem;
-    padding: 0.35rem 0.55rem;
-    border-radius: 0.55rem;
-    font-size: 0.875rem;
-  }
-
-  .compact .menu-trigger svg { width: 1rem; height: 1rem; }
-
-  .compact .menu-trigger-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .compact .menu-panel { gap: 0.1rem; padding: 0.25rem; }
-  .compact .menu-option { padding: 0.45rem 0.55rem; font-size: 0.875rem; }
 
   @media (prefers-reduced-motion: reduce) {
     .menu-trigger svg { transition: none; }

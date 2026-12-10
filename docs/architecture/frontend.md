@@ -24,7 +24,9 @@ History opens with the latest 20 saved recordings. **Show older recordings** rev
 
 Settings search uses static section labels, control labels, help text, and keywords from `src/lib/features/settings/navigation.ts`. Selecting a result opens the section and focuses the control when available or the section heading otherwise. Setting values, API keys, and diagnostic logs stay out of the search index.
 
-The provider, model, language, and theme pickers in Settings use the compact dropdown from First steps. It keeps keyboard focus inside the trigger, opens upward when space below is limited, and lets users type to jump to an option such as a Whisper language. The shared API key field has the same inset focus treatment.
+Settings uses shared groups and rows to align labels, descriptions, and controls. The provider, model, language, microphone, and theme pickers use the same select as First steps. In Settings the trigger fits its value. First steps stretches it to the form width. The menu stays inside the scrolling pane, lets users type to jump to an option, and restores focus to the trigger after selection or Escape.
+
+Preferences uses the shared switch for saved on/off settings. Shortcuts and First steps share the dictation delivery control, and Settings, First steps, and Recorder use the same key badge for recording shortcuts. Compact action buttons and the API key input use the shared control palette.
 
 Settings → Appearance switches the whole workspace between Light and Dark. Dark is the default. The WebView remembers the selection locally, and components share palette variables from `src/app.css`. Both navigation sidebars use gray hover and selected fills, a visible keyboard focus outline, and a filled icon for the current item. Primary actions use foreground and background contrast. Warning, error, and success colors retain their meanings.
 

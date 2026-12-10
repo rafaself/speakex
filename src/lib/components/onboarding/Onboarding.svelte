@@ -3,6 +3,7 @@
   import { tick } from "svelte";
   import { get } from "svelte/store";
   import NavigationIcon from "$lib/components/ui/NavigationIcon.svelte";
+  import ShortcutKeys from "$lib/components/ui/ShortcutKeys.svelte";
   import type { OnboardingProgress, OnboardingStep } from "$lib/features/onboarding/progress";
   import type { RecorderWorkspace } from "$lib/features/recording/workspace";
   import type { SettingsWorkspace } from "$lib/features/settings/workspace";
@@ -241,7 +242,7 @@
                     <div>
                       <dt>Global shortcut</dt>
                       <dd>{#if shortcutTokens.length}
-                          <span class="summary-keys">{#each shortcutTokens as token}<kbd>{token}</kbd>{/each}</span>
+                          <ShortcutKeys tokens={shortcutTokens} />
                         {:else}Not enabled{/if}</dd>
                     </div>
                   </dl>

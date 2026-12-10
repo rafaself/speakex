@@ -38,8 +38,8 @@
     gap: 0.5rem;
     padding: 0 0.65rem;
     border: 1px solid var(--field-border);
-    border-radius: 0.55rem;
-    background: var(--canvas);
+    border-radius: var(--control-radius);
+    background: var(--control-surface);
     color: var(--ink);
   }
 

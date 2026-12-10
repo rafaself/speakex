@@ -79,7 +79,7 @@
 <div class="ob-field">
   <label for="onboarding-microphone">Input device</label>
   <MenuList triggerId="onboarding-microphone" label="Input device" value={inputValue}
-    options={inputOptions} disabled={captureBusy || $settingsView.isLoading || !hasInputs} compact
+    options={inputOptions} disabled={captureBusy || $settingsView.isLoading || !hasInputs} stretch
     onSelect={settings.actions.onUpdateMicrophone} />
   {#if props.microphoneMessage || !hasInputs}
     <div class="retry-row">

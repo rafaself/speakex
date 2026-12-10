@@ -14,10 +14,19 @@
   --line: #2c2c2c;
   --field-border: #666666;
   --focus: #adadad;
+  --detail-canvas: #0c0c0d;
+  --control-surface: #171719;
+  --control-border: #38383d;
+  --control-hover: #252529;
+  --control-radius: 0.625rem;
+  --control-height: 1.875rem;
+  --switch-off: #35353c;
+  --switch-border: #73737c;
+  --switch-on: #1d79e4;
+  --switch-thumb: #fff;
   --success: #84dca3;
   --warning: #ffcb86;
   --danger: #ffaaa5;
-  --toggle-off: #656565;
   --menu-shadow: 0 16px 40px #0007;
   background: var(--canvas);
 }
@@ -38,9 +47,15 @@
   --line: #e2e2e2;
   --field-border: #858585;
   --focus: #606060;
+  --detail-canvas: #fff;
+  --control-surface: #f7f7f9;
+  --control-border: #cacad1;
+  --control-hover: #ebebef;
+  --switch-off: #83838b;
+  --switch-border: #6b6b74;
+  --switch-on: #1767c2;
   --success: #226a3e;
   --warning: #824b09;
   --danger: #a32530;
-  --toggle-off: #6f6f74;
   --menu-shadow: 0 16px 40px #0002;
 }

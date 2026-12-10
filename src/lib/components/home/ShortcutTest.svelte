@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import ControlButton from "$lib/components/ui/ControlButton.svelte";
   import { cancelRecordingShortcutTest, testRecordingShortcut } from "$lib/native/shortcut";
 
   export let enabled = false;
@@ -56,9 +57,9 @@
 
 <div class="shortcut-test">
   {#if waiting}
-    <button type="button" disabled={!armed || stopping} on:click={cancelTest}>Cancel test</button>
+    <ControlButton disabled={!armed || stopping} on:click={cancelTest}>Cancel test</ControlButton>
   {:else if enabled}
-    <button id={triggerId} type="button" on:click={startTest}>Test shortcut</button>
+    <ControlButton id={triggerId} on:click={startTest}>Test shortcut</ControlButton>
   {/if}
   <p aria-live="polite">{message}</p>
 </div>
@@ -71,15 +72,5 @@
     gap: 0.65rem;
   }
 
-  button {
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    padding: 0.45rem 0.8rem;
-    color: var(--ink);
-    font-size: 0.85rem;
-  }
-
-  button:hover { background: var(--surface); }
-  button:disabled { opacity: 0.55; }
   p { margin: 0; color: var(--muted); font-size: 0.85rem; }
 </style>

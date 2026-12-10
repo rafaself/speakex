@@ -623,9 +623,18 @@ describe("+page integration", () => {
     await user.keyboard("{Enter}");
 
     expect(screen.getByRole("heading", { name: "Preferences" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Toggle auto-copy transcript" })).toHaveFocus();
+    const autoCopy = screen.getByRole("switch", { name: "Auto-copy transcript" });
+    expect(autoCopy).toHaveFocus();
+    expect(autoCopy).toHaveAccessibleDescription("Copy to clipboard after transcription");
     expect(search).toHaveValue("");
     expect(settingsMocks.saveAppSettings).not.toHaveBeenCalled();
+
+    const nextValue = autoCopy.getAttribute("aria-checked") !== "true";
+    await user.keyboard(" ");
+    expect(autoCopy).toHaveAttribute("aria-checked", String(nextValue));
+    await waitFor(() => expect(settingsMocks.saveAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ autoCopy: nextValue })
+    ));
   });
 
   it("changes the theme across the workspace and restores it when the page reopens", async () => {
@@ -1530,7 +1539,9 @@ describe("+page integration", () => {
     expect(screen.getByRole("radio", { name: "Clipboard only" })).toBeChecked();
 
     await user.click(settingsNavigation().getByRole("button", { name: "Preferences" }));
-    await user.click(screen.getByRole("button", { name: "Toggle save audio files" }));
+    const saveAudio = screen.getByRole("switch", { name: "Save audio files" });
+    await user.click(saveAudio);
+    expect(saveAudio).toBeChecked();
 
     await waitFor(() => {
       expect(settingsMocks.saveAppSettings).toHaveBeenCalledWith({

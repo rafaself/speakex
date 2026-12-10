@@ -3,6 +3,7 @@
   import { get } from "svelte/store";
   import ShortcutTest from "$lib/components/home/ShortcutTest.svelte";
   import ExternalTranscriptDelivery from "$lib/components/ui/ExternalTranscriptDelivery.svelte";
+  import ShortcutKeys from "$lib/components/ui/ShortcutKeys.svelte";
   import type { SettingsWorkspace } from "$lib/features/settings/workspace";
   import {
     buildModifierTokens, captureShortcutFromKeyboardEvent, getRecordingShortcutDisplayTokens
@@ -148,9 +149,7 @@
     aria-label="Capture shortcut keys" aria-describedby="onboarding-shortcut-help"
     aria-pressed={captureOpen} disabled={busy}
     onclick={openCapture} onkeydown={captureKey} onkeyup={showHeldModifiers}>
-    {#each tokens as token, index (index + ":" + token)}
-      <kbd class:pressed={pressed.includes(token)}>{token}</kbd>
-    {/each}
+    <ShortcutKeys {tokens} {pressed} />
   </button>
   <p id="onboarding-shortcut-help" class="ob-note shortcut-status" aria-live="polite">
     {#if captureOpen}
@@ -214,36 +213,18 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
     min-height: 3.85rem;
     width: 100%;
     border: 1px solid transparent;
     border-radius: 0.6rem;
     transition: background-color var(--ob-fast), border-color var(--ob-fast);
   }
-  .keys:hover, .keys.listening { background: var(--surface); }
+  .keys:not(:disabled):hover, .keys.listening { background: var(--control-hover); }
   .keys.listening { border-color: var(--field-border); }
-  kbd {
-    display: grid;
-    place-items: center;
-    min-inline-size: 1.6rem;
-    min-block-size: 2.2rem;
-    padding-inline: 0.55rem;
-    border: 1px solid var(--field-border);
-    border-bottom-width: 2px;
-    border-radius: 0.4rem;
-    background: var(--surface);
-    color: var(--ink);
-    font: 600 0.85rem/1 ui-monospace, "SFMono-Regular", Consolas, monospace;
-    transition: transform 105ms var(--ob-ease), background-color var(--ob-fast);
-  }
-  kbd.pressed { transform: translateY(2px); background: var(--selected); }
   .shortcut-status { min-height: 2lh; max-inline-size: 43ch; }
   .shortcut-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; min-height: 2.3rem; }
   .shortcut-extras { display: grid; align-items: start; gap: 0.65rem; border-top: 1px solid var(--line); padding-top: 0.65rem; }
   @media (prefers-reduced-motion: reduce) {
-    .keys, kbd { transition: none; }
-    kbd.pressed { transform: none; }
+    .keys { transition: none; }
   }
 </style>

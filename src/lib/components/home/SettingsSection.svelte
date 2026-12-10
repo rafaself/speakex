@@ -2,10 +2,15 @@
   import type { AutoPastePermission, ModelDownloadProgress } from "$lib/native/settings";
   import { settingsControls, type SettingsSectionId } from "$lib/features/settings/navigation";
   import type { Theme } from "$lib/features/settings/theme";
+  import ControlButton from "$lib/components/ui/ControlButton.svelte";
   import DownloadProgress from "$lib/components/ui/ModelDownloadProgress.svelte";
   import ExternalTranscriptDeliveryControl from "$lib/components/ui/ExternalTranscriptDelivery.svelte";
   import MenuList from "$lib/components/ui/MenuList.svelte";
   import ProviderApiKeyInput from "$lib/components/ui/ProviderApiKeyInput.svelte";
+  import SettingGroup from "$lib/components/ui/SettingGroup.svelte";
+  import SettingRow from "$lib/components/ui/SettingRow.svelte";
+  import ShortcutKeys from "$lib/components/ui/ShortcutKeys.svelte";
+  import ToggleSwitch from "$lib/components/ui/ToggleSwitch.svelte";
   import ShortcutTest from "./ShortcutTest.svelte";
   import {
     captureShortcutFromKeyboardEvent,
@@ -88,10 +93,12 @@
     recordingShortcutCaptureFeedback !== ""
       ? recordingShortcutCaptureFeedback
       : isCapturingRecordingShortcut
-        ? "Press the full combination now. The same shortcut starts and stops recording."
-        : recordingShortcutTokens.length > 0
-          ? "Review the captured shortcut, then save it to start and stop recording from anywhere."
-          : "Focus this field and press the keys you want to use. Include at least one modifier or choose a function key.";
+        ? "Press the full combination. Include a modifier or use a function key."
+        : usesDesktopShortcutSetup
+          ? "Your desktop manages the system-wide shortcut."
+          : canSubmitRecordingShortcut && recordingShortcutTokens.length > 0
+            ? "Save the captured combination to activate it."
+            : "";
 
   let isCapturingRecordingShortcut = false;
   let isTestingShortcut = false;
@@ -129,390 +136,280 @@
 </script>
 
 {#if section === "transcription"}
-  <div class="settings-rows">
-    <div class="setting-row">
-      <div>
-        <label class="setting-title" for={settingsControls.provider.controlId}>{settingsControls.provider.label}</label>
-        <p class="setting-description">Use local Whisper, a cloud provider, or local recording only.</p>
-      </div>
-      <div class="setting-control">
-        <MenuList
-          triggerId={settingsControls.provider.controlId}
-          label={settingsControls.provider.label}
-          value={settingsDraft.provider ?? ""}
-          options={providerOptions}
-          disabled={disableProviderSelection || transcriptionProviders.length === 0}
-          compact
-          onSelect={(value) => onUpdateProvider(transcriptionProviders.find((provider) => provider.id === value)?.id ?? null)}
-        />
-        {#if providerCatalogError}
-          <p class="status-copy">{providerCatalogError}</p>
-        {/if}
-      </div>
-    </div>
+  <SettingGroup title="Engine">
+    <SettingRow
+      label={settingsControls.provider.label}
+      controlId={settingsControls.provider.controlId}
+      description="Use local Whisper, a cloud provider, or local recording only."
+    >
+      <MenuList
+        triggerId={settingsControls.provider.controlId}
+        label={settingsControls.provider.label}
+        value={settingsDraft.provider ?? ""}
+        options={providerOptions}
+        disabled={disableProviderSelection || transcriptionProviders.length === 0}
+        onSelect={(value) => onUpdateProvider(transcriptionProviders.find((provider) => provider.id === value)?.id ?? null)}
+      />
+      {#if providerCatalogError}
+        <p class="status-copy" role="status">{providerCatalogError}</p>
+      {/if}
+    </SettingRow>
 
     {#if selectedProvider}
       {#if selectedProvider.models.length > 0}
-        <div class="setting-row">
-          <div>
-            <label class="setting-title" for={settingsControls.model.controlId}>{settingsControls.model.label}</label>
-            <p class="setting-description">Choose a model for {selectedProvider.label}.</p>
-          </div>
-          <div class="setting-control">
-            <MenuList
-              triggerId={settingsControls.model.controlId}
-              label={settingsControls.model.label}
-              value={selectedModelId ?? ""}
-              options={modelOptions}
-              disabled={whisperModelDownload !== null}
-              compact
-              onSelect={selectedProvider.setup === "localModel" ? onUpdateWhisperModel : onUpdateOpenRouterModel}
-            />
-          </div>
-        </div>
+        <SettingRow
+          label={settingsControls.model.label}
+          controlId={settingsControls.model.controlId}
+          description={`Choose a model for ${selectedProvider.label}.`}
+        >
+          <MenuList
+            triggerId={settingsControls.model.controlId}
+            label={settingsControls.model.label}
+            value={selectedModelId ?? ""}
+            options={modelOptions}
+            disabled={whisperModelDownload !== null}
+            onSelect={selectedProvider.setup === "localModel" ? onUpdateWhisperModel : onUpdateOpenRouterModel}
+          />
+        </SettingRow>
       {:else}
-        <div class="setting-row">
-          <div class="setting-title">{settingsControls.model.label}</div>
-          <p class="setting-description model-value">{selectedProvider.defaultModel}</p>
-        </div>
+        <SettingRow label={settingsControls.model.label}>
+          <p class="status-copy">{selectedProvider.defaultModel}</p>
+        </SettingRow>
       {/if}
 
       {#if selectedProvider.setup === "localModel"}
-        <div class="setting-row">
-          <div>
-            <div class="setting-title">Offline model</div>
-            <p class="setting-description">Audio stays on this device. Once installed, this model works offline.</p>
-          </div>
-          <div class="setting-control">
-            {#if whisperModelDownload}
-              <DownloadProgress download={whisperModelDownload} />
-            {:else if whisperModelChecking}
-              <p class="status-copy" role="status">Checking the installed model…</p>
-            {:else if providerReady}
-              <p class="status-copy status-ok" role="status">Model installed</p>
-            {:else if selectedModel?.downloadSizeBytes}
-              {@const model = selectedModel}
-              {@const sizeBytes = selectedModel.downloadSizeBytes}
-              <button
-                id={settingsControls.installModel.controlId}
-                class="primary-pill"
-                type="button"
-                disabled={isProviderSetupBusy}
-                on:click={() => onInstallWhisperModel(model.id, sizeBytes)}
-              >
-                Install model ({Math.round(sizeBytes / 1_000_000)} MB)
-              </button>
-            {/if}
-            {#if whisperModelStatusDetail}
-              <p class="status-copy" role="status">{whisperModelStatusDetail}</p>
-            {/if}
-          </div>
-        </div>
+        <SettingRow
+          label="Offline model"
+          description="Audio stays on this device. Once installed, this model works offline."
+          stacked={whisperModelDownload !== null}
+        >
+          {#if whisperModelDownload}
+            <DownloadProgress download={whisperModelDownload} />
+          {:else if whisperModelChecking}
+            <p class="status-copy" role="status">Checking the installed model…</p>
+          {:else if providerReady}
+            <p class="status-copy status-ok" role="status">Model installed</p>
+          {:else if selectedModel?.downloadSizeBytes}
+            {@const model = selectedModel}
+            {@const sizeBytes = selectedModel.downloadSizeBytes}
+            <ControlButton
+              id={settingsControls.installModel.controlId}
+              variant="primary"
+              disabled={isProviderSetupBusy}
+              on:click={() => onInstallWhisperModel(model.id, sizeBytes)}
+            >
+              Install model ({Math.round(sizeBytes / 1_000_000)} MB)
+            </ControlButton>
+          {/if}
+          {#if whisperModelStatusDetail}
+            <p class="status-copy" role="status">{whisperModelStatusDetail}</p>
+          {/if}
+        </SettingRow>
       {:else}
-        <div class="setting-row">
-          <div>
-            <label class="setting-title" for={settingsControls.apiKey.controlId}>{selectedProvider.label} API key</label>
-            <p class="setting-description">SpeakeX stores this key in your system keychain.</p>
+        <SettingRow
+          label={`${selectedProvider.label} API key`}
+          controlId={settingsControls.apiKey.controlId}
+          description="SpeakeX stores this key in your system keychain."
+          stacked
+        >
+          <ProviderApiKeyInput
+            id={settingsControls.apiKey.controlId}
+            providerLabel={selectedProvider.label}
+            value={providerApiKeyDraft}
+            saved={providerReady}
+            onEdit={onEditProviderApiKey}
+          />
+          <div class="action-bar">
+            <ControlButton
+              on:click={onRemoveProviderApiKey}
+              disabled={!canRemoveProviderApiKey}
+            >
+              Remove saved key
+            </ControlButton>
+            <ControlButton
+              variant="primary"
+              on:click={onSubmitProviderApiKey}
+              disabled={isProviderSetupBusy || providerApiKeyDraft.trim().length === 0}
+            >
+              {providerApiKeyPrimaryActionLabel}
+            </ControlButton>
           </div>
-          <div class="setting-control">
-            <ProviderApiKeyInput
-              id={settingsControls.apiKey.controlId}
-              providerLabel={selectedProvider.label}
-              value={providerApiKeyDraft}
-              saved={providerReady}
-              onEdit={onEditProviderApiKey}
-            />
-            <div class="action-bar">
-              <div class="action-group">
-                <button
-                  class="secondary-pill"
-                  type="button"
-                  on:click={onRemoveProviderApiKey}
-                  disabled={!canRemoveProviderApiKey}
-                >
-                  Remove saved key
-                </button>
-              </div>
-              <div class="action-group">
-                <button
-                  class="primary-pill"
-                  type="button"
-                  on:click={onSubmitProviderApiKey}
-                  disabled={isProviderSetupBusy || providerApiKeyDraft.trim().length === 0}
-                >
-                  {providerApiKeyPrimaryActionLabel}
-                </button>
-              </div>
-            </div>
-            {#if providerApiKeyStatusMessage}
-              <p class:status-ok={providerReady} class="status-copy">{providerApiKeyStatusMessage}</p>
-            {/if}
-          </div>
-        </div>
+          {#if providerApiKeyStatusMessage}
+            <p class:status-ok={providerReady} class="status-copy">{providerApiKeyStatusMessage}</p>
+          {/if}
+        </SettingRow>
       {/if}
     {/if}
+  </SettingGroup>
 
-    <div class="setting-row">
-      <div>
-        <label class="setting-title" for={settingsControls.language.controlId}>{settingsControls.language.label}</label>
-        <p class="setting-description">Set the language of your recordings or let the provider detect it.</p>
-      </div>
-      <div class="setting-control">
-        <MenuList
-          triggerId={settingsControls.language.controlId}
-          label={settingsControls.language.label}
-          value={selectedLanguage}
-          options={languageOptions}
-          compact
-          onSelect={onUpdateLanguage}
-        />
-      </div>
-    </div>
-  </div>
-{:else if section === "audio-input"}
-  <div class="setting-row">
-    <div class="setting-title">{settingsControls.microphone.label}</div>
-    <div class="setting-control">
-      {#if recordingInputOptions.length > 0}
-        <MenuList
-          triggerId={settingsControls.microphone.controlId}
-          label={settingsControls.microphone.label}
-          value={selectedMicrophoneValue}
-          options={recordingInputOptions}
-          onSelect={onUpdateMicrophone}
-        />
-      {/if}
-      {#if recordingDevicesStatusMessage}
-        <p class="status-copy">{recordingDevicesStatusMessage}</p>
-      {/if}
-    </div>
-  </div>
-{:else if section === "appearance"}
-  <div class="setting-row theme-row">
-    <div>
-      <label class="setting-title" for={settingsControls.theme.controlId}>{settingsControls.theme.label}</label>
-    </div>
-    <div class="setting-control">
+  <SettingGroup title="Recognition">
+    <SettingRow
+      label={settingsControls.language.label}
+      controlId={settingsControls.language.controlId}
+      description="Set the language of your recordings or let the provider detect it."
+    >
       <MenuList
-        triggerId={settingsControls.theme.controlId}
-        label={settingsControls.theme.label}
-        value={theme}
-        options={themeOptions}
-        compact
-        onSelect={(value) => onUpdateTheme(value === "light" ? "light" : "dark")}
+        triggerId={settingsControls.language.controlId}
+        label={settingsControls.language.label}
+        value={selectedLanguage}
+        options={languageOptions}
+        onSelect={onUpdateLanguage}
       />
-    </div>
-  </div>
+    </SettingRow>
+  </SettingGroup>
+{:else if section === "audio-input"}
+  <SettingRow
+    label={settingsControls.microphone.label}
+    controlId={recordingInputOptions.length > 0 ? settingsControls.microphone.controlId : undefined}
+    description="Pick a specific input or follow your system default."
+  >
+    {#if recordingInputOptions.length > 0}
+      <MenuList
+        triggerId={settingsControls.microphone.controlId}
+        label={settingsControls.microphone.label}
+        value={selectedMicrophoneValue}
+        options={recordingInputOptions}
+        onSelect={onUpdateMicrophone}
+      />
+    {/if}
+    {#if recordingDevicesStatusMessage}
+      <p class="status-copy">{recordingDevicesStatusMessage}</p>
+    {/if}
+  </SettingRow>
+{:else if section === "appearance"}
+  <SettingRow label={settingsControls.theme.label} controlId={settingsControls.theme.controlId}>
+    <MenuList
+      triggerId={settingsControls.theme.controlId}
+      label={settingsControls.theme.label}
+      value={theme}
+      options={themeOptions}
+      onSelect={(value) => onUpdateTheme(value === "light" ? "light" : "dark")}
+    />
+  </SettingRow>
 {:else if section === "preferences"}
-  <div class="settings-rows">
+  <SettingGroup title="Clipboard and storage">
     {#each preferences as { control, key } (key)}
-      <div class="setting-row preference-row">
-        <div>
-          <div class="setting-title">{control.label}</div>
-          <p class="setting-description">{control.description}</p>
-        </div>
-        <button
+      <SettingRow label={control.label} controlId={control.controlId} description={control.description}>
+        <ToggleSwitch
           id={control.controlId}
-          class:toggle-on={settingsDraft[key]}
-          class="toggle"
-          type="button"
-          aria-pressed={settingsDraft[key]}
-          aria-label={"Toggle " + control.label.toLowerCase()}
-          on:click={() => onToggleSetting(key)}
-        >
-          <span class:thumb-on={settingsDraft[key]} class="toggle-thumb"></span>
-        </button>
-      </div>
+          label={control.label}
+          descriptionId={`${control.controlId}-description`}
+          checked={settingsDraft[key]}
+          onChange={() => onToggleSetting(key)}
+        />
+      </SettingRow>
     {/each}
-    <div class="setting-row preference-row">
-      <div>
-        <div class="setting-title">{settingsControls.firstSteps.label}</div>
-        <p class="setting-description">{settingsControls.firstSteps.description}</p>
-      </div>
-      <button id={settingsControls.firstSteps.controlId} class="secondary-pill" type="button"
-        on:click={onOpenFirstSteps}>Open First steps</button>
-    </div>
-  </div>
+  </SettingGroup>
+
+  <SettingGroup title="Setup">
+    <SettingRow label={settingsControls.firstSteps.label} description={settingsControls.firstSteps.description}>
+      <ControlButton id={settingsControls.firstSteps.controlId} on:click={onOpenFirstSteps}>
+        Open First steps
+      </ControlButton>
+    </SettingRow>
+  </SettingGroup>
 {:else}
-  <div class="settings-rows">
-    <div class="setting-row">
-      <div>
-        <div class="setting-title">{settingsControls.recordingShortcut.label}</div>
-        <p class="setting-description">Use the same shortcut to start and finish recording.</p>
-      </div>
-      <div class="setting-control">
-        <button
-          id={settingsControls.recordingShortcut.controlId}
-          class:shortcut-capture-active={isCapturingRecordingShortcut}
-          class="shortcut-capture"
-          type="button"
-          aria-label={settingsControls.recordingShortcut.label}
-          aria-describedby="recording-shortcut-helper recording-shortcut-status"
-          disabled={isRecordingShortcutBusy}
-          on:focus={handleRecordingShortcutFocus}
-          on:blur={handleRecordingShortcutBlur}
-          on:keydown={handleRecordingShortcutKeydown}
-        >
-          <span class="shortcut-capture-label">
-            {#if isCapturingRecordingShortcut}
-              Listening for keys…
-            {:else}
-              Press keys to start/stop recording
-            {/if}
-          </span>
-          {#if recordingShortcutTokens.length > 0}
-            <span class="shortcut-token-list" aria-hidden="true">
-              {#each recordingShortcutTokens as token}
-                <kbd class="shortcut-token">{token}</kbd>
-              {/each}
-            </span>
-          {:else}
-            <span class="shortcut-placeholder">Click here, then press a shortcut</span>
-          {/if}
-        </button>
+  <SettingGroup title="Recording">
+    <SettingRow
+      label={settingsControls.recordingShortcut.label}
+      controlId={settingsControls.recordingShortcut.controlId}
+      description="Press it again to stop recording."
+    >
+      <button
+        id={settingsControls.recordingShortcut.controlId}
+        class:capturing={isCapturingRecordingShortcut}
+        class:unassigned={recordingShortcutTokens.length === 0}
+        class="shortcut-capture"
+        type="button"
+        aria-label={settingsControls.recordingShortcut.label}
+        aria-describedby="recording-shortcut-helper recording-shortcut-status"
+        disabled={isRecordingShortcutBusy}
+        on:focus={handleRecordingShortcutFocus}
+        on:blur={handleRecordingShortcutBlur}
+        on:keydown={handleRecordingShortcutKeydown}
+      >
+        {#if recordingShortcutTokens.length > 0}
+          <ShortcutKeys tokens={recordingShortcutTokens} />
+        {:else}
+          <span>Set shortcut</span>
+        {/if}
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m10.3 3.1 2.6 2.6M3 13l.7-3.3 7.1-7.1a1.3 1.3 0 0 1 1.8 0l.8.8a1.3 1.3 0 0 1 0 1.8l-7.1 7.1z" />
+        </svg>
+      </button>
+      <div slot="help">
         <p
           id="recording-shortcut-helper"
           class:status-error={recordingShortcutCaptureFeedback !== ""}
           class="status-copy"
+          aria-live="polite"
         >
-          {usesDesktopShortcutSetup && !isCapturingRecordingShortcut
-            ? "Your desktop assigns the system-wide shortcut. Keep SpeakeX running to use it from another app."
-            : recordingShortcutHelperMessage}
+          {recordingShortcutHelperMessage}
         </p>
-        <div class="action-bar">
-          <div class="action-group">
-            {#if !usesDesktopShortcutSetup}
-              <button
-                class="secondary-pill"
-                type="button"
-                on:click={onReapplyRecordingShortcut}
-                disabled={!canReapplyRecordingShortcut || isTestingShortcut}
-              >
-                Apply saved shortcut
-              </button>
-            {/if}
-            <button
-              class="secondary-pill"
-              type="button"
-              on:click={onClearRecordingShortcut}
-              disabled={!canClearRecordingShortcut || isTestingShortcut}
-            >
-              Remove shortcut
-            </button>
-          </div>
-          <div class="action-group">
-            <button
-              class="primary-pill"
-              type="button"
-              on:click={onSubmitRecordingShortcut}
-              disabled={!canSubmitRecordingShortcut || isTestingShortcut}
-            >
-              {recordingShortcutPrimaryActionLabel}
-            </button>
-          </div>
-        </div>
         <p id="recording-shortcut-status" class="status-copy" aria-live="polite">{recordingShortcutStatusMessage}</p>
-        <ShortcutTest
-          triggerId={settingsControls.testShortcut.controlId}
-          enabled={canTestRecordingShortcut}
-          bind:waiting={isTestingShortcut}
-        />
       </div>
-    </div>
-    <div class="setting-row">
-      <div class="external-delivery">
-        <ExternalTranscriptDeliveryControl
-          triggerId={settingsControls.externalTranscriptDelivery.controlId}
-          value={settingsDraft.externalTranscriptDelivery}
-          permission={autoPastePermission}
-          busy={isAutoPasteBusy}
-          onSelect={onUpdateExternalTranscriptDelivery}
-          onRequestPermission={onRequestAutoPastePermission}
-        />
+    </SettingRow>
+
+    <div class="shortcut-actions">
+      <div class="action-bar">
+        {#if !usesDesktopShortcutSetup}
+          <ControlButton
+            on:click={onReapplyRecordingShortcut}
+            disabled={!canReapplyRecordingShortcut || isTestingShortcut}
+          >
+            Apply saved shortcut
+          </ControlButton>
+        {/if}
+        <ControlButton
+          on:click={onClearRecordingShortcut}
+          disabled={!canClearRecordingShortcut || isTestingShortcut}
+        >
+          Remove shortcut
+        </ControlButton>
+        <ControlButton
+          variant="primary"
+          on:click={onSubmitRecordingShortcut}
+          disabled={!canSubmitRecordingShortcut || isTestingShortcut}
+        >
+          {recordingShortcutPrimaryActionLabel}
+        </ControlButton>
       </div>
+      <ShortcutTest
+        triggerId={settingsControls.testShortcut.controlId}
+        enabled={canTestRecordingShortcut}
+        bind:waiting={isTestingShortcut}
+      />
     </div>
-  </div>
+  </SettingGroup>
+
+  <SettingGroup title="Dictation">
+    <ExternalTranscriptDeliveryControl
+      triggerId={settingsControls.externalTranscriptDelivery.controlId}
+      divider
+      value={settingsDraft.externalTranscriptDelivery}
+      permission={autoPastePermission}
+      busy={isAutoPasteBusy}
+      onSelect={onUpdateExternalTranscriptDelivery}
+      onRequestPermission={onRequestAutoPastePermission}
+    />
+  </SettingGroup>
 {/if}
 
 <style>
-  .external-delivery { grid-column: 1 / -1; }
-
-  .setting-row {
-    display: grid;
-    align-items: start;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.7rem 1.75rem;
-    padding: 1.05rem 0;
-    border-bottom: 1px solid var(--line);
-    overflow-wrap: anywhere;
-  }
-
-  @container settings-detail (min-width: 33rem) {
-    .setting-row:not(.preference-row) {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-    }
-
-    .theme-row .setting-control {
-      justify-self: end;
-    }
-  }
-
-  .theme-row {
-    align-items: center;
-  }
-
-  .setting-title {
-    display: block;
-    color: var(--ink);
-    font-size: 0.94rem;
-    font-weight: 600;
-    line-height: 1.4;
-  }
-
-  .setting-description,
   .status-copy {
-    margin: 0.25rem 0 0;
+    margin: 0;
     color: var(--muted);
     font-size: 0.83rem;
-    line-height: 1.5;
+    line-height: 1.45;
   }
 
-  .status-copy:not(:first-child) {
-    margin-top: 0.65rem;
+  .status-copy:not(:first-child),
+  .status-copy[id] {
+    margin-top: 0.45rem;
   }
 
-  .model-value {
-    margin-top: 0;
-  }
-
-  .setting-control {
-    min-width: 0;
-  }
-
-  .theme-row .setting-control {
-    width: 8rem;
-    max-width: 100%;
-  }
-
-  .primary-pill,
-  .secondary-pill {
-    border-radius: 0.5rem;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.83rem;
-    font-weight: 600;
-  }
-
-  .primary-pill {
-    background: var(--ink);
-    color: var(--canvas);
-  }
-
-  .primary-pill:hover:not(:disabled) {
-    background: var(--muted);
-  }
-
-  .primary-pill:disabled {
-    opacity: 0.45;
+  .status-copy:empty {
+    margin: 0;
   }
 
   .status-copy.status-ok {
@@ -523,133 +420,53 @@
     color: var(--danger);
   }
 
-  .action-bar,
-  .action-group {
+  .action-bar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.55rem;
+    gap: 0.5rem;
     min-width: 0;
   }
 
-  .action-bar {
-    justify-content: space-between;
-    margin-top: 0.7rem;
+  .action-bar:not(:first-child),
+  .action-bar + :global(.shortcut-test) {
+    margin-top: 0.65rem;
   }
 
-  .preference-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
+  .shortcut-actions {
+    padding-block-end: 0.1rem;
   }
 
   .shortcut-capture {
     box-sizing: border-box;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.65rem;
-    padding: 1rem 1.1rem;
-    border-radius: 0.65rem;
-    border: 1px solid var(--field-border);
-    background: var(--surface);
-    text-align: left;
-    transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: var(--control-height);
+    max-width: 100%;
+    padding: 0.15rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: var(--control-radius);
+    text-align: start;
+    font-size: 0.875rem;
   }
 
-  .shortcut-capture:hover {
-    background: var(--hover);
-  }
-
-  .shortcut-capture:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
-
-  .shortcut-capture:focus-visible,
-  .shortcut-capture.shortcut-capture-active {
-    outline: none;
-    border-color: var(--focus);
-    background: var(--selected);
-    box-shadow: 0 0 0 3px var(--selected);
-  }
-
-  .shortcut-capture-label {
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+  .shortcut-capture svg {
+    flex: none;
     color: var(--muted);
   }
 
-  .shortcut-placeholder {
-    color: var(--ink);
-    font-size: 1rem;
-    line-height: 1.5;
+  .shortcut-capture.unassigned {
+    border-color: var(--control-border);
+    background: var(--control-surface);
   }
 
-  .shortcut-token-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+  .shortcut-capture:hover:not(:disabled),
+  .shortcut-capture.capturing {
+    background: var(--control-hover);
   }
 
-  .shortcut-token {
-    min-width: 2.25rem;
-    padding: 0.45rem 0.7rem;
-    border-radius: 10px;
-    border: 1px solid var(--field-border);
-    background: var(--selected);
-    color: var(--ink);
-    font: inherit;
-    font-weight: 600;
-    text-align: center;
-    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18);
-  }
-
-  .secondary-pill {
-    background: var(--surface);
-    color: var(--ink);
-    border: 1px solid var(--field-border);
-    border-radius: 8px;
-    transition: background 0.2s, border-color 0.2s;
-  }
-
-  .secondary-pill:hover:not(:disabled) {
-    background: var(--hover);
-  }
-
-  .secondary-pill:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .toggle {
-    width: 44px;
-    height: 24px;
-    background: var(--toggle-off);
-    border-radius: 12px;
-    position: relative;
-    transition: background 0.2s;
-    flex-shrink: 0;
-  }
-
-  .toggle.toggle-on {
-    background: var(--ink);
-  }
-
-  .toggle-thumb {
-    width: 20px;
-    height: 20px;
-    background: #ffffff;
-    border-radius: 50%;
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    transition: left 0.2s;
-  }
-
-  .toggle-thumb.thumb-on {
-    background: var(--canvas);
-    left: 22px;
+  .shortcut-capture:disabled {
+    opacity: 0.5;
   }
 </style>
