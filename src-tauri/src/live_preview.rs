@@ -18,6 +18,9 @@ const DRAFT_INTERVAL_FRAMES: usize = 45;
 const MAX_FRAMES: usize = 250;
 const QUIET_TAIL_FRAMES: usize = 6;
 const RMS_THRESHOLD: u64 = 350 * 350;
+const QUIET_RMS_THRESHOLD: u64 = 90 * 90;
+const QUIET_SIGNAL_TO_NOISE_POWER: u64 = 4;
+const NOISE_FLOOR_RISE_DIVISOR: u64 = 12;
 const MAX_PACKET_AGE: Duration = Duration::from_secs(3);
 const MAX_DRAFT_AGE: Duration = Duration::from_millis(750);
 
@@ -213,13 +216,13 @@ fn run_preview(
     }
     let frame_bytes = usize::from(channels) * 2;
     let mut resampler = MonoResampler::new(rate, RATE);
-    let mut segmenter = PhraseBuffer::default();
     let mut frame = Vec::with_capacity(FRAME_SAMPLES);
     let mut next_packet = Some(first_packet);
     let mut previous_draft = String::new();
     let measure =
         cfg!(debug_assertions) && std::env::var_os("SPEAKEX_MEASURE_LIVE_PREVIEW").is_some();
     let is_recorder = matches!(config.output, PreviewOutput::Recorder(_));
+    let mut segmenter = PhraseBuffer::new(is_recorder);
     let create_decoder = || {
         config
             .whisper
@@ -392,6 +395,7 @@ impl DraftCadence {
 
 #[derive(Default)]
 struct PhraseBuffer {
+    noise_power: Option<u64>,
     pre_roll: VecDeque<i16>,
     samples: Vec<i16>,
     voiced_frames: usize,
@@ -402,17 +406,40 @@ struct PhraseBuffer {
 }
 
 impl PhraseBuffer {
+    fn new(recorder: bool) -> Self {
+        Self {
+            noise_power: recorder.then_some(0),
+            ..Self::default()
+        }
+    }
+
+    fn is_voiced(&mut self, frame: &[i16]) -> bool {
+        let power = frame
+            .iter()
+            .map(|&sample| i64::from(sample).pow(2) as u64)
+            .sum::<u64>()
+            / FRAME_SAMPLES as u64;
+        if power >= RMS_THRESHOLD {
+            return true;
+        }
+
+        self.noise_power.as_mut().is_some_and(|floor| {
+            let threshold = (*floor * QUIET_SIGNAL_TO_NOISE_POWER).max(QUIET_RMS_THRESHOLD);
+            // Use subthreshold frames to track background noise. Follow dips
+            // immediately and rises gradually so quiet syllables can open a phrase.
+            let lower_power = (*floor).min(power);
+            *floor = lower_power + (power - lower_power) / NOISE_FLOOR_RISE_DIVISOR;
+            power >= threshold
+        })
+    }
+
     fn push(
         &mut self,
         frame: &[i16],
         captured_at: Instant,
         cadence: DraftCadence,
     ) -> Option<AudioWindow> {
-        let voiced = frame
-            .iter()
-            .map(|&sample| i64::from(sample).pow(2) as u64)
-            .sum::<u64>()
-            >= RMS_THRESHOLD * FRAME_SAMPLES as u64;
+        let voiced = self.is_voiced(frame);
         if voiced {
             if self.samples.is_empty() {
                 self.samples.extend(self.pre_roll.drain(..));
@@ -467,6 +494,27 @@ impl PhraseBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorder_opens_a_phrase_for_quiet_syllables_above_steady_noise() {
+        let at = Instant::now();
+        let mut phrases = PhraseBuffer::new(true);
+        let mut feed = |samples: &[i16]| {
+            samples
+                .iter()
+                .filter_map(|sample| {
+                    phrases.push(&[*sample; FRAME_SAMPLES], at, DraftCadence::new(true))
+                })
+                .count()
+        };
+
+        assert_eq!(feed(&[100; MAX_FRAMES]), 0);
+        for _ in 0..4 {
+            assert_eq!(feed(&[245, 245, 100]), 0);
+        }
+        assert_eq!(feed(&[100; PAUSE_FRAMES]), 1);
+        assert_eq!(feed(&[100; MAX_FRAMES]), 0);
+    }
 
     #[test]
     fn emits_once_after_a_pause_and_ignores_silence_and_short_noise() {

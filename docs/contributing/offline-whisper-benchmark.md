@@ -94,3 +94,16 @@ Compared the previous Recorder preview with the live transcript field on the sam
 Each optimized run displayed 11 or 12 native updates during playback and produced an editable full transcript after Stop. A repeat against the final MVP build showed first words at 0.93 s with Tiny and 2.32 s with Base and Auto-detect. The Base run displayed 10 updates while speech played.
 
 A separate decode-only benchmark reused identical synthetic English windows and Auto-detect. The median later-pass inference time fell from 858 to 207 ms with Tiny and from 2,294 to 464 ms with Base. These samples measure one machine and synthetic speech. They do not establish latency percentiles or accuracy for human speech.
+
+## Quiet microphone input
+
+Replayed two human read-speech clips per language through a remapped microphone on a private Linux PipeWire server. The probe used SpeakeX's native Recorder and captured its live events, then transcribed the recorded WAV with Whisper Base Q5_1. Each clip ran at its original level and again scaled to a maximum RMS of 260 on 20 ms windows at 16 kHz. The fixed Recorder threshold was 350 RMS. Both runs supplied the spoken language explicitly. The controls were four seconds of silence and four seconds of seeded white noise at roughly 180 RMS.
+
+The English FLEURS IDs were `1980` (`12741024238657315067.wav`) and `1914` (`621925716775998155.wav`). The Brazilian Portuguese IDs were `1907` (`16465353713071621886.wav`) and `1860` (`3120476782377592022.wav`). [FLEURS dataset and license](https://huggingface.co/datasets/google/fleurs)
+
+| Input at 260 RMS peak | Clips with live words before, after | Time to first live words after | Live word edits after |
+| --- | ---: | ---: | ---: |
+| English | 0/2 → 2/2 | 3.80–4.81 s | 14/33 |
+| Brazilian Portuguese | 0/2 → 2/2 | 3.80–4.54 s | 12/27 |
+
+Word edits are substitutions, insertions, and deletions against the reference after case folding and removing punctuation. Time starts at playback, including any leading silence. At original levels, both runs showed live words on three of four clips. The fourth clip peaked at 34 RMS and produced text after Stop. Both controls yielded zero words during capture and after Stop. The final transcript matched between builds in every speech case. These single-run results cover two clips per language and the specified noise control.
