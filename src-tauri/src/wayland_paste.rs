@@ -6,7 +6,13 @@ use crate::{
         Response, DESKTOP, SESSION,
     },
 };
-use std::{collections::HashMap, future::poll_fn, pin::Pin, task::Poll};
+use std::{
+    collections::HashMap,
+    future::poll_fn,
+    pin::Pin,
+    sync::atomic::{AtomicBool, Ordering},
+    task::Poll,
+};
 use tauri::{async_runtime, AppHandle, Emitter, Manager, Runtime};
 use zbus::{
     export::futures_core::Stream,
@@ -21,6 +27,7 @@ const PERSIST_UNTIL_REVOKED: u32 = 2;
 #[derive(Default)]
 pub(crate) struct WaylandPaste {
     session: async_runtime::Mutex<Option<Session>>,
+    shortcut_restore_attempted: AtomicBool,
 }
 
 struct Session {
@@ -37,10 +44,30 @@ impl Session {
 }
 
 impl WaylandPaste {
-    pub(crate) fn granted(&self) -> bool {
+    fn claim_shortcut_restore(&self) -> bool {
+        !self.shortcut_restore_attempted.swap(true, Ordering::AcqRel)
+    }
+
+    fn reset_shortcut_restore(&self) {
+        self.shortcut_restore_attempted
+            .store(false, Ordering::Release);
+    }
+
+    pub(crate) async fn restore_from_shortcut<R: Runtime>(&self, app: &AppHandle<R>) {
+        if !self.claim_shortcut_restore() {
+            return;
+        }
+        if let Err(error) = self.authorize(app).await {
+            eprintln!("Could not restore Wayland keyboard access: {error}");
+        }
+    }
+
+    pub(crate) fn active_session(&self) -> Option<OwnedObjectPath> {
         self.session
             .try_lock()
-            .is_ok_and(|session| session.is_some())
+            .ok()?
+            .as_ref()
+            .map(|session| session.path.clone())
     }
 
     pub(crate) async fn permission(&self) -> Permission {
@@ -98,6 +125,7 @@ impl WaylandPaste {
         if let Err(error) = save_wayland_paste_token(app, None) {
             eprintln!("Failed to clear the Wayland keyboard permission token: {error}");
         }
+        self.reset_shortcut_restore();
         publish(app, Permission::NeedsPermission);
     }
 }
@@ -186,6 +214,7 @@ async fn start_session<R: Runtime>(
             .is_some_and(|session| session.path == observed_path)
         {
             session.take();
+            service.reset_shortcut_restore();
             publish(&app, Permission::NeedsPermission);
         }
     });
@@ -224,6 +253,15 @@ fn granted_keyboard(response: &mut Response) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_restore_is_attempted_once_until_the_session_changes() {
+        let paste = WaylandPaste::default();
+        assert!(paste.claim_shortcut_restore());
+        assert!(!paste.claim_shortcut_restore());
+        paste.reset_shortcut_restore();
+        assert!(paste.claim_shortcut_restore());
+    }
 
     #[test]
     fn requests_only_keyboard_and_reuses_a_saved_portal_token() {

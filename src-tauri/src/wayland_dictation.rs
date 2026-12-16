@@ -1,5 +1,5 @@
 use crate::live_preview::ExternalPreview;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use zbus::{
     blocking::{connection::Builder, Connection},
@@ -24,6 +24,7 @@ const ENTRY: u32 = 79;
 const CALL_TIMEOUT: Duration = Duration::from_millis(75);
 const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(250);
 const NODE_LIMIT: usize = 160;
+const TEXT_UPDATE_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 struct Accessible {
@@ -82,22 +83,23 @@ impl Accessible {
             .is_some_and(|states| states & required == required)
     }
 
-    fn is_gtk(&self, connection: &Connection) -> Option<bool> {
-        let reply = connection
+    fn supports_text_insertion(&self, connection: &Connection) -> bool {
+        connection
             .call_method(
                 Some(self.bus.as_str()),
                 &self.path,
                 Some(ACCESSIBLE),
-                "GetAttributes",
+                "GetInterfaces",
                 &(),
             )
-            .ok()?;
-        let attributes: HashMap<String, String> = reply.body().deserialize().ok()?;
-        Some(
-            attributes
-                .get("toolkit")
-                .is_some_and(|toolkit| toolkit == "GTK"),
-        )
+            .ok()
+            .and_then(|reply| reply.body().deserialize::<Vec<String>>().ok())
+            .is_some_and(|interfaces| {
+                interfaces.iter().any(|interface| interface == TEXT)
+                    && interfaces
+                        .iter()
+                        .any(|interface| interface == EDITABLE_TEXT)
+            })
     }
 
     fn number(&self, connection: &Connection, property: &str) -> Option<i32> {
@@ -286,8 +288,20 @@ impl DictationTarget {
             .body()
             .deserialize()
             .ok()?;
-        if !accepted || node.number(connection, "CharacterCount") != Some(length) {
+        if !accepted {
             return None;
+        }
+        // Browsers can acknowledge the edit before their content process publishes it.
+        let deadline = Instant::now() + TEXT_UPDATE_TIMEOUT;
+        loop {
+            let actual = node.number(connection, "CharacterCount")?;
+            if actual == length {
+                break;
+            }
+            if actual != self.length || Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
         self.inserted.push_str(text);
         // GTK can advance the caret during InsertText even when SetCaretOffset is unsupported.
@@ -346,9 +360,7 @@ fn find_field(
             if window.bus != app.bus || !window.has_states(connection, ACTIVE | SHOWING) {
                 continue;
             }
-            if !matches!(window.role(connection), Some(FRAME | WINDOW))
-                || window.is_gtk(connection) != Some(true)
-            {
+            if !matches!(window.role(connection), Some(FRAME | WINDOW)) {
                 return None;
             }
             let mut nodes = VecDeque::from(window.children(connection)?);
@@ -361,8 +373,9 @@ fn find_field(
                     continue;
                 }
                 if node.has_states(connection, ENTRY_STATES) {
-                    return matches!(node.role(connection), Some(TEXT_BOX | ENTRY))
-                        .then_some((window, node));
+                    return (matches!(node.role(connection), Some(TEXT_BOX | ENTRY))
+                        && node.supports_text_insertion(connection))
+                    .then_some((window, node));
                 }
                 let capacity = NODE_LIMIT - nodes.len();
                 nodes.extend(

@@ -54,15 +54,28 @@ pub fn notify_shortcut_transcription_failed<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-pub(crate) fn notify_shortcut_transcript_copied<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn notify_shortcut_transcript_copied<R: Runtime>(
+    app: &AppHandle<R>,
+    needs_keyboard_access: bool,
+) {
     if show_if_main_window_inactive(
         app,
         "Transcript copied",
-        "Paste it into the destination field when you’re ready.",
+        shortcut_clipboard_body(needs_keyboard_access),
     )
     .is_err()
     {
         eprintln!("failed to send shortcut clipboard notification");
+    }
+}
+
+fn shortcut_clipboard_body(needs_keyboard_access: bool) -> &'static str {
+    if needs_keyboard_access {
+        "Restore keyboard access in SpeakeX Settings → Shortcuts. Paste this transcript with Ctrl+V."
+    } else if cfg!(target_os = "macos") {
+        "Paste with Command+V."
+    } else {
+        "Paste with Ctrl+V."
     }
 }
 
@@ -189,8 +202,8 @@ fn notification_failure_body() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        notification_failure_body, should_show_for_window_visibility, ShortcutHistoryWarning,
-        FAILURE_BODY, SHORTCUT_FAILURE_BODY,
+        notification_failure_body, shortcut_clipboard_body, should_show_for_window_visibility,
+        ShortcutHistoryWarning, FAILURE_BODY, SHORTCUT_FAILURE_BODY,
     };
 
     #[test]
@@ -210,6 +223,17 @@ mod tests {
             SHORTCUT_FAILURE_BODY,
             "SpeakeX could not deliver the shortcut transcript. Open the app for details."
         );
+    }
+
+    #[test]
+    fn shortcut_clipboard_message_distinguishes_missing_access_from_manual_paste() {
+        assert!(shortcut_clipboard_body(true).starts_with("Restore keyboard access"));
+        let paste = if cfg!(target_os = "macos") {
+            "Paste with Command+V."
+        } else {
+            "Paste with Ctrl+V."
+        };
+        assert_eq!(shortcut_clipboard_body(false), paste);
     }
 
     #[test]

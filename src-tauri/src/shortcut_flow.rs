@@ -34,7 +34,12 @@ enum Delivery {
     Clipboard,
     NativePaste,
     #[cfg(target_os = "linux")]
-    Wayland(Arc<Mutex<DictationTarget>>),
+    Wayland {
+        target: Arc<Mutex<DictationTarget>>,
+        permission_session: zbus::zvariant::OwnedObjectPath,
+    },
+    #[cfg(target_os = "linux")]
+    WaylandPermissionMissing,
 }
 
 impl Delivery {
@@ -44,10 +49,14 @@ impl Delivery {
         }
         #[cfg(target_os = "linux")]
         if crate::shortcut::uses_wayland_portal() {
-            if wayland_insertion_allowed(app) {
-                if let Some(target) = DictationTarget::capture() {
-                    return Self::Wayland(Arc::new(Mutex::new(target)));
-                }
+            let Some(permission_session) = app.state::<WaylandPaste>().active_session() else {
+                return Self::WaylandPermissionMissing;
+            };
+            if let Some(target) = DictationTarget::capture() {
+                return Self::Wayland {
+                    target: Arc::new(Mutex::new(target)),
+                    permission_session,
+                };
             }
             return Self::Clipboard;
         }
@@ -57,12 +66,17 @@ impl Delivery {
 
     fn preview<R: Runtime>(&self, _app: &AppHandle<R>) -> Option<PreviewOutput> {
         #[cfg(target_os = "linux")]
-        if let Self::Wayland(target) = self {
+        if let Self::Wayland {
+            target,
+            permission_session,
+        } = self
+        {
             let target = target.clone();
+            let permission_session = permission_session.clone();
             let app = _app.clone();
             return Some(PreviewOutput::External(Arc::new(move |update| {
                 if let Ok(mut target) = target.lock() {
-                    if wayland_insertion_allowed(&app) {
+                    if wayland_insertion_allowed(&app, &permission_session) {
                         target.preview(update);
                     } else {
                         target.stop();
@@ -75,8 +89,11 @@ impl Delivery {
 }
 
 #[cfg(target_os = "linux")]
-fn wayland_insertion_allowed<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.state::<WaylandPaste>().granted()
+fn wayland_insertion_allowed<R: Runtime>(
+    app: &AppHandle<R>,
+    permission_session: &zbus::zvariant::OwnedObjectPath,
+) -> bool {
+    app.state::<WaylandPaste>().active_session().as_ref() == Some(permission_session)
         && auto_paste_enabled(app).unwrap_or(false)
         && notifications::is_main_window_inactive(app).unwrap_or(false)
 }
@@ -144,6 +161,15 @@ fn start_recording<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             recording_control::start_with_preview(app, true)
         }
         .map_err(|error| format!("failed to start recording from shortcut: {error}"))?;
+        #[cfg(target_os = "linux")]
+        if matches!(delivery, Delivery::WaylandPermissionMissing) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<WaylandPaste>()
+                    .restore_from_shortcut(&app)
+                    .await;
+            });
+        }
         if let Ok(mut tracked) = app.state::<ShortcutService>().external_recording.lock() {
             *tracked = settings.map(|settings| ExternalRecording {
                 session_id: session.id,
@@ -227,6 +253,9 @@ async fn transcribe_shortcut_recording<R: Runtime>(
     let flow = app
         .try_state::<RecordingTranscription>()
         .ok_or_else(|| "recording transcription workflow is unavailable".to_string())?;
+    #[cfg(target_os = "linux")]
+    let automatic_insertion =
+        settings.external_transcript_delivery == ExternalTranscriptDelivery::Automatic;
     let result = flow
         .run_recording(
             completed,
@@ -263,11 +292,15 @@ async fn transcribe_shortcut_recording<R: Runtime>(
 
     let inserted = result.pasted_to_active_input;
     #[cfg(target_os = "linux")]
-    let inserted = if let Delivery::Wayland(target) = delivery {
+    let inserted = if let Delivery::Wayland {
+        target,
+        permission_session,
+    } = delivery
+    {
         let handle = app.clone();
         let transcript = result.transcript.text.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if !wayland_insertion_allowed(&handle)
+            if !wayland_insertion_allowed(&handle, &permission_session)
                 || handle
                     .state::<RecorderService>()
                     .completed_recording(&session_id)
@@ -294,7 +327,14 @@ async fn transcribe_shortcut_recording<R: Runtime>(
         eprintln!("could not copy the shortcut transcript: {error}");
     }
     if !history_failed && !inserted && result.copied_to_clipboard {
-        notifications::notify_shortcut_transcript_copied(&app);
+        #[cfg(target_os = "linux")]
+        let needs_keyboard_access = crate::shortcut::uses_wayland_portal()
+            && automatic_insertion
+            && auto_paste_enabled(&app).unwrap_or(false)
+            && app.state::<WaylandPaste>().active_session().is_none();
+        #[cfg(not(target_os = "linux"))]
+        let needs_keyboard_access = false;
+        notifications::notify_shortcut_transcript_copied(&app, needs_keyboard_access);
     }
 
     if let Some(audio_delete_error) = result.audio_delete_error {
